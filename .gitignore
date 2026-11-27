@@ -16,6 +16,7 @@ Packages/
 ServerPackages/
 DevPackages/
 roblox.toml
+roblox.yml
 globalTypes.d.luau
 globalTypes.d.lua
 

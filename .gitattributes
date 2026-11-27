@@ -1,0 +1,7 @@
+# Fins de ligne Unix partout (StyLua vérifie le format LF).
+* text=auto eol=lf
+
+*.rbxl binary
+*.rbxm binary
+*.png binary
+*.jpg binary

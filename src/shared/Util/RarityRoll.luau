@@ -58,17 +58,23 @@ end
 
 -- `rollsSincePity` = nombre de tirages consécutifs sans atteindre `pity.minRarity`.
 -- Renvoie la rareté obtenue et la nouvelle valeur du compteur.
+-- Sans garantie active (`pity` nil), le compteur ne bouge pas : les tirages faits avant
+-- l'activation ne doivent pas déclencher une garantie immédiate plus tard.
 function RarityRoll.roll(
 	rates: RateTable,
 	rng: Random,
 	rollsSincePity: number,
 	pity: PityRule?
 ): (Rarity, number)
-	local guaranteed = pity ~= nil and rollsSincePity + 1 >= pity.threshold
-	local rarity = weightedPick(rates, rng, if guaranteed and pity then pity.minRarity else nil)
+	if pity == nil then
+		return weightedPick(rates, rng, nil), rollsSincePity
+	end
+
+	local guaranteed = rollsSincePity + 1 >= pity.threshold
+	local rarity = weightedPick(rates, rng, if guaranteed then pity.minRarity else nil)
 
 	local counter = rollsSincePity + 1
-	if pity and RarityRoll.isAtLeast(rarity, pity.minRarity) then
+	if RarityRoll.isAtLeast(rarity, pity.minRarity) then
 		counter = 0
 	end
 	return rarity, counter
