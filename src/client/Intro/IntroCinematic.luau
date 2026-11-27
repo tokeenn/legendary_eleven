@@ -10,6 +10,8 @@ local TweenService = game:GetService("TweenService")
 
 local IntroPath = require(script.Parent.IntroPath)
 local IntroConfig = require(script.Parent.IntroConfig)
+local IntroFXPlayer = require(script.Parent.IntroFXPlayer)
+local IntroTitle = require(script.Parent.IntroTitle)
 local UI = script.Parent.Parent:WaitForChild("UI")
 local Theme = require(UI:WaitForChild("Theme"))
 local C = require(UI:WaitForChild("Components"))
@@ -24,6 +26,20 @@ local TITLE_OUT_FRAME = IntroConfig.TITLE_OUT_FRAME
 local END_FADE_SECONDS = 0.8
 
 local IntroCinematic = {}
+
+-- Secousse de caméra à l'impact de l'éclair (t = 18,5 s) : ±0,3 stud, amortie sur 0,5 s.
+local SHAKE_START_FRAME = 444
+local SHAKE_FRAMES = 12
+local SHAKE_AMPLITUDE = 0.3
+
+local function shakeOffset(frame: number): CFrame
+	local t = frame - SHAKE_START_FRAME
+	if t < 0 or t > SHAKE_FRAMES then
+		return CFrame.identity
+	end
+	local amplitude = SHAKE_AMPLITUDE * (1 - t / SHAKE_FRAMES)
+	return CFrame.new(math.sin(t * 2.7) * amplitude, math.cos(t * 3.1) * amplitude, 0)
+end
 
 type Calibration = { offset: Vector3, yaw: CFrame, scale: number }
 
@@ -269,6 +285,10 @@ local function playFlight(playerGui: PlayerGui): (boolean, (() -> ())?)
 	for i, row in samples do
 		cameraFrames[i] = toWorld(cal, row)
 	end
+	-- Effets Blender (éclairs, charge, étincelles, onde de choc, halo, rayons, lumière des portes).
+	local fx = IntroFXPlayer.prepare(map, cameraFrames, function(row: { number }, first: number?): CFrame
+		return toWorld(cal, row, first)
+	end, cal.scale)
 
 	-- Calque de l'intro : bandes cinéma, titre, fondu, bouton PASSER.
 	local gui = Instance.new("ScreenGui")
@@ -304,23 +324,8 @@ local function playFlight(playerGui: PlayerGui): (boolean, (() -> ())?)
 	flash.ZIndex = 8
 	flash.Parent = gui
 
-	local title = C.text({
-		text = TITLE_TEXT,
-		font = font.display,
-		size = 84,
-		color = color.white,
-		align = Enum.TextXAlignment.Center,
-		parent = gui,
-	})
-	title.AnchorPoint = Vector2.new(0.5, 0.5)
-	title.Position = UDim2.fromScale(0.5, 0.45)
-	title.TextStrokeColor3 = color.ink
-	title.TextStrokeTransparency = 0
-	title.Rotation = -4
-	title.Visible = false
-	title.ZIndex = 9
-	local titleScale = Instance.new("UIScale")
-	titleScale.Parent = title
+	local title = IntroTitle.create(gui)
+	local shines = table.clone(IntroConfig.TITLE_SHINE_FRAMES)
 
 	local skipped = false
 	local skipSlot = Instance.new("Frame")
@@ -367,24 +372,29 @@ local function playFlight(playerGui: PlayerGui): (boolean, (() -> ())?)
 		-- Passe après la caméra du bureau (priorité plus haute) : l'intro garde la main.
 		camera.CameraType = Enum.CameraType.Scriptable
 		camera.FieldOfView = IntroPath.FIELD_OF_VIEW
-		camera.CFrame = cameraFrames[index]:Lerp(cameraFrames[nextIndex], alpha)
+		camera.CFrame = cameraFrames[index]:Lerp(cameraFrames[nextIndex], alpha) * shakeOffset(frame)
+		if fx then
+			fx.update(position)
+		end
 
 		for _, door in doors do
 			local target = door.byIndex[index] or door.initial
 			door.part.CFrame = target * door.offset
 		end
 
+		-- Impact (18,5 s) : flash blanc 0,15 → 1 en 0,5 s et claquement du titre.
 		if not titleShown and frame >= TITLE_IN_FRAME then
 			titleShown = true
-			title.Visible = true
-			titleScale.Scale = 2.2
-			TweenService:Create(titleScale, Theme.Tween.slam, { Scale = 1 }):Play()
-			flash.BackgroundTransparency = 0.2
+			title.slam()
+			flash.BackgroundTransparency = 0.15
 			TweenService:Create(flash, TweenInfo.new(0.5), { BackgroundTransparency = 1 }):Play()
 		elseif titleShown and not titleHidden and frame >= TITLE_OUT_FRAME then
 			titleHidden = true
-			TweenService:Create(title, Theme.Tween.fade, { TextTransparency = 1, TextStrokeTransparency = 1 })
-				:Play()
+			title.exit()
+		end
+		if titleShown and not titleHidden and shines[1] and frame >= shines[1] then
+			table.remove(shines, 1)
+			title.shine()
 		end
 		if elapsed >= duration then
 			done = true
@@ -405,8 +415,11 @@ local function playFlight(playerGui: PlayerGui): (boolean, (() -> ())?)
 	for _, door in doors do
 		door.part.CFrame = door.original
 	end
+	if fx then
+		fx.stop()
+	end
 	skipSlot.Visible = false
-	title.Visible = false
+	title.hide()
 	return true,
 		function()
 			setCoreGui(true) -- la caméra du bureau reprend la main à l'image suivante

@@ -5,8 +5,10 @@ out = sys.argv[sys.argv.index("--") + 1]
 sc = bpy.context.scene
 logo = bpy.data.objects.get("Logo_Title")
 if logo:
-    logo.hide_render = True
-sc.render.resolution_x, sc.render.resolution_y, sc.render.resolution_percentage = 1280, 720, 100
+    # Sa visibilité est animée (elle réapparaît à l'image 443) : on retire l'objet de la scène, en mémoire.
+    bpy.data.objects.remove(logo, do_unlink=True)
+# Même définition que le rendu d'origine (1920×1080).
+sc.render.resolution_x, sc.render.resolution_y, sc.render.resolution_percentage = 1920, 1080, 100
 sc.render.image_settings.media_type = "VIDEO" if hasattr(sc.render.image_settings, "media_type") else sc.render.image_settings.file_format
 sc.render.image_settings.file_format = "FFMPEG"
 sc.render.ffmpeg.format = "MPEG4"

@@ -15,6 +15,8 @@ local PlayerData = require(script.Parent.PlayerData)
 
 local SLOT_SPACING = 600
 local OFFICE_HEIGHT = 300
+-- Bureaux loin de la carte du campus (≈ 5 000 studs de large une fois à l'échelle Roblox).
+local OFFICE_DISTANCE = 12000
 
 local folder = Instance.new("Folder")
 folder.Name = "Offices"
@@ -74,14 +76,18 @@ function OfficeService.refresh(player: Player)
 	end
 end
 
+-- Éclairage de jour « cosy » (cahier des charges du créateur) : lumineux mais contrasté.
+-- La technologie « Future », l'Atmosphere, le ciel et les effets de post-traitement sont réglés
+-- dans la place (Lighting) : la technologie d'éclairage n'est pas modifiable par script.
 local function setupLighting()
-	-- Fin d'après-midi : lumière chaude sur le stade, projecteurs déjà allumés.
-	Lighting.ClockTime = 17.4
-	Lighting.Brightness = 2
-	Lighting.Ambient = Color3.fromHex("5A5248")
-	Lighting.OutdoorAmbient = Color3.fromHex("8A7A66")
-	Lighting.EnvironmentDiffuseScale = 0.5
-	Lighting.EnvironmentSpecularScale = 0.5
+	Lighting.ClockTime = 14.3
+	Lighting.GeographicLatitude = 35
+	Lighting.Brightness = 2.6
+	Lighting.Ambient = Color3.fromRGB(70, 74, 90)
+	Lighting.OutdoorAmbient = Color3.fromRGB(115, 120, 140)
+	Lighting.EnvironmentDiffuseScale = 0.6
+	Lighting.EnvironmentSpecularScale = 0.6
+	Lighting.ShadowSoftness = 0.15
 end
 
 function OfficeService.start()
@@ -97,7 +103,7 @@ function OfficeService.start()
 	local function onPlayerAdded(player: Player)
 		local slot = freeSlot()
 		slotOf[player] = slot
-		local origin = CFrame.new(slot * SLOT_SPACING, OFFICE_HEIGHT, 0)
+		local origin = CFrame.new(slot * SLOT_SPACING, OFFICE_HEIGHT, OFFICE_DISTANCE)
 		local office = OfficeBuilder.build(origin, tostring(player.UserId))
 		office.model.ModelStreamingMode = Enum.ModelStreamingMode.PersistentPerPlayer
 		office.model.Parent = folder
