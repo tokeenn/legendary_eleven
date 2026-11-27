@@ -107,13 +107,14 @@ local function setCoreGui(enabled: boolean)
 	end)
 end
 
--- Renvoie true si l'intro a été jouée (ou passée), false si la carte est absente.
-function IntroCinematic.play(playerGui: PlayerGui): boolean
+-- Renvoie (true, cleanup) si l'intro a été jouée ou passée : l'écran reste blanc jusqu'à `cleanup()`.
+-- Renvoie (false, nil) si la carte est absente.
+function IntroCinematic.play(playerGui: PlayerGui): (boolean, (() -> ())?)
 	local map = workspace:FindFirstChild(MAP_NAME) or workspace
 	local cal = calibrate(map)
 	if not cal then
 		warn("[Intro] carte « Tilleuls » ou repères IntroStart/IntroEnd introuvables : intro sautée.")
-		return false
+		return false, nil
 	end
 	local samples = IntroPath.CAMERA
 	local doors = prepareDoors(map, cal)
@@ -241,19 +242,22 @@ function IntroCinematic.play(playerGui: PlayerGui): boolean
 	end
 	RunService:UnbindFromRenderStep("IntroCinematic")
 
-	-- Fondu de sortie, puis remise en place (portes, caméra, interface Roblox).
+	-- Fondu au blanc (fin de l'animation), puis remise en place des portes.
+	-- L'écran blanc reste affiché : l'écran de chargement prend le relais puis appelle `cleanup`.
+	fade.BackgroundColor3 = color.white
 	local fadeOut = TweenService:Create(fade, TweenInfo.new(END_FADE_SECONDS), { BackgroundTransparency = 0 })
 	fadeOut:Play()
 	fadeOut.Completed:Wait()
 	for _, door in doors do
 		door.part.CFrame = door.original
 	end
-	setCoreGui(true) -- la caméra du bureau reprend la main à l'image suivante
-	TweenService:Create(fade, TweenInfo.new(END_FADE_SECONDS), { BackgroundTransparency = 1 }):Play()
-	task.delay(END_FADE_SECONDS, function()
-		gui:Destroy()
-	end)
-	return true
+	skipSlot.Visible = false
+	title.Visible = false
+	return true,
+		function()
+			setCoreGui(true) -- la caméra du bureau reprend la main à l'image suivante
+			gui:Destroy()
+		end
 end
 
 return IntroCinematic

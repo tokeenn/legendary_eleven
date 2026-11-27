@@ -89,6 +89,8 @@ local function snapshot(data: PlayerData.Data)
 		prestige = data.prestige,
 		rosterCount = #data.roster,
 		tutorialStep = data.tutorialStep,
+		-- Intro seulement pour un nouveau joueur, une seule fois (les coachs déjà nommés ne la voient jamais).
+		showIntro = not data.introSeen and data.firstName == nil,
 		lineups = {
 			quick = table.clone(data.lineups.quick),
 			full = table.clone(data.lineups.full),
@@ -209,6 +211,14 @@ function CoachService.start()
 	end
 
 	-- Tutoriel : le client signale la fin de l'étape en cours (aucun effet sur l'économie).
+	-- L'intro a été vue (ou passée) : on ne la rejoue plus. Aucun effet sur l'économie.
+	Remotes.IntroSeen.OnServerEvent:Connect(function(player: Player)
+		local data = PlayerData.get(player)
+		if data and not data.introSeen then
+			data.introSeen = true
+		end
+	end)
+
 	Remotes.AdvanceTutorial.OnServerInvoke = function(player: Player, completed: unknown)
 		local data = PlayerData.get(player)
 		if not data then

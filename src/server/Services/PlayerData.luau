@@ -45,6 +45,7 @@ export type Data = {
 	-- Compositions par format (Config/MatchFormats) : uid par place, "" = vide.
 	lineups: { quick: { string }, full: { string } },
 	tutorialStep: number, -- nombre d'étapes du tutoriel terminées (Config/Tutorial)
+	introSeen: boolean, -- intro de première connexion déjà vue (ou passée)
 }
 
 -- Les tests en Studio écrivent dans une base séparée : ils ne touchent jamais aux vraies données.
@@ -73,6 +74,7 @@ local function defaultData(): Data
 			full = table.create(MatchFormats.size(MatchFormats.BY_ID.full), ""),
 		},
 		tutorialStep = 0,
+		introSeen = false,
 	}
 end
 

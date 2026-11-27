@@ -28,6 +28,7 @@ local SquadScreen = require(UI:WaitForChild("SquadScreen"))
 local Hud = require(UI:WaitForChild("Hud"))
 local Tutorial = require(UI:WaitForChild("Tutorial"))
 local MatchScreen = require(UI:WaitForChild("MatchScreen"))
+local LoadingScreen = require(UI:WaitForChild("LoadingScreen"))
 
 local Remotes = ReplicatedStorage:WaitForChild("Remotes")
 local GetProfile = Remotes:WaitForChild("GetProfile") :: RemoteFunction
@@ -36,6 +37,7 @@ local DecideRoll = Remotes:WaitForChild("DecideRoll") :: RemoteFunction
 local Recruit = Remotes:WaitForChild("Recruit") :: RemoteFunction
 local SetFirstName = Remotes:WaitForChild("SetFirstName") :: RemoteFunction
 local StartMatch = Remotes:WaitForChild("StartMatch") :: RemoteFunction
+local IntroSeen = Remotes:WaitForChild("IntroSeen") :: RemoteEvent
 local ProfileUpdated = Remotes:WaitForChild("ProfileUpdated") :: RemoteEvent
 
 local player = Players.LocalPlayer
@@ -69,6 +71,9 @@ local ERRORS = {
 local STAT_BAR_MAX = 30
 local MIN_FIT_SCALE = 0.6
 local PANEL_WIDTH = 420
+
+-- Écran de chargement tout de suite : il couvre l'interface pendant la mise en place.
+local loading = LoadingScreen.mount(playerGui)
 
 OfficeView.start()
 
@@ -672,18 +677,11 @@ local function closeFolder()
 	end)
 end
 
-local introAttempted = false
-
 local function render(profile: any)
 	if type(profile) ~= "table" then
 		return
 	end
 	profileState = profile
-	-- Première connexion (coach pas encore nommé) : intro au Collège des Tilleuls, puis inscription.
-	if not introAttempted and type(profile.firstName) ~= "string" then
-		introAttempted = true
-		task.spawn(IntroCinematic.play, playerGui)
-	end
 	squad.setProfile(profile)
 	local coach = Coach.compute(profile.schoolId, profile.surnameId)
 
@@ -1013,3 +1011,37 @@ end)
 
 ProfileUpdated.OnClientEvent:Connect(render)
 render(GetProfile:InvokeServer())
+
+-- ─── Arrivée dans le jeu ───────────────────────────────────────────────────
+-- Nouveau joueur : intro (une seule fois) → fond blanc → chargement → bureau.
+-- Joueur qui revient : chargement → bureau.
+
+local function officeReady(): boolean
+	local name = player:GetAttribute("OfficeName")
+	local offices = workspace:FindFirstChild("Offices")
+	local office = if type(name) == "string" and offices then offices:FindFirstChild(name) else nil
+	return office ~= nil and office:FindFirstChild("CoachSeat") ~= nil and profileState ~= nil
+end
+
+task.spawn(function()
+	-- Le profil peut arriver un peu après (chargement des données côté serveur).
+	local waited = 0
+	while profileState == nil and waited < 15 do
+		waited += task.wait(0.1)
+	end
+
+	if profileState and profileState.showIntro == true then
+		loading.hide()
+		local played, cleanup = IntroCinematic.play(playerGui)
+		if played then
+			IntroSeen:FireServer() -- seulement si elle a vraiment été jouée (carte présente)
+		end
+		loading.show()
+		if played and cleanup then
+			cleanup() -- l'écran de chargement (blanc) couvre déjà tout
+		end
+	end
+
+	local office = workspace:FindFirstChild("Offices")
+	loading.finish(officeReady, if office then { office, gui } else { gui })
+end)

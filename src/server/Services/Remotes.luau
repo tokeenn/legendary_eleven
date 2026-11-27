@@ -32,6 +32,7 @@ local Remotes = {
 	StartMatch = remoteFunction("StartMatch"),
 	MatchChoice = remoteEvent("MatchChoice"),
 	MatchEvent = remoteEvent("MatchEvent"),
+	IntroSeen = remoteEvent("IntroSeen"),
 	ProfileUpdated = remoteEvent("ProfileUpdated"),
 }
 
