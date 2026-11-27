@@ -1,0 +1,132 @@
+--!strict
+-- Hub : chaque joueur a son propre bureau de coach (loin des autres), son avatar y est assis.
+-- Le bureau reste chargé en permanence pour son propriétaire (streaming), la caméra est gérée côté client.
+
+local Lighting = game:GetService("Lighting")
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local Config = ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config")
+local Schools = require(Config:WaitForChild("Schools"))
+local Surnames = require(Config:WaitForChild("Surnames"))
+
+local OfficeBuilder = require(script.Parent.Parent.Office.OfficeBuilder)
+local PlayerData = require(script.Parent.PlayerData)
+
+local SLOT_SPACING = 600
+local OFFICE_HEIGHT = 300
+
+local folder = Instance.new("Folder")
+folder.Name = "Offices"
+folder.Parent = workspace
+
+local offices: { [Player]: OfficeBuilder.Office } = {}
+local slotOf: { [Player]: number } = {}
+local usedSlots: { [number]: boolean } = {}
+
+local OfficeService = {}
+
+local function freeSlot(): number
+	local slot = 1
+	while usedSlots[slot] do
+		slot += 1
+	end
+	usedSlots[slot] = true
+	return slot
+end
+
+local function seat(player: Player, character: Model)
+	local office = offices[player]
+	if not office then
+		return
+	end
+	local humanoid = character:WaitForChild("Humanoid", 10) :: Humanoid?
+	local root = character:WaitForChild("HumanoidRootPart", 10) :: BasePart?
+	if not humanoid or not root or offices[player] ~= office then
+		return
+	end
+	humanoid.UseJumpPower = true
+	humanoid.JumpPower = 0 -- rester assis
+	character:PivotTo(office.seat.CFrame * CFrame.new(0, 3, 0))
+	task.wait() -- laisse la physique placer le personnage avant de l'asseoir
+	if office.seat.Parent and humanoid.Parent then
+		office.seat:Sit(humanoid)
+	end
+end
+
+-- Met à jour la plaque du bureau et le fanion (nom du coach, couleurs de l'école).
+function OfficeService.refresh(player: Player)
+	local office = offices[player]
+	local data = PlayerData.get(player)
+	if not office or not data then
+		return
+	end
+	local surname = Surnames.get(data.surnameId)
+	office.nameplate.Text = ("COACH %s %s"):format(
+		data.firstName or "",
+		if surname then surname.displayName else ""
+	)
+	local school = Schools.get(data.schoolId)
+	if school then
+		office.pennant.Color = school.palette.primary
+		office.clubLabel.Text = string.upper(school.clubName)
+		office.clubLabel.TextColor3 = school.palette.secondary
+	end
+end
+
+local function setupLighting()
+	-- Fin d'après-midi : lumière chaude sur le stade, projecteurs déjà allumés.
+	Lighting.ClockTime = 17.4
+	Lighting.Brightness = 2
+	Lighting.Ambient = Color3.fromHex("5A5248")
+	Lighting.OutdoorAmbient = Color3.fromHex("8A7A66")
+	Lighting.EnvironmentDiffuseScale = 0.5
+	Lighting.EnvironmentSpecularScale = 0.5
+end
+
+function OfficeService.start()
+	setupLighting()
+
+	local function onPlayerAdded(player: Player)
+		local slot = freeSlot()
+		slotOf[player] = slot
+		local origin = CFrame.new(slot * SLOT_SPACING, OFFICE_HEIGHT, 0)
+		local office = OfficeBuilder.build(origin, tostring(player.UserId))
+		office.model.ModelStreamingMode = Enum.ModelStreamingMode.PersistentPerPlayer
+		office.model.Parent = folder
+		office.model:AddPersistentPlayer(player)
+		offices[player] = office
+		player:SetAttribute("OfficeName", office.model.Name)
+
+		player.CharacterAdded:Connect(function(character)
+			seat(player, character)
+		end)
+		if player.Character then
+			task.spawn(seat, player, player.Character)
+		end
+	end
+
+	Players.PlayerAdded:Connect(onPlayerAdded)
+	for _, player in Players:GetPlayers() do
+		task.spawn(onPlayerAdded, player)
+	end
+
+	PlayerData.onLoaded(function(player)
+		OfficeService.refresh(player)
+	end)
+
+	Players.PlayerRemoving:Connect(function(player)
+		local office = offices[player]
+		if office then
+			office.model:Destroy()
+		end
+		offices[player] = nil
+		local slot = slotOf[player]
+		if slot then
+			usedSlots[slot] = nil
+		end
+		slotOf[player] = nil
+	end)
+end
+
+return OfficeService

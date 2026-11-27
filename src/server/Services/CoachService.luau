@@ -13,9 +13,11 @@ local Schools = require(Config:WaitForChild("Schools"))
 local Surnames = require(Config:WaitForChild("Surnames"))
 local RarityRoll = require(Shared:WaitForChild("Util"):WaitForChild("RarityRoll"))
 local CoachName = require(Shared:WaitForChild("CoachName"))
+local Tutorial = require(Config:WaitForChild("Tutorial"))
 
 local PlayerData = require(script.Parent.PlayerData)
 local Remotes = require(script.Parent.Remotes)
+local OfficeService = require(script.Parent.OfficeService)
 
 type IdentityKind = PlayerData.IdentityKind
 
@@ -85,6 +87,7 @@ local function snapshot(data: PlayerData.Data)
 		notorietyLifetime = data.notorietyLifetime,
 		prestige = data.prestige,
 		rosterCount = #data.roster,
+		tutorialStep = data.tutorialStep,
 		lineups = {
 			quick = table.clone(data.lineups.quick),
 			full = table.clone(data.lineups.full),
@@ -95,6 +98,7 @@ end
 
 local function push(player: Player, data: PlayerData.Data)
 	Remotes.ProfileUpdated:FireClient(player, snapshot(data))
+	OfficeService.refresh(player) -- plaque et fanion du bureau
 end
 
 -- Utilisé par les autres services après une modification des données.
@@ -197,6 +201,23 @@ function CoachService.start()
 		data.pending[identityKind] = nil
 		push(player, data)
 
+		return { ok = true }
+	end
+
+	-- Tutoriel : le client signale la fin de l'étape en cours (aucun effet sur l'économie).
+	Remotes.AdvanceTutorial.OnServerInvoke = function(player: Player, completed: unknown)
+		local data = PlayerData.get(player)
+		if not data then
+			return { ok = false, error = "not_loaded" }
+		end
+		if type(completed) ~= "number" or completed ~= data.tutorialStep then
+			return { ok = false, error = "invalid" }
+		end
+		if data.firstName == nil or data.tutorialStep >= #Tutorial.STEPS then
+			return { ok = false, error = "invalid" }
+		end
+		data.tutorialStep += 1
+		push(player, data)
 		return { ok = true }
 	end
 

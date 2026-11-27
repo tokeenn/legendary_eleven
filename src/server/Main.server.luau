@@ -42,8 +42,10 @@ local PlayerData = require(Services:WaitForChild("PlayerData"))
 local CoachService = require(Services:WaitForChild("CoachService"))
 local RecruitService = require(Services:WaitForChild("RecruitService"))
 local SquadService = require(Services:WaitForChild("SquadService"))
+local OfficeService = require(Services:WaitForChild("OfficeService"))
 
 -- Ordre important : fondateurs ajoutés, puis compositions remplies, avant le premier envoi du profil.
+OfficeService.start()
 RecruitService.start()
 SquadService.start()
 CoachService.start()

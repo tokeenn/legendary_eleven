@@ -49,6 +49,7 @@ export type Screen = {
 	close: () -> (),
 	isOpen: () -> boolean,
 	setProfile: (profile: any) -> (),
+	onClosed: (callback: () -> ()) -> (),
 }
 
 local SquadScreen = {}
@@ -466,14 +467,24 @@ function SquadScreen.mount(playerGui: PlayerGui): Screen
 
 	local screen: Screen
 
+	local closedCallbacks: { () -> () } = {}
 	local function close()
+		if not gui.Enabled then
+			return
+		end
 		gui.Enabled = false
 		selectedSlot = nil
 		errorText = nil
+		for _, callback in closedCallbacks do
+			callback()
+		end
 	end
 	closeButton.Activated:Connect(close)
 
 	screen = {
+		onClosed = function(callback: () -> ())
+			table.insert(closedCallbacks, callback)
+		end,
 		open = function()
 			gui.Enabled = true
 			fit()

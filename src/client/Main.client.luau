@@ -1,6 +1,6 @@
 --!strict
--- Écran « Fiche du coach » : école, lignée, aptitudes, réputation, tirages, recrutement.
--- Direction artistique : docs/design/ART_DIRECTION.md.
+-- Hub du coach : vue 3D du bureau + HUD (menu, monnaies) + une fiche ouverte à la fois
+-- (Mon coach, Recrutement, Effectif) + tutoriel guidé. Direction artistique : « Le carnet du coach ».
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -13,16 +13,19 @@ local Schools = require(Config:WaitForChild("Schools"))
 local Surnames = require(Config:WaitForChild("Surnames"))
 local Notoriety = require(Config:WaitForChild("Notoriety"))
 local Monetization = require(Config:WaitForChild("Monetization"))
+local Teams = require(Config:WaitForChild("Teams"))
 local Coach = require(Shared:WaitForChild("Coach"))
 local Recruitment = require(Shared:WaitForChild("Recruitment"))
 local CoachName = require(Shared:WaitForChild("CoachName"))
-local Teams = require(Config:WaitForChild("Teams"))
 
+local OfficeView = require(script.Parent:WaitForChild("OfficeView"))
 local UI = script.Parent:WaitForChild("UI")
 local Theme = require(UI:WaitForChild("Theme"))
 local C = require(UI:WaitForChild("Components"))
 local PackOpening = require(UI:WaitForChild("PackOpening"))
 local SquadScreen = require(UI:WaitForChild("SquadScreen"))
+local Hud = require(UI:WaitForChild("Hud"))
+local Tutorial = require(UI:WaitForChild("Tutorial"))
 
 local Remotes = ReplicatedStorage:WaitForChild("Remotes")
 local GetProfile = Remotes:WaitForChild("GetProfile") :: RemoteFunction
@@ -38,6 +41,7 @@ local color = Theme.Color
 local font = Theme.Font
 
 type Kind = "school" | "surname"
+type PanelId = "coach" | "recruit" | "squad"
 
 local ERRORS = {
 	cooldown = "Doucement, coach !",
@@ -59,60 +63,21 @@ local ERRORS = {
 
 local STAT_BAR_MAX = 30
 local MIN_FIT_SCALE = 0.6
+local PANEL_WIDTH = 420
 
--- ─── Mise en page adaptative ───────────────────────────────────────────────
+OfficeView.start()
+
+-- ─── Calques ───────────────────────────────────────────────────────────────
+
+local hud = Hud.mount(playerGui)
 
 local gui = Instance.new("ScreenGui")
-gui.Name = "CoachSheet"
+gui.Name = "Panels"
+gui.DisplayOrder = 5
 gui.ResetOnSpawn = false
 gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 
--- Deux fiches : côte à côte en paysage (cas majoritaire sur mobile), empilées en portrait.
-local board = Instance.new("Frame")
-board.AnchorPoint = Vector2.new(0.5, 0.5)
-board.Position = UDim2.fromScale(0.5, 0.5)
-board.AutomaticSize = Enum.AutomaticSize.XY
-board.BackgroundTransparency = 1
-board.Parent = gui
-local boardLayout = C.list(board, 24, true)
-boardLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
-local fitScale = Instance.new("UIScale")
-fitScale.Parent = board
-
-local function sheetSlot(index: number): (Frame, Frame, Frame)
-	local slot = Instance.new("Frame")
-	slot.BackgroundTransparency = 1
-	slot.Size = UDim2.fromOffset(400, 0)
-	slot.AutomaticSize = Enum.AutomaticSize.Y
-	slot.LayoutOrder = index
-	slot.Parent = board
-	local holder, card = C.paperCard(slot)
-	C.padding(card, 18, 22)
-	C.list(card, 8)
-	return slot, holder, card
-end
-
-local identitySlot, sheetHolder, sheet = sheetSlot(1)
-local actionSlot, deskHolder, desk = sheetSlot(2)
-C.clip(sheetHolder)
-C.clip(deskHolder)
-
--- Zone réellement disponible (barre du haut et encoches exclues) = taille du ScreenGui.
-local function relayout()
-	local area = gui.AbsoluteSize
-	if area.X <= 0 then
-		return
-	end
-	local landscape = area.X > area.Y * 1.15
-	boardLayout.FillDirection = if landscape
-		then Enum.FillDirection.Horizontal
-		else Enum.FillDirection.Vertical
-	local width = if landscape then math.min(400, (area.X * 0.94 - 24) / 2) else math.min(420, area.X * 0.92)
-	identitySlot.Size = UDim2.fromOffset(width, 0)
-	actionSlot.Size = UDim2.fromOffset(width, 0)
-end
-
--- Réduit `target` pour qu'il tienne dans la zone, sans l'agrandir ni descendre sous MIN_FIT_SCALE.
+-- Réduit `target` pour qu'il tienne à l'écran, sans l'agrandir ni descendre sous MIN_FIT_SCALE.
 local function fitTo(target: GuiObject, scale: UIScale)
 	local area = gui.AbsoluteSize
 	local current = math.max(scale.Scale, 0.01)
@@ -122,7 +87,7 @@ local function fitTo(target: GuiObject, scale: UIScale)
 		return
 	end
 	local wanted =
-		math.clamp(math.min(1, area.X * 0.96 / naturalX, area.Y * 0.94 / naturalY), MIN_FIT_SCALE, 1)
+		math.clamp(math.min(1, area.X * 0.94 / naturalX, area.Y * 0.92 / naturalY), MIN_FIT_SCALE, 1)
 	if math.abs(wanted - scale.Scale) > 0.002 then
 		scale.Scale = wanted
 	end
@@ -135,9 +100,7 @@ local function registerFit(target: GuiObject, scale: UIScale)
 		fitTo(target, scale)
 	end)
 end
-
 local function refit()
-	relayout()
 	task.defer(function()
 		for _, entry in fitTargets do
 			fitTo(entry.target, entry.scale)
@@ -149,6 +112,17 @@ local order = 0
 local function nextOrder(): number
 	order += 1
 	return order
+end
+
+local function note(parent: Instance, textFont: Font, size: number, textColor: Color3): TextLabel
+	return C.text({
+		text = "",
+		font = textFont,
+		size = size,
+		color = textColor,
+		order = nextOrder(),
+		parent = parent,
+	})
 end
 
 local function halfRow(parent: Instance): Frame
@@ -172,18 +146,100 @@ local function halfButton(row: Frame, text: string, fill: Color3, index: number)
 	return face
 end
 
-local function note(parent: Instance, textFont: Font, size: number, textColor: Color3): TextLabel
-	return C.text({
-		text = "",
-		font = textFont,
-		size = size,
-		color = textColor,
-		order = nextOrder(),
-		parent = parent,
-	})
+-- ─── Fiches (une seule ouverte à la fois) ──────────────────────────────────
+
+-- Fond assombri derrière la fiche ; le toucher ferme la fiche (code courant des jeux mobiles).
+local dim = Instance.new("TextButton")
+dim.Name = "Dim"
+dim.Text = ""
+dim.AutoButtonColor = false
+dim.Size = UDim2.fromScale(1, 1)
+dim.BackgroundColor3 = color.board
+dim.BackgroundTransparency = 0.45
+dim.BorderSizePixel = 0
+dim.Visible = false
+dim.Parent = gui
+
+type Panel = { column: Frame, holder: Frame, card: Frame }
+
+local function makePanel(): Panel
+	local column = Instance.new("Frame")
+	column.AnchorPoint = Vector2.new(0.5, 0.5)
+	column.Position = UDim2.fromScale(0.5, 0.5)
+	column.Size = UDim2.fromOffset(PANEL_WIDTH, 0)
+	column.AutomaticSize = Enum.AutomaticSize.Y
+	column.BackgroundTransparency = 1
+	column.Visible = false
+	column.ZIndex = 2
+	column.Parent = gui
+	local scale = Instance.new("UIScale")
+	scale.Parent = column
+	registerFit(column, scale)
+
+	local holder, card = C.paperCard(column)
+	C.clip(holder)
+	C.padding(card, 18, 22)
+	C.list(card, 8)
+	return { column = column, holder = holder, card = card }
 end
 
--- ─── Fiche 1 : identité du coach ───────────────────────────────────────────
+-- Bouton « X » de fermeture, en haut à droite de la fiche.
+local function closeButton(panel: Panel): TextButton
+	local x = Instance.new("TextButton")
+	x.AutoButtonColor = false
+	x.BorderSizePixel = 0
+	x.BackgroundColor3 = color.stampRed
+	x.AnchorPoint = Vector2.new(0.5, 0.5)
+	x.Position = UDim2.new(1, -4, 0, 4)
+	x.Size = UDim2.fromOffset(40, 40)
+	x.FontFace = font.display
+	x.TextSize = 24
+	x.TextColor3 = color.white
+	x.Text = "X"
+	x.ZIndex = 8
+	x.Parent = panel.holder
+	C.stroke(x)
+	return x
+end
+
+-- Bloc « Voir les taux » (obligation Roblox : consultables avant tout tirage).
+local function ratesBlock(parent: Instance): TextLabel
+	local toggle = Instance.new("TextButton")
+	toggle.BackgroundTransparency = 1
+	toggle.Size = UDim2.new(1, 0, 0, 22)
+	toggle.FontFace = font.typewriter
+	toggle.TextSize = 13
+	Theme.bindSchool(toggle, "TextColor3", "primary")
+	toggle.TextXAlignment = Enum.TextXAlignment.Left
+	toggle.Text = "› Voir les taux"
+	toggle.LayoutOrder = nextOrder()
+	toggle.Parent = parent
+	local rates = note(parent, font.typewriter, 12, color.pencil)
+	rates.Visible = false
+	toggle.Activated:Connect(function()
+		rates.Visible = not rates.Visible
+		toggle.Text = if rates.Visible then "‹ Masquer les taux" else "› Voir les taux"
+		refit()
+	end)
+	return rates
+end
+
+local function formatRates(rates: { [Rarities.Rarity]: number }): string
+	local parts = {}
+	for _, rarity in Rarities.ORDER do
+		local rate = rates[rarity] or 0
+		if rate > 0 then
+			table.insert(parts, ("%s %s %%"):format(Rarities.INFO[rarity].displayName, tostring(rate)))
+		end
+	end
+	return table.concat(parts, " · ")
+end
+
+-- ─── Fiche « Mon coach » ───────────────────────────────────────────────────
+
+local coachPanel = makePanel()
+local coachClose = closeButton(coachPanel)
+local sheet = coachPanel.card
 
 local clubTitle, schoolSubtitle, banner = C.banner(sheet, nextOrder())
 local CREST_SIZE = 54
@@ -223,7 +279,6 @@ local function fieldRow(labelText: string): (TextLabel, C.Stamp)
 	local stamp = C.stamp(row, 120)
 	stamp.frame.AnchorPoint = Vector2.new(1, 0.5)
 	stamp.frame.Position = UDim2.new(1, -2, 0.5, 0)
-
 	return value, stamp
 end
 
@@ -234,12 +289,10 @@ local schoolValue, schoolStamp = fieldRow("ÉCOLE")
 
 C.rule(sheet, nextOrder(), color.ink, 2)
 C.text({ text = "APTITUDES", font = font.display, size = 16, order = nextOrder(), parent = sheet })
-
 local statTactics = C.statRow(sheet, "TACTIQUE", nextOrder())
 local statTraining = C.statRow(sheet, "ENTRAÎNEMENT", nextOrder())
 local statScouting = C.statRow(sheet, "RECRUTEMENT", nextOrder())
 local statCharisma = C.statRow(sheet, "CHARISME", nextOrder())
-
 local perkNote = note(sheet, font.hand, 18, color.ink)
 Theme.bindSchool(perkNote, "TextColor3", "primary")
 
@@ -248,59 +301,38 @@ local reputationLabel = note(sheet, font.display, 16, color.ink)
 local setReputation = C.meter(sheet, nextOrder(), color.lightning)
 local reputationDetail = note(sheet, font.typewriter, 13, color.pencil)
 
--- ─── Fiche 2 : bureau du coach ─────────────────────────────────────────────
+C.rule(sheet, nextOrder(), color.ink, 2)
+C.text({ text = "CHANGER D'IDENTITÉ", font = font.display, size = 16, order = nextOrder(), parent = sheet })
+local identityRow = halfRow(sheet)
+local rollSurnameButton = halfButton(identityRow, "", Theme.School.primary, 1)
+local rollSchoolButton = halfButton(identityRow, "", Theme.School.primary, 2)
+Theme.bindSchool(rollSchoolButton, "@Fill", "primary")
+Theme.bindSchool(rollSurnameButton, "@Fill", "primary")
+local pityNote = note(sheet, font.hand, 17, color.pencil)
+local identityRates = ratesBlock(sheet)
 
-C.text({ text = "BUREAU DU COACH", font = font.display, size = 26, order = nextOrder(), parent = desk })
+-- ─── Fiche « Recrutement » ─────────────────────────────────────────────────
+
+local recruitPanel = makePanel()
+local recruitClose = closeButton(recruitPanel)
+local desk = recruitPanel.card
+
+C.text({ text = "RECRUTEMENT", font = font.display, size = 28, order = nextOrder(), parent = desk })
+C.text({
+	text = "Ouvre un dossier : pays, poste, club… puis la recrue !",
+	font = font.hand,
+	size = 19,
+	color = color.pencil,
+	order = nextOrder(),
+	parent = desk,
+})
 C.rule(desk, nextOrder(), color.lightning, 5)
-
-C.text({ text = "RECRUTEMENT", font = font.display, size = 16, order = nextOrder(), parent = desk })
 local walletNote = note(desk, font.typewriter, 13, color.ink)
 local recruitRow = halfRow(desk)
 local recruitOneButton = halfButton(recruitRow, "", color.signal, 1)
 local recruitFiveButton = halfButton(recruitRow, "", color.signal, 2)
 local recruitNote = note(desk, font.hand, 17, color.pencil)
-local squadButton = C.button(desk, "EFFECTIF & COMPOSITION", color.ink, nextOrder())
-C.setEnabled(squadButton, false) -- activé au premier rendu du profil
-
-C.rule(desk, nextOrder(), color.ink, 2)
-C.text({ text = "TIRAGES D'IDENTITÉ", font = font.display, size = 16, order = nextOrder(), parent = desk })
-local identityRow = halfRow(desk)
-local rollSchoolButton = halfButton(identityRow, "", Theme.School.primary, 1)
-local rollSurnameButton = halfButton(identityRow, "", Theme.School.primary, 2)
-Theme.bindSchool(rollSchoolButton, "@Fill", "primary")
-Theme.bindSchool(rollSurnameButton, "@Fill", "primary")
-local pityNote = note(desk, font.hand, 17, color.pencil)
-
-local statusNote = note(desk, font.hand, 18, color.stampRed)
-
--- Taux affichés sur demande (obligation Roblox : consultables avant tout tirage).
-local ratesToggle = Instance.new("TextButton")
-ratesToggle.BackgroundTransparency = 1
-ratesToggle.Size = UDim2.new(1, 0, 0, 22)
-ratesToggle.FontFace = font.typewriter
-ratesToggle.TextSize = 13
-Theme.bindSchool(ratesToggle, "TextColor3", "primary")
-ratesToggle.TextXAlignment = Enum.TextXAlignment.Left
-ratesToggle.Text = "› Voir les taux"
-ratesToggle.LayoutOrder = nextOrder()
-ratesToggle.Parent = desk
-local ratesNote = note(desk, font.typewriter, 12, color.pencil)
-ratesNote.Visible = false
-ratesToggle.Activated:Connect(function()
-	ratesNote.Visible = not ratesNote.Visible
-	ratesToggle.Text = if ratesNote.Visible then "‹ Masquer les taux" else "› Voir les taux"
-end)
-
-local function formatRates(rates: { [Rarities.Rarity]: number }): string
-	local parts = {}
-	for _, rarity in Rarities.ORDER do
-		local rate = rates[rarity] or 0
-		if rate > 0 then
-			table.insert(parts, ("%s %s %%"):format(Rarities.INFO[rarity].displayName, tostring(rate)))
-		end
-	end
-	return table.concat(parts, " · ")
-end
+local recruitRates = ratesBlock(desk)
 
 -- ─── Dossier de tirage d'identité (superposé) ──────────────────────────────
 
@@ -326,6 +358,7 @@ folderLimit.MaxSize = Vector2.new(420, math.huge)
 folderLimit.Parent = folderColumn
 local folderFit = Instance.new("UIScale")
 folderFit.Parent = folderColumn
+registerFit(folderColumn, folderFit)
 
 local folderHolder, folder = C.paperCard(folderColumn, color.kraft)
 C.padding(folder, 18, 18)
@@ -357,7 +390,6 @@ stampSlot.Parent = folder
 local folderStamp = C.stamp(stampSlot, 170)
 folderStamp.frame.AnchorPoint = Vector2.new(0, 0.5)
 folderStamp.frame.Position = UDim2.new(0, 4, 0.5, 0)
--- Écusson de l'école proposée (affiché seulement pour un dossier d'école).
 local folderCrest = C.crest(stampSlot, 44)
 folderCrest.frame.AnchorPoint = Vector2.new(1, 0.5)
 folderCrest.frame.Position = UDim2.new(1, -6, 0.5, 0)
@@ -381,7 +413,8 @@ local creationOverlay = Instance.new("Frame")
 creationOverlay.Name = "CreationOverlay"
 creationOverlay.Size = UDim2.fromScale(1, 1)
 creationOverlay.BackgroundColor3 = color.board
-creationOverlay.BackgroundTransparency = 0.1
+creationOverlay.BackgroundTransparency = 0.35
+creationOverlay.BorderSizePixel = 0
 creationOverlay.Visible = false
 creationOverlay.ZIndex = 30
 creationOverlay.Active = true
@@ -399,6 +432,7 @@ creationLimit.MaxSize = Vector2.new(420, math.huge)
 creationLimit.Parent = creationColumn
 local creationFit = Instance.new("UIScale")
 creationFit.Parent = creationColumn
+registerFit(creationColumn, creationFit)
 
 local creationHolder, creationCard = C.paperCard(creationColumn)
 C.clip(creationHolder)
@@ -457,12 +491,52 @@ local signButton = C.button(signSlot, "SIGNER LA FICHE", color.pitch, 1)
 C.setEnabled(signButton, false)
 
 gui.Parent = playerGui
-local squad = SquadScreen.mount(playerGui)
 gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(refit)
-registerFit(board, fitScale)
-registerFit(folderColumn, folderFit)
-registerFit(creationColumn, creationFit)
-refit()
+local squad = SquadScreen.mount(playerGui)
+
+-- ─── Gestion des fiches ────────────────────────────────────────────────────
+
+local panels: { [PanelId]: Panel } = { coach = coachPanel, recruit = recruitPanel }
+local openPanelId: PanelId? = nil
+local tutorial: Tutorial.Controller
+
+local function closePanels()
+	for _, panel in panels do
+		panel.column.Visible = false
+	end
+	dim.Visible = false
+	local wasSquad = openPanelId == "squad"
+	openPanelId = nil
+	if wasSquad then
+		squad.close()
+	end
+	tutorial.setDialogHidden(false)
+end
+
+local function showPanel(id: PanelId)
+	closePanels()
+	openPanelId = id
+	tutorial.setDialogHidden(true)
+	if id == "squad" then
+		squad.open()
+		return
+	end
+	local panel = panels[id]
+	dim.Visible = true
+	panel.column.Visible = true
+	C.popIn(panel.holder)
+	refit()
+end
+
+squad.onClosed(function()
+	if openPanelId == "squad" then
+		openPanelId = nil
+		tutorial.setDialogHidden(false)
+	end
+end)
+dim.Activated:Connect(closePanels)
+coachClose.Activated:Connect(closePanels)
+recruitClose.Activated:Connect(closePanels)
 
 -- ─── Rendu ─────────────────────────────────────────────────────────────────
 
@@ -506,6 +580,16 @@ local openKind: Kind? = nil
 local freshRoll: { [Kind]: boolean } = {}
 local packOpen = false
 local profileState: any = nil
+local tutorialLock: { active: boolean, target: Hud.ButtonId? } = { active = false, target = nil }
+
+-- État du HUD : bloqué pendant l'inscription et les animations, verrouillé par le tutoriel.
+local function refreshHud()
+	local blocked = creationOverlay.Visible
+		or packOpen
+		or (tutorialLock.active and tutorialLock.target == nil)
+	hud.setEnabled(not blocked)
+	hud.setLocked(if tutorialLock.active then tutorialLock.target else nil)
+end
 
 local function openFolder(kind: Kind, pendingId: string, currentId: string?)
 	local entry = entryOf(kind, pendingId)
@@ -588,38 +672,22 @@ local function render(profile: any)
 	end
 	profileState = profile
 	squad.setProfile(profile)
-	C.setEnabled(squadButton, not packOpen)
 	local coach = Coach.compute(profile.schoolId, profile.surnameId)
 
-	-- Identité
+	-- École : couleurs de l'interface et écusson
 	local school = entryOf("school", profile.schoolId)
-	clubTitle.Text = coach.clubName
-	schoolSubtitle.Text = if school then school.name else "Sans école"
-
-	-- Couleurs et écusson de l'école : toute l'interface suit l'école du coach.
 	local schoolDef = Schools.get(profile.schoolId) or Schools.get(Schools.STARTER_ID)
 	if schoolDef and profile.schoolId ~= lastSchoolId then
 		Theme.applySchool(schoolDef.palette.primary, schoolDef.palette.secondary)
 		bannerCrest.set(schoolDef.palette, schoolDef.crest)
 	end
+	clubTitle.Text = coach.clubName
+	schoolSubtitle.Text = if school then school.name else "Sans école"
 
-	firstNameValue.Text = if type(profile.firstName) == "string" then profile.firstName else "—"
-
-	-- Fiche d'inscription tant que le prénom n'est pas choisi.
-	local needsName = type(profile.firstName) ~= "string"
-	if needsName and not creationOverlay.Visible then
-		C.popIn(creationHolder)
-	end
-	creationOverlay.Visible = needsName
-	local surnameDef = Surnames.get(profile.surnameId)
-	surnameHint.Text = if surnameDef
-		then ("Nom de famille tiré au sort : %s (%s). Tu pourras le retirer depuis ton bureau."):format(
-			surnameDef.displayName,
-			Rarities.INFO[surnameDef.rarity].displayName
-		)
-		else ""
-
+	-- Identité
+	local hasName = type(profile.firstName) == "string"
 	local surname = entryOf("surname", profile.surnameId)
+	firstNameValue.Text = if hasName then profile.firstName else "—"
 	surnameValue.Text = if surname then surname.name else "—"
 	schoolValue.Text = if school then school.name else "—"
 	if surname then
@@ -638,6 +706,18 @@ local function render(profile: any)
 	lastSurnameId = profile.surnameId
 	lastSchoolId = profile.schoolId
 
+	-- Fiche d'inscription tant que le prénom n'est pas choisi.
+	if not hasName and not creationOverlay.Visible then
+		C.popIn(creationHolder)
+	end
+	creationOverlay.Visible = not hasName
+	surnameHint.Text = if surname
+		then ("Nom de famille tiré au sort : %s (%s). Tu pourras le retirer depuis ta fiche de coach."):format(
+			surname.name,
+			Rarities.INFO[surname.rarity].displayName
+		)
+		else ""
+
 	local s = coach.stats
 	statTactics(s.tactics, STAT_BAR_MAX)
 	statTraining(s.training, STAT_BAR_MAX)
@@ -649,7 +729,8 @@ local function render(profile: any)
 	local lifetime = profile.notorietyLifetime :: number
 	local tier = Notoriety.getTier(lifetime)
 	local nextTier = nextTierOf(lifetime)
-	reputationLabel.Text = ("RÉPUTATION — %s"):format(Theme.TIER_LABEL[tier.id] or tier.displayName)
+	local tierLabel = Theme.TIER_LABEL[tier.id] or tier.displayName
+	reputationLabel.Text = ("RÉPUTATION — %s"):format(tierLabel)
 	if nextTier then
 		setReputation((lifetime - tier.min) / (nextTier.min - tier.min))
 		reputationDetail.Text = ("%d / %d vers « %s » · gain ×%.2f"):format(
@@ -663,14 +744,22 @@ local function render(profile: any)
 		reputationDetail.Text = "Palier maximum atteint"
 	end
 
+	-- HUD
+	local surnameText = if surname then surname.name else ""
+	hud.setClub(
+		coach.clubName,
+		if hasName then ("Coach %s %s"):format(profile.firstName, surnameText) else "Nouveau coach",
+		if schoolDef then schoolDef.palette else nil,
+		if schoolDef then schoolDef.crest else nil
+	)
+	hud.setWallet(thousands(profile.prestige), ("%d · %s"):format(profile.notoriety, tierLabel))
+
 	-- Recrutement
 	local maxRarity = tier.maxRecruitRarity
-	local capacity = Monetization.BASE_ROSTER_SIZE
-	walletNote.Text = ("Prestige %s · Notoriété %d · Effectif %d/%d"):format(
+	walletNote.Text = ("Prestige %s · Effectif %d/%d"):format(
 		thousands(profile.prestige),
-		profile.notoriety,
 		profile.rosterCount or 0,
-		capacity
+		Monetization.BASE_ROSTER_SIZE
 	)
 	recruitOneButton.Text = ("×1 · %s"):format(thousands(Recruitment.COST_SINGLE))
 	recruitFiveButton.Text = ("×%d · %s"):format(Recruitment.MULTI_COUNT, thousands(Recruitment.COST_MULTI))
@@ -685,32 +774,31 @@ local function render(profile: any)
 	else
 		recruitNote.Text = ("Rareté max : %s"):format(Rarities.INFO[maxRarity].displayName)
 	end
+	recruitRates.Text = ("Recrutement — %s"):format(formatRates(Recruitment.effectiveRates(maxRarity)))
 
 	-- Tirages d'identité
 	local schoolUnlocked = profile.schoolRerollUnlocked == true
+	rollSurnameButton.Text = ("NOM ×%d"):format(profile.spins.surname)
 	rollSchoolButton.Text = if schoolUnlocked
 		then ("ÉCOLE ×%d"):format(profile.spins.school)
 		else "ÉCOLE · VERROU"
-	rollSurnameButton.Text = ("NOM ×%d"):format(profile.spins.surname)
-	C.setEnabled(rollSchoolButton, schoolUnlocked and profile.spins.school > 0)
 	C.setEnabled(rollSurnameButton, profile.spins.surname > 0)
+	C.setEnabled(rollSchoolButton, schoolUnlocked and profile.spins.school > 0)
 	if schoolUnlocked then
-		pityNote.Text = ("Épique garanti dans %d · Légendaire garanti dans %d"):format(
-			Schools.PITY.threshold - profile.pity.school,
-			Surnames.PITY.threshold - profile.pity.surname
+		pityNote.Text = ("Légendaire garanti dans %d · Épique (école) dans %d"):format(
+			Surnames.PITY.threshold - profile.pity.surname,
+			Schools.PITY.threshold - profile.pity.school
 		)
 	else
 		local unlockTeam = Teams.get(Schools.REROLL_UNLOCK_TEAM)
-		pityNote.Text = ("Changer d'école : bats « %s » · Légendaire garanti dans %d"):format(
-			if unlockTeam then unlockTeam.displayName else "?",
-			Surnames.PITY.threshold - profile.pity.surname
+		pityNote.Text = ("Légendaire garanti dans %d · Changer d'école : bats « %s »"):format(
+			Surnames.PITY.threshold - profile.pity.surname,
+			if unlockTeam then unlockTeam.displayName else "?"
 		)
 	end
-
-	ratesNote.Text = ("Recrutement — %s\nÉcole — %s\nNom — %s"):format(
-		formatRates(Recruitment.effectiveRates(maxRarity)),
-		formatRates(Schools.RATES),
-		formatRates(Surnames.RATES)
+	identityRates.Text = ("Nom — %s\nÉcole — %s"):format(
+		formatRates(Surnames.RATES),
+		formatRates(Schools.RATES)
 	)
 
 	-- Dossier d'identité en attente (persiste même après une déconnexion)
@@ -723,7 +811,33 @@ local function render(profile: any)
 	else
 		closeFolder()
 	end
+
+	tutorial.setProfile(profile)
+	refreshHud()
+	refit()
 end
+
+-- ─── Tutoriel ──────────────────────────────────────────────────────────────
+
+tutorial = Tutorial.mount(playerGui, {
+	resolveTarget = function(target)
+		if target == "recruit" then
+			if openPanelId == "recruit" then
+				return if recruitFiveButton.Active then recruitFiveButton else recruitOneButton
+			end
+			return if openPanelId == nil then hud.buttons.recruit else nil
+		end
+		if openPanelId ~= nil then
+			return nil -- la fiche demandée est déjà ouverte
+		end
+		return hud.buttons[target]
+	end,
+	lockHud = function(target, active)
+		tutorialLock.active = active
+		tutorialLock.target = target
+		refreshHud()
+	end,
+})
 
 -- ─── Actions ───────────────────────────────────────────────────────────────
 
@@ -732,14 +846,13 @@ local busy = false
 -- Renvoie le résultat serveur si l'appel a réussi, sinon nil (message affiché).
 local function call(remote: RemoteFunction, ...: any): any
 	busy = true
-	statusNote.Text = ""
 	local ok, result = pcall(remote.InvokeServer, remote, ...)
 	busy = false
 	if not ok then
-		statusNote.Text = "Erreur réseau, réessaie."
+		hud.toast("Erreur réseau, réessaie.", true)
 		return nil
 	elseif type(result) == "table" and not result.ok then
-		statusNote.Text = ERRORS[result.error] or "Action impossible."
+		hud.toast(ERRORS[result.error] or "Action impossible.", true)
 		return nil
 	end
 	return result
@@ -764,14 +877,34 @@ local function recruit(count: number)
 		return
 	end
 	packOpen = true
+	tutorial.setSuspended(true)
 	render(profileState)
 	local ok, err = pcall(PackOpening.play, playerGui, result.results)
 	if not ok then
 		warn("[PackOpening]", err)
 	end
 	packOpen = false
+	tutorial.setSuspended(false)
+	if tutorial.isActive() then
+		closePanels() -- le tutoriel reprend depuis le bureau
+	end
+	tutorial.notify("recruited")
 	render(profileState)
 end
+
+hud.onPressed(function(id)
+	if id == "recruit" then
+		showPanel("recruit")
+	elseif id == "squad" then
+		showPanel("squad")
+		tutorial.notify("squadOpened")
+	elseif id == "coach" then
+		showPanel("coach")
+		tutorial.notify("coachOpened")
+	elseif id == "match" then
+		hud.toast("Les matchs arrivent très bientôt, coach !")
+	end
+end)
 
 rollSchoolButton.Activated:Connect(function()
 	if rollSchoolButton.Active then
@@ -786,11 +919,6 @@ end)
 recruitOneButton.Activated:Connect(function()
 	if recruitOneButton.Active then
 		recruit(1)
-	end
-end)
-squadButton.Activated:Connect(function()
-	if squadButton.Active and not packOpen then
-		squad.open()
 	end
 end)
 recruitFiveButton.Activated:Connect(function()
@@ -861,5 +989,3 @@ end)
 
 ProfileUpdated.OnClientEvent:Connect(render)
 render(GetProfile:InvokeServer())
-C.popIn(sheetHolder)
-C.popIn(deskHolder)

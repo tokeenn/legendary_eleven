@@ -44,6 +44,7 @@ export type Data = {
 	prestige: number, -- monnaie de jeu : boutique, entraînements, objets
 	-- Compositions par format (Config/MatchFormats) : uid par place, "" = vide.
 	lineups: { quick: { string }, full: { string } },
+	tutorialStep: number, -- nombre d'étapes du tutoriel terminées (Config/Tutorial)
 }
 
 -- Les tests en Studio écrivent dans une base séparée : ils ne touchent jamais aux vraies données.
@@ -71,6 +72,7 @@ local function defaultData(): Data
 			quick = table.create(MatchFormats.size(MatchFormats.BY_ID.quick), ""),
 			full = table.create(MatchFormats.size(MatchFormats.BY_ID.full), ""),
 		},
+		tutorialStep = 0,
 	}
 end
 
