@@ -87,6 +87,13 @@ end
 function OfficeService.start()
 	setupLighting()
 
+	-- Carte de l'intro (importée depuis Blender) : toujours chargée chez tous les joueurs,
+	-- même loin de leur bureau, pour que la caméra de l'intro la voie.
+	local map = workspace:FindFirstChild("Tilleuls")
+	if map and map:IsA("Model") then
+		map.ModelStreamingMode = Enum.ModelStreamingMode.Persistent
+	end
+
 	local function onPlayerAdded(player: Player)
 		local slot = freeSlot()
 		slotOf[player] = slot

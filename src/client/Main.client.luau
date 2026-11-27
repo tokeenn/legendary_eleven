@@ -19,6 +19,7 @@ local Recruitment = require(Shared:WaitForChild("Recruitment"))
 local CoachName = require(Shared:WaitForChild("CoachName"))
 
 local OfficeView = require(script.Parent:WaitForChild("OfficeView"))
+local IntroCinematic = require(script.Parent:WaitForChild("Intro"):WaitForChild("IntroCinematic"))
 local UI = script.Parent:WaitForChild("UI")
 local Theme = require(UI:WaitForChild("Theme"))
 local C = require(UI:WaitForChild("Components"))
@@ -671,11 +672,18 @@ local function closeFolder()
 	end)
 end
 
+local introAttempted = false
+
 local function render(profile: any)
 	if type(profile) ~= "table" then
 		return
 	end
 	profileState = profile
+	-- Première connexion (coach pas encore nommé) : intro au Collège des Tilleuls, puis inscription.
+	if not introAttempted and type(profile.firstName) ~= "string" then
+		introAttempted = true
+		task.spawn(IntroCinematic.play, playerGui)
+	end
 	squad.setProfile(profile)
 	local coach = Coach.compute(profile.schoolId, profile.surnameId)
 

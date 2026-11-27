@@ -342,17 +342,14 @@ function MatchScreen.mount(playerGui: PlayerGui): Screen
 	})
 
 	-- ─── Fin de match ──────────────────────────────────────────────────────
-	local endOverlay = frame(
-		gui,
-		{
-			Size = UDim2.fromScale(1, 1),
-			BackgroundColor3 = color.board,
-			BackgroundTransparency = 0.3,
-			Visible = false,
-			ZIndex = 30,
-			Active = true,
-		}
-	)
+	local endOverlay = frame(gui, {
+		Size = UDim2.fromScale(1, 1),
+		BackgroundColor3 = color.board,
+		BackgroundTransparency = 0.3,
+		Visible = false,
+		ZIndex = 30,
+		Active = true,
+	})
 	local endColumn = frame(endOverlay, {
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(0.5, 0.5),

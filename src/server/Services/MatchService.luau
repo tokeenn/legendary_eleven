@@ -352,17 +352,14 @@ local function playAction(session: Session, index: number, attackingSide: Side, 
 	-- 2. Tir contre le gardien
 	local shotHome = if attackingSide == "home" then carrier else 1
 	local shotAway = if attackingSide == "home" then 1 else carrier
-	send(
-		session,
-		{
-			type = "phase",
-			action = index,
-			attackingSide = attackingSide,
-			home = shotHome,
-			away = shotAway,
-			shot = true,
-		}
-	)
+	send(session, {
+		type = "phase",
+		action = index,
+		attackingSide = attackingSide,
+		home = shotHome,
+		away = shotAway,
+		shot = true,
+	})
 	task.wait(QuickMatch.PACE.phase)
 	if session.aborted then
 		return
