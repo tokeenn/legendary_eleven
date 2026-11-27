@@ -58,6 +58,7 @@ type Session = {
 	pendingPrompt: number?,
 	choice: Command?,
 	aborted: boolean,
+	mode: QuickMatch.Mode,
 }
 
 local rng = Random.new()
@@ -387,8 +388,11 @@ local function finish(session: Session)
 		else "loss"
 	local reward = QuickMatch.REWARDS[outcome]
 	local coach = Coach.compute(data.schoolId, data.surnameId)
-	local prestige = math.floor(reward.prestige * coach.incomeMultiplier + 0.5)
-	local notoriety = math.floor(reward.notoriety * coach.notorietyMultiplier + 0.5)
+	local training = session.mode == "training"
+	local prestigeFactor = if training then QuickMatch.TRAINING.prestigeFactor else 1
+	local notorietyFactor = if training then QuickMatch.TRAINING.notorietyFactor else 1
+	local prestige = math.floor(reward.prestige * prestigeFactor * coach.incomeMultiplier + 0.5)
+	local notoriety = math.floor(reward.notoriety * notorietyFactor * coach.notorietyMultiplier + 0.5)
 
 	data.prestige += prestige
 	data.notoriety += notoriety
@@ -404,8 +408,9 @@ local function finish(session: Session)
 		end
 	end
 
-	Analytics.currencyEarned(player, "Prestige", prestige, data.prestige, "QuickMatch_" .. outcome)
-	Analytics.currencyEarned(player, "Notoriety", notoriety, data.notoriety, "QuickMatch_" .. outcome)
+	local sku = (if training then "TrainingMatch_" else "QuickMatch_") .. outcome
+	Analytics.currencyEarned(player, "Prestige", prestige, data.prestige, sku)
+	Analytics.currencyEarned(player, "Notoriety", notoriety, data.notoriety, sku)
 
 	send(session, {
 		type = "end",
@@ -460,7 +465,8 @@ local function isTutorialMatch(data: PlayerData.Data): boolean
 end
 
 function MatchService.start()
-	Remotes.StartMatch.OnServerInvoke = function(player: Player)
+	Remotes.StartMatch.OnServerInvoke = function(player: Player, requestedMode: unknown)
+		local mode: QuickMatch.Mode = if requestedMode == "training" then "training" else "official"
 		if sessions[player] then
 			return { ok = false, error = "in_match" }
 		end
@@ -472,10 +478,16 @@ function MatchService.start()
 		if not home then
 			return { ok = false, error = "lineup_incomplete" }
 		end
-		local tutorial = isTutorialMatch(data)
+		-- Le match du tutoriel est toujours un vrai match (station « Match »).
+		local tutorial = mode == "official" and isTutorialMatch(data)
 		local level = averageLevel(home)
 		local away = if tutorial
 			then awayTeam(QuickMatch.TUTORIAL_OPPONENT, level, QuickMatch.TUTORIAL_STRENGTH)
+			elseif mode == "training" then awayTeam(
+				QuickMatch.TRAINING.opponent,
+				level,
+				QuickMatch.TRAINING.strength
+			)
 			else awayTeam(
 				QuickMatch.OPPONENTS[rng:NextInteger(1, #QuickMatch.OPPONENTS)],
 				level,
@@ -488,6 +500,7 @@ function MatchService.start()
 			away = away,
 			score = { home = 0, away = 0 },
 			tutorial = tutorial,
+			mode = mode,
 			promptId = 0,
 			pendingPrompt = nil,
 			choice = nil,

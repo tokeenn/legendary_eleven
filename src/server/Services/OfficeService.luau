@@ -56,6 +56,14 @@ local function seat(player: Player, character: Model)
 	end
 end
 
+-- Ramène le joueur à son bureau (retour du terrain) : il se rassoit à son fauteuil.
+function OfficeService.seatPlayer(player: Player)
+	local character = player.Character
+	if character then
+		task.spawn(seat, player, character)
+	end
+end
+
 -- Met à jour la plaque du bureau et le fanion (nom du coach, couleurs de l'école).
 function OfficeService.refresh(player: Player)
 	local office = offices[player]
@@ -76,18 +84,22 @@ function OfficeService.refresh(player: Player)
 	end
 end
 
--- Éclairage de jour « cosy » (cahier des charges du créateur) : lumineux mais contrasté.
--- La technologie « Future », l'Atmosphere, le ciel et les effets de post-traitement sont réglés
--- dans la place (Lighting) : la technologie d'éclairage n'est pas modifiable par script.
+-- Ambiance « nostalgique » : fin d'après-midi dorée, ombres longues et douces.
+-- La technologie « Future », l'Atmosphere, le ciel, les nuages et le post-traitement sont réglés
+-- dans la place (Lighting, Terrain) : la technologie d'éclairage n'est pas modifiable par script.
 local function setupLighting()
-	Lighting.ClockTime = 14.3
+	Lighting.ClockTime = 16.6
 	Lighting.GeographicLatitude = 35
-	Lighting.Brightness = 2.6
-	Lighting.Ambient = Color3.fromRGB(70, 74, 90)
-	Lighting.OutdoorAmbient = Color3.fromRGB(115, 120, 140)
-	Lighting.EnvironmentDiffuseScale = 0.6
-	Lighting.EnvironmentSpecularScale = 0.6
-	Lighting.ShadowSoftness = 0.15
+	Lighting.Brightness = 2.8
+	Lighting.Ambient = Color3.fromRGB(78, 72, 82)
+	Lighting.OutdoorAmbient = Color3.fromRGB(128, 118, 128)
+	Lighting.ColorShift_Top = Color3.fromRGB(255, 222, 180)
+	Lighting.ColorShift_Bottom = Color3.fromRGB(70, 60, 80)
+	Lighting.EnvironmentDiffuseScale = 0.7
+	Lighting.EnvironmentSpecularScale = 0.55
+	Lighting.ShadowSoftness = 0.25
+	Lighting.GlobalShadows = true
+	Lighting.ExposureCompensation = 0.1
 end
 
 function OfficeService.start()
@@ -110,9 +122,13 @@ function OfficeService.start()
 		office.model:AddPersistentPlayer(player)
 		offices[player] = office
 		player:SetAttribute("OfficeName", office.model.Name)
+		player:SetAttribute("Location", "Office") -- le bureau est le point d'apparition
 
 		player.CharacterAdded:Connect(function(character)
-			seat(player, character)
+			-- Au terrain, c'est HubService qui place le personnage.
+			if player:GetAttribute("Location") ~= "Field" then
+				seat(player, character)
+			end
 		end)
 		if player.Character then
 			task.spawn(seat, player, player.Character)

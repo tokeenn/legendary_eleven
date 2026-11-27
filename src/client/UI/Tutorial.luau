@@ -21,6 +21,8 @@ local font = Theme.Font
 export type Options = {
 	-- Renvoie l'élément à désigner pour la cible de l'étape (selon ce qui est ouvert), ou nil.
 	resolveTarget: (target: TutorialConfig.Target) -> GuiObject?,
+	-- Renvoie la pièce d'une station du terrain (avec son attachement « Guide »), pour le faisceau 3D.
+	resolveStation: ((stationId: string) -> BasePart?)?,
 	-- Verrouille le HUD : `active` = une étape est en cours ; `target` = seul bouton autorisé
 	-- (nil pendant une étape = aucun bouton, on lit la manager).
 	lockHud: (target: TutorialConfig.Target?, active: boolean) -> (),
@@ -175,9 +177,56 @@ function Tutorial.mount(playerGui: PlayerGui, options: Options): Controller
 		end
 	end)
 
+	-- Guide 3D vers une station du terrain : faisceau depuis le personnage + surbrillance de la station.
+	local beam = Instance.new("Beam")
+	beam.Color = ColorSequence.new(color.lightning)
+	beam.Width0, beam.Width1 = 1.4, 1.4
+	beam.FaceCamera = true
+	beam.LightEmission = 0.6
+	beam.Transparency = NumberSequence.new(0.15)
+	beam.Segments = 24
+	beam.CurveSize0, beam.CurveSize1 = 6, -6
+	beam.TextureSpeed = 1.5
+	beam.Enabled = false
+	local stationHighlight = Instance.new("Highlight")
+	stationHighlight.FillColor = color.lightning
+	stationHighlight.FillTransparency = 0.55
+	stationHighlight.OutlineColor = color.white
+	stationHighlight.Enabled = false
+	local guideFrom: Attachment? = nil
+
+	local function updateWorldGuide(stationId: string?)
+		local station = if stationId and options.resolveStation
+			then options.resolveStation(stationId)
+			else nil
+		local guideTo = if station then station:FindFirstChild("Guide") else nil
+		local character = game:GetService("Players").LocalPlayer.Character
+		local root = if character then character:FindFirstChild("HumanoidRootPart") else nil
+		if not station or not guideTo or not guideTo:IsA("Attachment") or not root then
+			beam.Enabled = false
+			stationHighlight.Enabled = false
+			return
+		end
+		if guideFrom == nil or guideFrom.Parent ~= root then
+			local attachment = Instance.new("Attachment")
+			attachment.Name = "TutorialGuide"
+			attachment.Position = Vector3.new(0, -2, 0)
+			attachment.Parent = root
+			guideFrom = attachment
+		end
+		beam.Attachment0 = guideFrom
+		beam.Attachment1 = guideTo
+		beam.Parent = station
+		beam.Enabled = true
+		stationHighlight.Adornee = station
+		stationHighlight.Parent = station
+		stationHighlight.Enabled = true
+	end
+
 	-- Suivi de la cible, image par image (la cible peut bouger ou changer de taille).
 	RunService.RenderStepped:Connect(function()
 		local step = currentStep()
+		updateWorldGuide(if step and not suspended then TutorialConfig.stationOf(step.target) else nil)
 		local target = if step
 				and step.target
 				and not suspended

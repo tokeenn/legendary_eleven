@@ -117,13 +117,14 @@ local WINDOW_X, WINDOW_Y0, WINDOW_Y1 = 8.5, 2, 11
 
 local function buildRoom(m: Model, o: CFrame)
 	local halfW, halfD = ROOM_W / 2, ROOM_D / 2
-	build(m, o, {
+	local floor = build(m, o, {
 		name = "Floor",
 		size = Vector3.new(ROOM_W, 1, ROOM_D),
 		cframe = at(0, -0.5, 0),
 		color = COLOR.floor,
 		material = Enum.Material.WoodPlanks,
 	})
+	floor.CanCollide = true -- le personnage ne doit jamais traverser le sol (sortie du fauteuil)
 	build(m, o, {
 		name = "Ceiling",
 		size = Vector3.new(ROOM_W, 1, ROOM_D),

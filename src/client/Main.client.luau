@@ -3,6 +3,7 @@
 -- (Mon coach, Recrutement, Effectif) + tutoriel guidé. Direction artistique : « Le carnet du coach ».
 
 local Players = game:GetService("Players")
+local ProximityPromptService = game:GetService("ProximityPromptService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
 
@@ -37,6 +38,7 @@ local DecideRoll = Remotes:WaitForChild("DecideRoll") :: RemoteFunction
 local Recruit = Remotes:WaitForChild("Recruit") :: RemoteFunction
 local SetFirstName = Remotes:WaitForChild("SetFirstName") :: RemoteFunction
 local StartMatch = Remotes:WaitForChild("StartMatch") :: RemoteFunction
+local GoTo = Remotes:WaitForChild("GoTo") :: RemoteFunction
 local IntroSeen = Remotes:WaitForChild("IntroSeen") :: RemoteEvent
 local ProfileUpdated = Remotes:WaitForChild("ProfileUpdated") :: RemoteEvent
 
@@ -63,6 +65,7 @@ local ERRORS = {
 	filter_unavailable = "Vérification du prénom impossible, réessaie.",
 	lineup_incomplete = "Composition incomplète : recrute des joueurs !",
 	in_match = "Un match est déjà en cours.",
+	no_field = "Le terrain n'est pas disponible pour l'instant.",
 	too_short = CoachName.REASON_TEXT.too_short,
 	too_long = CoachName.REASON_TEXT.too_long,
 	invalid_chars = CoachName.REASON_TEXT.invalid_chars,
@@ -311,23 +314,13 @@ local reputationLabel = note(sheet, font.display, 16, color.ink)
 local setReputation = C.meter(sheet, nextOrder(), color.lightning)
 local reputationDetail = note(sheet, font.typewriter, 13, color.pencil)
 
-C.rule(sheet, nextOrder(), color.ink, 2)
-C.text({ text = "CHANGER D'IDENTITÉ", font = font.display, size = 16, order = nextOrder(), parent = sheet })
-local identityRow = halfRow(sheet)
-local rollSurnameButton = halfButton(identityRow, "", Theme.School.primary, 1)
-local rollSchoolButton = halfButton(identityRow, "", Theme.School.primary, 2)
-Theme.bindSchool(rollSchoolButton, "@Fill", "primary")
-Theme.bindSchool(rollSurnameButton, "@Fill", "primary")
-local pityNote = note(sheet, font.hand, 17, color.pencil)
-local identityRates = ratesBlock(sheet)
-
--- ─── Fiche « Recrutement » ─────────────────────────────────────────────────
+-- ─── Fiche « Invocation » (station du terrain) : recrues + identité du coach ─
 
 local recruitPanel = makePanel()
 local recruitClose = closeButton(recruitPanel)
 local desk = recruitPanel.card
 
-C.text({ text = "RECRUTEMENT", font = font.display, size = 28, order = nextOrder(), parent = desk })
+C.text({ text = "INVOCATION", font = font.display, size = 28, order = nextOrder(), parent = desk })
 C.text({
 	text = "Ouvre un dossier : pays, poste, club… puis la recrue !",
 	font = font.hand,
@@ -343,6 +336,17 @@ local recruitOneButton = halfButton(recruitRow, "", color.signal, 1)
 local recruitFiveButton = halfButton(recruitRow, "", color.signal, 2)
 local recruitNote = note(desk, font.hand, 17, color.pencil)
 local recruitRates = ratesBlock(desk)
+
+-- Tirages d'identité (nom de famille, école) : eux aussi à l'invocation.
+C.rule(desk, nextOrder(), color.rule, 2)
+C.text({ text = "IDENTITÉ DU COACH", font = font.display, size = 16, order = nextOrder(), parent = desk })
+local identityRow = halfRow(desk)
+local rollSurnameButton = halfButton(identityRow, "", Theme.School.primary, 1)
+local rollSchoolButton = halfButton(identityRow, "", Theme.School.primary, 2)
+Theme.bindSchool(rollSchoolButton, "@Fill", "primary")
+Theme.bindSchool(rollSurnameButton, "@Fill", "primary")
+local pityNote = note(desk, font.hand, 17, color.pencil)
+local identityRates = ratesBlock(desk)
 
 -- ─── Dossier de tirage d'identité (superposé) ──────────────────────────────
 
@@ -591,7 +595,7 @@ local openKind: Kind? = nil
 local freshRoll: { [Kind]: boolean } = {}
 local packOpen = false
 local profileState: any = nil
-local tutorialLock: { active: boolean, target: Hud.ButtonId? } = { active = false, target = nil }
+local tutorialLock: { active: boolean, target: string? } = { active = false, target = nil }
 
 -- État du HUD : bloqué pendant l'inscription et les animations, verrouillé par le tutoriel.
 local function refreshHud()
@@ -832,16 +836,19 @@ end
 
 tutorial = Tutorial.mount(playerGui, {
 	resolveTarget = function(target)
-		if target == "recruit" then
-			if openPanelId == "recruit" then
-				return if recruitFiveButton.Active then recruitFiveButton else recruitOneButton
-			end
-			return if openPanelId == nil then hud.buttons.recruit else nil
+		-- Fiche d'invocation ouverte pendant l'étape « recruter » : la flèche montre le bouton du dossier.
+		if target == "station:invocation" and openPanelId == "recruit" then
+			return if recruitFiveButton.Active then recruitFiveButton else recruitOneButton
 		end
 		if openPanelId ~= nil then
 			return nil -- la fiche demandée est déjà ouverte
 		end
-		return hud.buttons[target]
+		return (hud.buttons :: any)[target]
+	end,
+	resolveStation = function(stationId)
+		local hubFolder = workspace:FindFirstChild("Hub")
+		local pad = if hubFolder then hubFolder:FindFirstChild(stationId) else nil
+		return if pad and pad:IsA("BasePart") then pad else nil
 	end,
 	lockHud = function(target, active)
 		tutorialLock.active = active
@@ -897,29 +904,70 @@ local function recruit(count: number)
 	packOpen = false
 	tutorial.setSuspended(false)
 	if tutorial.isActive() then
-		closePanels() -- le tutoriel reprend depuis le bureau
+		closePanels() -- le tutoriel reprend avec la fiche fermée
 	end
 	tutorial.notify("recruited")
 	render(profileState)
 end
 
+-- Lance un match (l'écran s'ouvre à l'événement « start » envoyé par le serveur).
+local function startMatch(mode: "official" | "training")
+	closePanels()
+	if not busy and not matchScreen.isOpen() and call(StartMatch, mode) ~= nil then
+		tutorial.setSuspended(true)
+	end
+end
+
+-- Déplacement bureau ↔ terrain (le serveur déplace le personnage et change l'attribut « Location »).
+local function goTo(location: "Field" | "Office")
+	if busy or matchScreen.isOpen() then
+		return
+	end
+	closePanels()
+	call(GoTo, location)
+end
+
 hud.onPressed(function(id)
-	if id == "recruit" then
-		showPanel("recruit")
-	elseif id == "squad" then
+	if id == "squad" then
 		showPanel("squad")
 		tutorial.notify("squadOpened")
 	elseif id == "coach" then
 		showPanel("coach")
 		tutorial.notify("coachOpened")
-	elseif id == "match" then
-		closePanels()
-		-- L'écran de match s'ouvre à l'événement « start » envoyé par le serveur.
-		if not busy and not matchScreen.isOpen() and call(StartMatch) ~= nil then
-			tutorial.setSuspended(true)
-		end
+	elseif id == "field" then
+		goTo("Field")
+	elseif id == "office" then
+		goTo("Office")
 	end
 end)
+
+-- Stations du terrain : approcher et appuyer (ProximityPrompt), la fiche correspondante s'ouvre.
+ProximityPromptService.PromptTriggered:Connect(function(prompt)
+	local stationId = prompt:GetAttribute("StationId")
+	if type(stationId) ~= "string" or packOpen or matchScreen.isOpen() then
+		return
+	end
+	if stationId == "invocation" then
+		showPanel("recruit")
+	elseif stationId == "match" then
+		startMatch("official")
+	elseif stationId == "training" then
+		startMatch("training")
+	elseif stationId == "cosmetics" then
+		hud.toast("Les cosmétiques arrivent bientôt : maillots, tenues et objets !")
+	end
+end)
+
+-- Le HUD suit le lieu du joueur ; arriver au terrain fait avancer le tutoriel.
+local function onLocationChanged()
+	local location = player:GetAttribute("Location")
+	hud.setMode(if location == "Field" then "Field" else "Office")
+	if location == "Field" then
+		tutorial.notify("fieldReached")
+	end
+end
+player:GetAttributeChangedSignal("Location"):Connect(onLocationChanged)
+onLocationChanged()
 
 matchScreen.onFinished(function(outcome)
 	tutorial.setSuspended(false)

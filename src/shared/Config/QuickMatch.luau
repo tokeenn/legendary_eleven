@@ -56,6 +56,16 @@ QuickMatch.STRENGTH_MAX = 1.05
 QuickMatch.TUTORIAL_OPPONENT = "Les Bleus du Dimanche"
 QuickMatch.TUTORIAL_STRENGTH = 0.55
 
+-- Match d'entraînement (station « Entraînement ») : adversaire plus faible, XP complète,
+-- peu de Prestige et pas de Notoriété (la réputation se gagne en vrai match).
+export type Mode = "official" | "training"
+QuickMatch.TRAINING = {
+	opponent = "Équipe B du club",
+	strength = 0.75,
+	prestigeFactor = 0.3,
+	notorietyFactor = 0,
+}
+
 -- Récompenses par résultat ; Prestige × bonus de revenus du coach, Notoriété × bonus de notoriété.
 QuickMatch.REWARDS = {
 	win = { prestige = 300, notoriety = 40, xp = 120 },

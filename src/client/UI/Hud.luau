@@ -9,25 +9,31 @@ local C = require(script.Parent.Components)
 local color = Theme.Color
 local font = Theme.Font
 
-export type ButtonId = "recruit" | "squad" | "coach" | "match"
+export type ButtonId = "coach" | "squad" | "field" | "office"
+export type Mode = "Office" | "Field"
 
 export type Hud = {
 	gui: ScreenGui,
 	buttons: { [ButtonId]: TextButton },
 	onPressed: (callback: (id: ButtonId) -> ()) -> (),
-	setLocked: (allowed: ButtonId?) -> (), -- tutoriel : un seul bouton actif (nil = tous)
+	-- Tutoriel : seul le bouton `allowed` est actif (nil = tous ; une cible hors HUD = aucun).
+	setLocked: (allowed: string?) -> (),
 	setEnabled: (enabled: boolean) -> (),
+	setMode: (mode: Mode) -> (), -- boutons du bureau ou du terrain
 	setClub: (clubName: string, coachName: string, palette: any, crest: any) -> (),
 	setWallet: (prestige: string, notoriety: string) -> (),
 	toast: (message: string, isError: boolean?) -> (),
 }
 
-local MENU: { { id: ButtonId, label: string, fill: Color3?, school: boolean? } } = {
-	{ id = "recruit", label = "RECRUTER", fill = color.signal },
-	{ id = "squad", label = "EFFECTIF", fill = color.ink },
-	{ id = "coach", label = "MON COACH", school = true },
-	{ id = "match", label = "MATCH", fill = color.pitch },
-}
+-- Bureau : gestion (fiche du coach, effectif) + sortie vers le terrain.
+-- Terrain : retour au bureau + effectif ; le reste se fait aux stations du terrain.
+local MENU: { { id: ButtonId, label: string, fill: Color3?, school: boolean?, modes: { [Mode]: boolean } } } =
+	{
+		{ id = "coach", label = "MON COACH", school = true, modes = { Office = true } },
+		{ id = "squad", label = "EFFECTIF", fill = color.ink, modes = { Office = true, Field = true } },
+		{ id = "field", label = "TERRAIN", fill = color.pitch, modes = { Office = true } },
+		{ id = "office", label = "BUREAU", fill = color.schoolBlue, modes = { Field = true } },
+	}
 
 local Hud = {}
 
@@ -161,11 +167,15 @@ function Hud.mount(playerGui: PlayerGui): Hud
 	})
 	local toastToken = 0
 
-	local locked: ButtonId? = nil
+	local locked: string? = nil
 	local enabled = true
+	local mode: Mode = "Office"
 	local function refreshButtons()
-		for id, face in buttons do
-			C.setEnabled(face, enabled and (locked == nil or locked == id))
+		for _, entry in MENU do
+			local face = buttons[entry.id]
+			local shown = entry.modes[mode] == true;
+			(face.Parent :: GuiObject).Visible = shown
+			C.setEnabled(face, shown and enabled and (locked == nil or locked == entry.id))
 		end
 	end
 	refreshButtons()
@@ -182,6 +192,10 @@ function Hud.mount(playerGui: PlayerGui): Hud
 		end,
 		setEnabled = function(value)
 			enabled = value
+			refreshButtons()
+		end,
+		setMode = function(newMode)
+			mode = newMode
 			refreshButtons()
 		end,
 		setClub = function(club, coach, palette, crestDef)

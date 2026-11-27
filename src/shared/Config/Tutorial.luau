@@ -1,10 +1,11 @@
 --!strict
 -- Tutoriel de première session : la manager du club guide le coach, une étape à la fois.
--- `target` = bouton désigné par la flèche ; `advance` = ce qui termine l'étape.
--- Personnage original (archétype générique de la manager d'équipe).
+-- Déroulé : bureau (accueil, fiche du coach) → terrain (invocation, effectif, premier match) → victoire.
+-- `target` = ce que la flèche (bouton du HUD) ou le faisceau (station du terrain) désigne ;
+-- `advance` = ce qui termine l'étape. Personnage original (archétype générique de la manager d'équipe).
 
-export type Target = "recruit" | "squad" | "coach" | "match"
-export type Advance = "next" | "recruited" | "squadOpened" | "coachOpened" | "matchWon"
+export type Target = "coach" | "squad" | "field" | "office" | "station:invocation" | "station:match"
+export type Advance = "next" | "coachOpened" | "squadOpened" | "fieldReached" | "recruited" | "matchWon"
 
 export type Step = {
 	id: string,
@@ -21,13 +22,25 @@ Tutorial.SPEAKER_ROLE = "Manager du club"
 Tutorial.STEPS = {
 	{
 		id = "welcome",
-		text = "Bienvenue au club, coach %s ! Moi, c'est Lina, la manager. On n'a que trois joueurs… Il nous faut des recrues !",
+		text = "Bienvenue au club, coach %s ! Moi, c'est Lina, la manager. Ici, c'est ton bureau : c'est là que tu gères ton équipe.",
 		advance = "next",
 	},
 	{
-		id = "recruit",
-		text = "Touche RECRUTER, puis ouvre un dossier. Tu as assez de Prestige pour en ouvrir un ×5 !",
-		target = "recruit",
+		id = "coach",
+		text = "Touche MON COACH : ta fiche de coach. Ton nom de famille et ton école te donnent des bonus.",
+		target = "coach",
+		advance = "coachOpened",
+	},
+	{
+		id = "field",
+		text = "On n'a que trois joueurs… Direction le terrain ! Touche TERRAIN.",
+		target = "field",
+		advance = "fieldReached",
+	},
+	{
+		id = "invocation",
+		text = "Bienvenue au terrain, le cœur du club ! Suis le faisceau jusqu'à la station INVOCATION et recrute des joueurs.",
+		target = "station:invocation",
 		advance = "recruited",
 	},
 	{
@@ -37,27 +50,29 @@ Tutorial.STEPS = {
 		advance = "squadOpened",
 	},
 	{
-		id = "coach",
-		text = "Dernière chose : touche MON COACH. Ton nom de famille donne des bonus, et tu peux le retirer.",
-		target = "coach",
-		advance = "coachOpened",
-	},
-	{
 		-- Le serveur reconnaît cette étape (id "match") : adversaire faible, victoire quasi assurée.
 		id = "match",
-		text = "C'est l'heure de ton premier match, coach %s ! Touche MATCH. À chaque duel, choisis l'action de ton joueur.",
-		target = "match",
+		text = "C'est l'heure de ton premier match, coach %s ! Va au centre du terrain, station MATCH.",
+		target = "station:match",
 		advance = "matchWon",
 	},
 	{
 		id = "victory",
-		text = "PREMIÈRE VICTOIRE ! Le Prestige gagné en match sert à recruter, la Notoriété fait grandir ta réputation. Continue comme ça !",
+		text = "PREMIÈRE VICTOIRE ! Le Prestige gagné sert à recruter, la Notoriété fait grandir ta réputation. Le terrain est à toi !",
 		advance = "next",
 	},
 } :: { Step }
 
 function Tutorial.get(index: number): Step?
 	return Tutorial.STEPS[index]
+end
+
+-- Une cible de station du terrain (« station:<id> ») ; nil pour un bouton du HUD.
+function Tutorial.stationOf(target: Target?): string?
+	if target and string.sub(target, 1, 8) == "station:" then
+		return string.sub(target, 9)
+	end
+	return nil
 end
 
 return Tutorial
