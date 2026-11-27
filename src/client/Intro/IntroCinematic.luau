@@ -1,14 +1,15 @@
 --!strict
--- Intro de la première connexion : vol de caméra dans l'allée du Collège des Tilleuls (animation Blender
--- rejouée dans le moteur), titre, ouverture des portes de l'école, puis fondu vers la fiche d'inscription.
--- Nécessite la carte importée dans Workspace (modèle « Tilleuls ») avec ses repères IntroStart et IntroEnd ;
--- sans carte, l'intro est simplement sautée.
+-- Intro de la première connexion, deux modes :
+-- • vidéo (prioritaire) : le rendu Blender joué en plein écran, identique à l'image près ;
+-- • 3D (secours) : vol de caméra rejoué sur la carte « Tilleuls » (repères IntroStart / IntroEnd).
+-- Dans les deux cas : titre par-dessus, bouton PASSER, fin sur fond blanc gardé jusqu'à `cleanup()`.
 
 local RunService = game:GetService("RunService")
 local StarterGui = game:GetService("StarterGui")
 local TweenService = game:GetService("TweenService")
 
 local IntroPath = require(script.Parent.IntroPath)
+local IntroConfig = require(script.Parent.IntroConfig)
 local UI = script.Parent.Parent:WaitForChild("UI")
 local Theme = require(UI:WaitForChild("Theme"))
 local C = require(UI:WaitForChild("Components"))
@@ -17,9 +18,9 @@ local color = Theme.Color
 local font = Theme.Font
 
 local MAP_NAME = "Tilleuls"
-local TITLE_TEXT = "LEGENDARY ELEVEN" -- provisoire, en attendant le logo
-local TITLE_IN_FRAME = 443
-local TITLE_OUT_FRAME = 560
+local TITLE_TEXT = IntroConfig.TITLE_TEXT
+local TITLE_IN_FRAME = IntroConfig.TITLE_IN_FRAME
+local TITLE_OUT_FRAME = IntroConfig.TITLE_OUT_FRAME
 local END_FADE_SECONDS = 0.8
 
 local IntroCinematic = {}
@@ -107,9 +108,155 @@ local function setCoreGui(enabled: boolean)
 	end)
 end
 
+-- Masque toute l'interface du jeu sauf `keep` ; renvoie de quoi la rétablir.
+local function hideOtherGuis(playerGui: PlayerGui, keep: ScreenGui): () -> ()
+	setCoreGui(false)
+	local hidden: { ScreenGui } = {}
+	for _, other in playerGui:GetChildren() do
+		if other:IsA("ScreenGui") and other ~= keep and other.Enabled then
+			other.Enabled = false
+			table.insert(hidden, other)
+		end
+	end
+	return function()
+		setCoreGui(true)
+		for _, other in hidden do
+			if other.Parent then
+				other.Enabled = true
+			end
+		end
+	end
+end
+
+-- ─── Mode vidéo ────────────────────────────────────────────────────────────
+
+local function playVideo(playerGui: PlayerGui): (boolean, (() -> ())?)
+	local gui = Instance.new("ScreenGui")
+	gui.Name = "IntroVideo"
+	gui.DisplayOrder = 40
+	gui.IgnoreGuiInset = true
+	gui.ResetOnSpawn = false
+	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	gui.Parent = playerGui
+
+	local black = Instance.new("Frame")
+	black.BorderSizePixel = 0
+	black.BackgroundColor3 = Color3.new(0, 0, 0)
+	black.Size = UDim2.fromScale(1, 1)
+	black.Parent = gui
+
+	-- Vidéo 16:9 centrée, bandes noires si l'écran a un autre format.
+	local video = Instance.new("VideoFrame")
+	video.AnchorPoint = Vector2.new(0.5, 0.5)
+	video.Position = UDim2.fromScale(0.5, 0.5)
+	video.Size = UDim2.fromScale(1, 1)
+	video.BackgroundTransparency = 1
+	video.Looped = false
+	video.Volume = 0
+	video.Video = IntroConfig.VIDEO_ID
+	video.ZIndex = 2
+	video.Parent = black
+	local ratio = Instance.new("UIAspectRatioConstraint")
+	ratio.AspectRatio = 16 / 9
+	ratio.Parent = video
+
+	-- Chargement ; en cas d'échec, l'intro 3D prend le relais.
+	local started = os.clock()
+	while not video.IsLoaded and os.clock() - started < IntroConfig.LOAD_TIMEOUT do
+		task.wait(0.1)
+	end
+	if not video.IsLoaded then
+		warn("[Intro] vidéo non chargée (" .. IntroConfig.VIDEO_ID .. ") : intro 3D à la place.")
+		gui:Destroy()
+		return false, nil
+	end
+
+	local restore = hideOtherGuis(playerGui, gui)
+
+	local title = C.text({
+		text = TITLE_TEXT,
+		font = font.display,
+		size = 84,
+		color = color.white,
+		align = Enum.TextXAlignment.Center,
+		parent = gui,
+	})
+	title.AnchorPoint = Vector2.new(0.5, 0.5)
+	title.Position = UDim2.fromScale(0.5, 0.42)
+	title.TextStrokeColor3 = color.ink
+	title.TextStrokeTransparency = 0
+	title.Rotation = -4
+	title.Visible = false
+	title.ZIndex = 9
+	local titleScale = Instance.new("UIScale")
+	titleScale.Parent = title
+
+	local white = Instance.new("Frame")
+	white.BorderSizePixel = 0
+	white.BackgroundColor3 = color.white
+	white.BackgroundTransparency = 1
+	white.Size = UDim2.fromScale(1, 1)
+	white.ZIndex = 10
+	white.Parent = gui
+
+	local skipped = false
+	local skipSlot = Instance.new("Frame")
+	skipSlot.BackgroundTransparency = 1
+	skipSlot.AnchorPoint = Vector2.new(1, 1)
+	skipSlot.Position = UDim2.new(1, -20, 1, -20)
+	skipSlot.Size = UDim2.fromOffset(130, 0)
+	skipSlot.AutomaticSize = Enum.AutomaticSize.Y
+	skipSlot.ZIndex = 12
+	skipSlot.Parent = gui
+	local skipButton = C.button(skipSlot, "PASSER", color.ink, 1)
+	skipButton.ZIndex = 13
+	skipButton.Activated:Connect(function()
+		skipped = true
+	end)
+
+	local ended = false
+	video.Ended:Connect(function()
+		ended = true
+	end)
+	video:Play()
+
+	local duration = IntroConfig.LAST_FRAME / IntroConfig.FPS
+	local titleShown, titleHidden = false, false
+	while not ended and not skipped and video.TimePosition < duration do
+		local frame = video.TimePosition * IntroConfig.FPS
+		if not titleShown and frame >= TITLE_IN_FRAME then
+			titleShown = true
+			title.Visible = true
+			titleScale.Scale = 2.2
+			TweenService:Create(titleScale, Theme.Tween.slam, { Scale = 1 }):Play()
+		elseif titleShown and not titleHidden and frame >= TITLE_OUT_FRAME then
+			titleHidden = true
+			TweenService:Create(title, Theme.Tween.fade, { TextTransparency = 1, TextStrokeTransparency = 1 })
+				:Play()
+		end
+		task.wait()
+	end
+
+	-- La vidéo finit déjà sur du blanc : on fige un blanc par-dessus (passée ou terminée).
+	local fadeOut = TweenService:Create(white, TweenInfo.new(if skipped then END_FADE_SECONDS else 0.2), {
+		BackgroundTransparency = 0,
+	})
+	fadeOut:Play()
+	fadeOut.Completed:Wait()
+	video:Pause()
+	skipSlot.Visible = false
+	title.Visible = false
+	return true, function()
+		restore()
+		gui:Destroy()
+	end
+end
+
+-- ─── Mode 3D (secours) ─────────────────────────────────────────────────────
+
 -- Renvoie (true, cleanup) si l'intro a été jouée ou passée : l'écran reste blanc jusqu'à `cleanup()`.
 -- Renvoie (false, nil) si la carte est absente.
-function IntroCinematic.play(playerGui: PlayerGui): (boolean, (() -> ())?)
+local function playFlight(playerGui: PlayerGui): (boolean, (() -> ())?)
 	local map = workspace:FindFirstChild(MAP_NAME) or workspace
 	local cal = calibrate(map)
 	if not cal then
@@ -270,6 +417,17 @@ function IntroCinematic.play(playerGui: PlayerGui): (boolean, (() -> ())?)
 			end
 			gui:Destroy()
 		end
+end
+
+-- Vidéo si elle est renseignée et se charge, sinon intro 3D sur la carte.
+function IntroCinematic.play(playerGui: PlayerGui): (boolean, (() -> ())?)
+	if IntroConfig.VIDEO_ID ~= "" then
+		local played, cleanup = playVideo(playerGui)
+		if played then
+			return played, cleanup
+		end
+	end
+	return playFlight(playerGui)
 end
 
 return IntroCinematic
