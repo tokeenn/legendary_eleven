@@ -17,6 +17,7 @@ local PlayerData = require(script.Parent.PlayerData)
 local Remotes = require(script.Parent.Remotes)
 local CoachService = require(script.Parent.CoachService)
 local SquadService = require(script.Parent.SquadService)
+local Analytics = require(script.Parent.Analytics)
 
 local COOLDOWN = 1.0
 
@@ -131,6 +132,7 @@ function RecruitService.start()
 		end
 
 		data.prestige -= cost
+		Analytics.currencySpent(player, "Prestige", cost, data.prestige, ("Recruit_x%d"):format(amount))
 		local results = {}
 		for _ = 1, amount do
 			table.insert(results, pullOne(data))

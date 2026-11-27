@@ -44,3 +44,7 @@ desktop.ini
 *.swp
 .vscode/*
 !.vscode/extensions.json
+
+# Fichiers Blender et exports 3D (sources lourdes, hors dépôt)
+*.blend
+*.blend1

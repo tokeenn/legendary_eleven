@@ -18,6 +18,7 @@ local Tutorial = require(Config:WaitForChild("Tutorial"))
 local PlayerData = require(script.Parent.PlayerData)
 local Remotes = require(script.Parent.Remotes)
 local OfficeService = require(script.Parent.OfficeService)
+local Analytics = require(script.Parent.Analytics)
 
 type IdentityKind = PlayerData.IdentityKind
 
@@ -118,6 +119,9 @@ end
 
 -- Premier passage : école de départ + nom de famille tiré gratuitement (sans consommer de tirage).
 local function ensureIdentity(player: Player, data: PlayerData.Data)
+	if data.firstName == nil then
+		Analytics.newPlayerJoined(player)
+	end
 	-- Un tirage en attente qui n'existe plus dans la config bloquerait ce type de tirage.
 	if data.pending.school and Schools.get(data.pending.school) == nil then
 		data.pending.school = nil
@@ -217,6 +221,7 @@ function CoachService.start()
 			return { ok = false, error = "invalid" }
 		end
 		data.tutorialStep += 1
+		Analytics.tutorialStepCompleted(player, data.tutorialStep)
 		push(player, data)
 		return { ok = true }
 	end
@@ -264,6 +269,7 @@ function CoachService.start()
 			return { ok = false, error = "name_locked" }
 		end
 		data.firstName = validName
+		Analytics.coachNamed(player)
 		push(player, data)
 		return { ok = true, firstName = validName }
 	end

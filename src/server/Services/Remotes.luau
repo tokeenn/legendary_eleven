@@ -29,6 +29,9 @@ local Remotes = {
 	GetRoster = remoteFunction("GetRoster"),
 	SetLineup = remoteFunction("SetLineup"),
 	AdvanceTutorial = remoteFunction("AdvanceTutorial"),
+	StartMatch = remoteFunction("StartMatch"),
+	MatchChoice = remoteEvent("MatchChoice"),
+	MatchEvent = remoteEvent("MatchEvent"),
 	ProfileUpdated = remoteEvent("ProfileUpdated"),
 }
 

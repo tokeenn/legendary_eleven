@@ -133,23 +133,6 @@ function Hud.mount(playerGui: PlayerGui): Hud
 		if entry.school then
 			Theme.bindSchool(face, "@Fill", "primary")
 		end
-		if entry.id == "match" then
-			-- Pastille « BIENTÔT » : le match n'est pas encore disponible.
-			local soon = Instance.new("TextLabel")
-			soon.BackgroundColor3 = color.lightning
-			soon.BorderSizePixel = 0
-			soon.AnchorPoint = Vector2.new(1, 0.5)
-			soon.Position = UDim2.new(1, 8, 0, 0)
-			soon.Size = UDim2.fromOffset(72, 20)
-			soon.FontFace = font.label
-			soon.TextSize = 12
-			soon.TextColor3 = color.ink
-			soon.Text = "BIENTÔT"
-			soon.Rotation = 6
-			soon.ZIndex = 4
-			soon.Parent = face
-			C.stroke(soon, color.ink, 2)
-		end
 		local id = entry.id
 		face.Activated:Connect(function()
 			if face.Active then

@@ -26,6 +26,7 @@ local PackOpening = require(UI:WaitForChild("PackOpening"))
 local SquadScreen = require(UI:WaitForChild("SquadScreen"))
 local Hud = require(UI:WaitForChild("Hud"))
 local Tutorial = require(UI:WaitForChild("Tutorial"))
+local MatchScreen = require(UI:WaitForChild("MatchScreen"))
 
 local Remotes = ReplicatedStorage:WaitForChild("Remotes")
 local GetProfile = Remotes:WaitForChild("GetProfile") :: RemoteFunction
@@ -33,6 +34,7 @@ local RollIdentity = Remotes:WaitForChild("RollIdentity") :: RemoteFunction
 local DecideRoll = Remotes:WaitForChild("DecideRoll") :: RemoteFunction
 local Recruit = Remotes:WaitForChild("Recruit") :: RemoteFunction
 local SetFirstName = Remotes:WaitForChild("SetFirstName") :: RemoteFunction
+local StartMatch = Remotes:WaitForChild("StartMatch") :: RemoteFunction
 local ProfileUpdated = Remotes:WaitForChild("ProfileUpdated") :: RemoteEvent
 
 local player = Players.LocalPlayer
@@ -56,6 +58,8 @@ local ERRORS = {
 	name_locked = "Ton prénom est déjà inscrit.",
 	name_filtered = "Ce prénom n'est pas accepté. Essaie-en un autre.",
 	filter_unavailable = "Vérification du prénom impossible, réessaie.",
+	lineup_incomplete = "Composition incomplète : recrute des joueurs !",
+	in_match = "Un match est déjà en cours.",
 	too_short = CoachName.REASON_TEXT.too_short,
 	too_long = CoachName.REASON_TEXT.too_long,
 	invalid_chars = CoachName.REASON_TEXT.invalid_chars,
@@ -493,6 +497,7 @@ C.setEnabled(signButton, false)
 gui.Parent = playerGui
 gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(refit)
 local squad = SquadScreen.mount(playerGui)
+local matchScreen = MatchScreen.mount(playerGui)
 
 -- ─── Gestion des fiches ────────────────────────────────────────────────────
 
@@ -902,7 +907,18 @@ hud.onPressed(function(id)
 		showPanel("coach")
 		tutorial.notify("coachOpened")
 	elseif id == "match" then
-		hud.toast("Les matchs arrivent très bientôt, coach !")
+		closePanels()
+		-- L'écran de match s'ouvre à l'événement « start » envoyé par le serveur.
+		if not busy and not matchScreen.isOpen() and call(StartMatch) ~= nil then
+			tutorial.setSuspended(true)
+		end
+	end
+end)
+
+matchScreen.onFinished(function(outcome)
+	tutorial.setSuspended(false)
+	if outcome == "win" then
+		tutorial.notify("matchWon")
 	end
 end)
 

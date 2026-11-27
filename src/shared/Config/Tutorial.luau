@@ -4,7 +4,7 @@
 -- Personnage original (archétype générique de la manager d'équipe).
 
 export type Target = "recruit" | "squad" | "coach" | "match"
-export type Advance = "next" | "recruited" | "squadOpened" | "coachOpened"
+export type Advance = "next" | "recruited" | "squadOpened" | "coachOpened" | "matchWon"
 
 export type Step = {
 	id: string,
@@ -43,9 +43,15 @@ Tutorial.STEPS = {
 		advance = "coachOpened",
 	},
 	{
+		-- Le serveur reconnaît cette étape (id "match") : adversaire faible, victoire quasi assurée.
 		id = "match",
-		text = "Tu es prêt, coach %s ! Les matchs arrivent très bientôt. L'équipe compte sur toi !",
+		text = "C'est l'heure de ton premier match, coach %s ! Touche MATCH. À chaque duel, choisis l'action de ton joueur.",
 		target = "match",
+		advance = "matchWon",
+	},
+	{
+		id = "victory",
+		text = "PREMIÈRE VICTOIRE ! Le Prestige gagné en match sert à recruter, la Notoriété fait grandir ta réputation. Continue comme ça !",
 		advance = "next",
 	},
 } :: { Step }
