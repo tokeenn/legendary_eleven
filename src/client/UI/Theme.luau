@@ -1,6 +1,8 @@
 --!strict
--- Direction artistique « Le carnet du coach » (voir docs/design/ART_DIRECTION.md).
--- Seule source de couleurs, polices et animations de l'UI.
+-- Direction artistique « Campus » : l'interface reprend le rendu Blender de l'intro (Collège des Tilleuls) —
+-- blanc, marine des bandeaux, bleu ciel, vert d'eau de la tour, sakura (voir docs/design/ART_DIRECTION.md).
+-- Seule source de couleurs, polices, formes et animations de l'UI.
+-- Les noms des clés sont conservés (paper, ink…) pour que tout l'existant suive sans changement.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
@@ -9,22 +11,28 @@ local Rarities =
 
 local Theme = {}
 
+-- Couleurs relevées dans la palette Blender (T_Palette) de la carte.
 Theme.Color = {
-	ink = Color3.fromHex("1B2440"),
-	board = Color3.fromHex("14213D"),
-	paper = Color3.fromHex("F2EAD3"),
-	paperShade = Color3.fromHex("E3D7B8"),
-	kraft = Color3.fromHex("E2C27A"),
-	schoolBlue = Color3.fromHex("1E4FA3"),
-	lightning = Color3.fromHex("FFC72C"),
-	signal = Color3.fromHex("FF6A13"),
-	pitch = Color3.fromHex("2E8B3E"),
-	stampRed = Color3.fromHex("C8312B"),
-	pencil = Color3.fromHex("8A8577"),
-	rule = Color3.fromHex("B9C7DD"),
+	ink = Color3.fromHex("26324A"), -- marine sombre : textes, contours
+	board = Color3.fromHex("1C2740"), -- fond d'assombrissement derrière les fiches
+	paper = Color3.fromHex("FFFFFF"), -- fond des fiches
+	paperShade = Color3.fromHex("E4E8EC"), -- zones secondaires, cases vides
+	kraft = Color3.fromHex("9CC3DB"), -- bleu ciel : onglets, pastilles, dossiers
+	schoolBlue = Color3.fromHex("2E4A7D"), -- marine des bandeaux de l'école
+	lightning = Color3.fromHex("FFD23F"), -- énergie : flèche, jauges, éclats
+	signal = Color3.fromHex("E86A92"), -- sakura foncé : action principale (recruter)
+	pitch = Color3.fromHex("4FA34A"), -- vert pelouse : valider, jouer
+	stampRed = Color3.fromHex("C0503A"), -- refuser, erreurs
+	pencil = Color3.fromHex("7C8597"), -- texte secondaire
+	rule = Color3.fromHex("C9D6E6"), -- séparateurs, jauges vides
 	white = Color3.fromHex("FFFFFF"),
-	clip = Color3.fromHex("5A5F6B"),
+	clip = Color3.fromHex("5FA394"), -- vert d'eau de la tour : accent secondaire
+	sakura = Color3.fromHex("F6C6D4"), -- rose clair des cerisiers : fonds d'accent
 }
+
+-- Formes : coins arrondis, ombre nette décalée (sans flou), contour fin.
+Theme.CORNER = 12
+Theme.CORNER_SMALL = 8
 
 -- ─── Couleurs de l'école du coach ──────────────────────────────────────────
 -- Le bandeau, les boutons et les notes « d'école » prennent les couleurs de l'école choisie.
@@ -84,13 +92,17 @@ end
 Theme.Font = {
 	display = Font.new(family(Enum.Font.Oswald), Enum.FontWeight.Bold),
 	label = Font.new(family(Enum.Font.Oswald), Enum.FontWeight.Medium),
-	hand = Font.fromEnum(Enum.Font.PatrickHand),
-	typewriter = Font.fromEnum(Enum.Font.SpecialElite),
+	-- Texte courant (anciennement « manuscrit ») : sans empattement net et lisible sur mobile.
+	hand = Font.new(family(Enum.Font.BuilderSans), Enum.FontWeight.Medium),
+	-- Petites légendes, taux, notes de bas de fiche.
+	typewriter = Font.new(family(Enum.Font.BuilderSans), Enum.FontWeight.Regular),
+	-- Uniquement les super-techniques en match.
 	impact = Font.fromEnum(Enum.Font.Bangers),
 }
 
-Theme.STROKE = 3
-Theme.SHADOW = 6
+Theme.STROKE = 2
+Theme.SHADOW = 5
+Theme.SHADOW_TRANSPARENCY = 0.7 -- ombre marine nette, adoucie par la transparence (pas de flou)
 Theme.BUTTON_DEPTH = 5
 
 Theme.Tween = {

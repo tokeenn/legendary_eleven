@@ -81,7 +81,15 @@ function C.rule(parent: Instance, order: number, ruleColor: Color3?, thickness: 
 	return r
 end
 
--- ─── Fiche papier avec ombre dure ──────────────────────────────────────────
+-- Coins arrondis (style « Campus »).
+function C.corner(target: GuiObject, radius: number?): UICorner
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0, radius or Theme.CORNER)
+	c.Parent = target
+	return c
+end
+
+-- ─── Fiche : panneau blanc arrondi, ombre marine nette ─────────────────────
 
 -- Renvoie (holder, card) : holder se positionne, card reçoit le contenu.
 function C.paperCard(parent: Instance, fill: Color3?): (Frame, Frame)
@@ -95,12 +103,14 @@ function C.paperCard(parent: Instance, fill: Color3?): (Frame, Frame)
 	local shadow = Instance.new("Frame")
 	shadow.Name = "Shadow"
 	shadow.BackgroundColor3 = color.ink
+	shadow.BackgroundTransparency = Theme.SHADOW_TRANSPARENCY
 	shadow.BorderSizePixel = 0
-	shadow.Position = UDim2.fromOffset(Theme.SHADOW, Theme.SHADOW)
+	shadow.Position = UDim2.fromOffset(0, Theme.SHADOW)
 	-- Taille en Scale : suit la carte à toute échelle et n'entre pas dans l'AutomaticSize du holder.
 	shadow.Size = UDim2.fromScale(1, 1)
 	shadow.ZIndex = 1
 	shadow.Parent = holder
+	C.corner(shadow)
 
 	local card = Instance.new("Frame")
 	card.Name = "Card"
@@ -110,61 +120,43 @@ function C.paperCard(parent: Instance, fill: Color3?): (Frame, Frame)
 	card.AutomaticSize = Enum.AutomaticSize.Y
 	card.ZIndex = 2
 	card.Parent = holder
-	C.stroke(card)
+	C.corner(card)
+	C.stroke(card, color.rule, 2)
 
 	return holder, card
 end
 
--- Pince du porte-bloc, posée sur le bord haut de la fiche.
-function C.clip(holder: Frame)
-	local clip = Instance.new("Frame")
-	clip.Name = "Clip"
-	clip.AnchorPoint = Vector2.new(0.5, 0.5)
-	clip.Position = UDim2.new(0.5, 0, 0, 0)
-	clip.Size = UDim2.fromOffset(110, 22)
-	clip.BackgroundColor3 = color.clip
-	clip.BorderSizePixel = 0
-	clip.ZIndex = 5
-	clip.Parent = holder
-	C.stroke(clip)
+-- Ancienne pince de porte-bloc (DA « carnet ») : retirée du style « Campus ». Conservée pour compatibilité.
+function C.clip(_holder: Frame) end
 
-	local hole = Instance.new("Frame")
-	hole.AnchorPoint = Vector2.new(0.5, 0.5)
-	hole.Position = UDim2.fromScale(0.5, 0.5)
-	hole.Size = UDim2.fromOffset(34, 6)
-	hole.BackgroundColor3 = color.ink
-	hole.BorderSizePixel = 0
-	hole.ZIndex = 6
-	hole.Parent = clip
-end
-
--- ─── Bandeau incliné de l'école ────────────────────────────────────────────
+-- ─── Bandeau de l'école ────────────────────────────────────────────────────
 
 function C.banner(parent: Instance, order: number): (TextLabel, TextLabel, Frame)
 	local slot = Instance.new("Frame")
 	slot.BackgroundTransparency = 1
-	slot.Size = UDim2.new(1, 0, 0, 78)
+	slot.Size = UDim2.new(1, 0, 0, 74)
 	slot.LayoutOrder = order
 	slot.Parent = parent
 
 	local band = Instance.new("Frame")
 	band.AnchorPoint = Vector2.new(0.5, 0.5)
 	band.Position = UDim2.fromScale(0.5, 0.5)
-	band.Size = UDim2.new(1, 28, 0, 66)
-	band.Rotation = -2
+	band.Size = UDim2.new(1, 0, 0, 66)
 	band.BorderSizePixel = 0
 	band.Parent = slot
 	Theme.bindSchool(band, "BackgroundColor3", "primary")
-	C.stroke(band)
-	C.padding(band, 18, 6)
+	C.corner(band, Theme.CORNER_SMALL)
+	C.padding(band, 16, 6)
 
+	-- Petit trait d'accent sous le titre (couleur secondaire de l'école).
 	local stripe = Instance.new("Frame")
 	stripe.AnchorPoint = Vector2.new(0, 1)
-	stripe.Position = UDim2.new(0, -18, 1, 6)
-	stripe.Size = UDim2.new(1, 36, 0, 6)
+	stripe.Position = UDim2.new(0, 0, 1, -2)
+	stripe.Size = UDim2.fromOffset(56, 4)
 	stripe.BorderSizePixel = 0
 	stripe.Parent = band
 	Theme.bindSchool(stripe, "BackgroundColor3", "secondary")
+	C.corner(stripe, 2)
 
 	local subtitle = C.text({
 		text = "",
@@ -200,10 +192,12 @@ function C.button(parent: Instance, label: string, fill: Color3, order: number):
 
 	local shadow = Instance.new("Frame")
 	shadow.BackgroundColor3 = color.ink
+	shadow.BackgroundTransparency = 0.45
 	shadow.BorderSizePixel = 0
 	shadow.Position = UDim2.fromOffset(0, Theme.BUTTON_DEPTH)
 	shadow.Size = UDim2.new(1, 0, 1, -Theme.BUTTON_DEPTH)
 	shadow.Parent = root
+	C.corner(shadow, Theme.CORNER_SMALL)
 
 	local face = Instance.new("TextButton")
 	face.Size = UDim2.new(1, 0, 1, -Theme.BUTTON_DEPTH)
@@ -217,7 +211,7 @@ function C.button(parent: Instance, label: string, fill: Color3, order: number):
 	face.ZIndex = 2
 	face:SetAttribute("Fill", fill)
 	face.Parent = root
-	C.stroke(face)
+	C.corner(face, Theme.CORNER_SMALL)
 	-- La couleur peut changer après coup (boutons aux couleurs de l'école).
 	face:GetAttributeChangedSignal("Fill"):Connect(function()
 		local newFill = face:GetAttribute("Fill")
@@ -266,7 +260,8 @@ function C.setEnabled(face: TextButton, enabled: boolean)
 	face.TextTransparency = if enabled then 0 else 0.35
 end
 
--- ─── Tampon de rareté ──────────────────────────────────────────────────────
+-- ─── Badge de rareté (pastille pleine, apparition « pop ») ─────────────────
+-- Même interface que l'ancien tampon : set(libellé, couleur) et slam() pour l'apparition.
 
 export type Stamp = {
 	frame: Frame,
@@ -276,26 +271,19 @@ export type Stamp = {
 
 function C.stamp(parent: Instance, width: number?): Stamp
 	local frame = Instance.new("Frame")
-	frame.Name = "Stamp"
-	frame.BackgroundTransparency = 1
-	frame.Size = UDim2.fromOffset(width or 132, 34)
-	frame.Rotation = -8
+	frame.Name = "Badge"
+	frame.BackgroundColor3 = color.pencil
+	frame.BorderSizePixel = 0
+	frame.Size = UDim2.fromOffset(width or 132, 30)
 	frame.Parent = parent
-	local stroke = C.stroke(frame, color.pencil, 3)
-
-	local inner = Instance.new("Frame")
-	inner.BackgroundTransparency = 1
-	inner.Position = UDim2.fromOffset(3, 3)
-	inner.Size = UDim2.new(1, -6, 1, -6)
-	inner.Parent = frame
-	local innerStroke = C.stroke(inner, color.pencil, 1)
+	C.corner(frame, 15)
 
 	local label = Instance.new("TextLabel")
 	label.BackgroundTransparency = 1
 	label.Size = UDim2.fromScale(1, 1)
 	label.FontFace = Theme.Font.display
-	label.TextSize = 18
-	label.TextColor3 = color.pencil
+	label.TextSize = 16
+	label.TextColor3 = color.white
 	label.Text = ""
 	label.Parent = frame
 
@@ -304,25 +292,19 @@ function C.stamp(parent: Instance, width: number?): Stamp
 
 	local function set(text: string, ink: Color3)
 		label.Text = text
-		label.TextColor3 = ink
-		stroke.Color = ink
-		innerStroke.Color = ink
+		frame.BackgroundColor3 = ink
 	end
 
 	local slamToken = 0
 	local function slam()
 		slamToken += 1
 		local token = slamToken
-		scale.Scale = 2.4
-		frame.Rotation = -26
+		scale.Scale = 1.8
+		frame.BackgroundTransparency = 1
 		label.TextTransparency = 1
-		stroke.Transparency = 1
-		innerStroke.Transparency = 1
-		TweenService:Create(scale, Theme.Tween.slam, { Scale = 0.92 }):Play()
-		TweenService:Create(frame, Theme.Tween.slam, { Rotation = -8 }):Play()
+		TweenService:Create(scale, Theme.Tween.slam, { Scale = 0.94 }):Play()
+		TweenService:Create(frame, Theme.Tween.slam, { BackgroundTransparency = 0 }):Play()
 		TweenService:Create(label, Theme.Tween.slam, { TextTransparency = 0 }):Play()
-		TweenService:Create(stroke, Theme.Tween.slam, { Transparency = 0 }):Play()
-		TweenService:Create(innerStroke, Theme.Tween.slam, { Transparency = 0 }):Play()
 		task.delay(Theme.Tween.slam.Time, function()
 			if token == slamToken then
 				TweenService:Create(scale, Theme.Tween.settle, { Scale = 1 }):Play()
@@ -365,6 +347,7 @@ function C.statRow(parent: Instance, labelText: string, order: number): (value: 
 		seg.BorderSizePixel = 0
 		seg.LayoutOrder = i
 		seg.Parent = bar
+		C.corner(seg, 3)
 		segments[i] = seg
 	end
 
@@ -399,13 +382,14 @@ function C.meter(parent: Instance, order: number, fill: Color3): (ratio: number)
 	track.BorderSizePixel = 0
 	track.LayoutOrder = order
 	track.Parent = parent
-	C.stroke(track, color.ink, 2)
+	C.corner(track, 7)
 
 	local bar = Instance.new("Frame")
 	bar.Size = UDim2.fromScale(0, 1)
 	bar.BackgroundColor3 = fill
 	bar.BorderSizePixel = 0
 	bar.Parent = track
+	C.corner(bar, 7)
 
 	return function(ratio: number)
 		TweenService:Create(bar, Theme.Tween.pop, { Size = UDim2.fromScale(math.clamp(ratio, 0, 1), 1) })
