@@ -48,3 +48,7 @@ desktop.ini
 # Fichiers Blender et exports 3D (sources lourdes, hors dépôt)
 *.blend
 *.blend1
+
+# Exports 3D (lourds, régénérables depuis Blender)
+assets/
+*.fbx
