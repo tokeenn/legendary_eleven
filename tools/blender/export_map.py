@@ -5,6 +5,8 @@ out = sys.argv[sys.argv.index("--") + 1]
 # Effets de l'intro (accrochés à la caméra) et rayons : pas dans la carte du jeu.
 SKIP_PARENTS = {"Cam_IntroFlight"}
 SKIP_NAMES = {"Door_Rays"}
+# Repères utilisés par le jeu (intro) : toujours exportés, même masqués dans Blender.
+MARKERS = {"IntroStart", "IntroGate", "IntroPitch", "IntroEnd", "PlayerSpawn"}
 bpy.ops.object.select_all(action="DESELECT")
 count = 0
 for ob in bpy.data.objects:
@@ -12,7 +14,10 @@ for ob in bpy.data.objects:
         continue
     if ob.parent and ob.parent.name in SKIP_PARENTS:
         continue
-    if not ob.visible_get():
+    if ob.name in MARKERS:
+        ob.hide_set(False)  # en mémoire seulement : le .blend n'est pas enregistré
+        ob.hide_viewport = False
+    elif not ob.visible_get():
         continue
     ob.select_set(True)
     count += 1

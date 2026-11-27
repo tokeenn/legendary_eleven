@@ -190,8 +190,15 @@ function IntroCinematic.play(playerGui: PlayerGui): (boolean, (() -> ())?)
 		skipped = true
 	end)
 
-	-- Lecture
+	-- Lecture : on masque toute l'interface du jeu (HUD, fiches, tutoriel) pendant l'intro.
 	setCoreGui(false)
+	local hidden: { ScreenGui } = {}
+	for _, other in playerGui:GetChildren() do
+		if other:IsA("ScreenGui") and other ~= gui and other.Enabled then
+			other.Enabled = false
+			table.insert(hidden, other)
+		end
+	end
 	local camera = workspace.CurrentCamera
 	camera.CameraType = Enum.CameraType.Scriptable
 	camera.FieldOfView = IntroPath.FIELD_OF_VIEW
@@ -256,6 +263,11 @@ function IntroCinematic.play(playerGui: PlayerGui): (boolean, (() -> ())?)
 	return true,
 		function()
 			setCoreGui(true) -- la caméra du bureau reprend la main à l'image suivante
+			for _, other in hidden do
+				if other.Parent then
+					other.Enabled = true
+				end
+			end
 			gui:Destroy()
 		end
 end
