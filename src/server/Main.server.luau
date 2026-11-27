@@ -41,9 +41,11 @@ local Services = script.Parent:WaitForChild("Services")
 local PlayerData = require(Services:WaitForChild("PlayerData"))
 local CoachService = require(Services:WaitForChild("CoachService"))
 local RecruitService = require(Services:WaitForChild("RecruitService"))
+local SquadService = require(Services:WaitForChild("SquadService"))
 
--- Ordre important : les fondateurs sont ajoutés avant le premier envoi du profil.
+-- Ordre important : fondateurs ajoutés, puis compositions remplies, avant le premier envoi du profil.
 RecruitService.start()
+SquadService.start()
 CoachService.start()
 PlayerData.start()
 

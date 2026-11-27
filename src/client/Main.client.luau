@@ -22,6 +22,7 @@ local UI = script.Parent:WaitForChild("UI")
 local Theme = require(UI:WaitForChild("Theme"))
 local C = require(UI:WaitForChild("Components"))
 local PackOpening = require(UI:WaitForChild("PackOpening"))
+local SquadScreen = require(UI:WaitForChild("SquadScreen"))
 
 local Remotes = ReplicatedStorage:WaitForChild("Remotes")
 local GetProfile = Remotes:WaitForChild("GetProfile") :: RemoteFunction
@@ -258,6 +259,8 @@ local recruitRow = halfRow(desk)
 local recruitOneButton = halfButton(recruitRow, "", color.signal, 1)
 local recruitFiveButton = halfButton(recruitRow, "", color.signal, 2)
 local recruitNote = note(desk, font.hand, 17, color.pencil)
+local squadButton = C.button(desk, "EFFECTIF & COMPOSITION", color.ink, nextOrder())
+C.setEnabled(squadButton, false) -- activé au premier rendu du profil
 
 C.rule(desk, nextOrder(), color.ink, 2)
 C.text({ text = "TIRAGES D'IDENTITÉ", font = font.display, size = 16, order = nextOrder(), parent = desk })
@@ -454,6 +457,7 @@ local signButton = C.button(signSlot, "SIGNER LA FICHE", color.pitch, 1)
 C.setEnabled(signButton, false)
 
 gui.Parent = playerGui
+local squad = SquadScreen.mount(playerGui)
 gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(refit)
 registerFit(board, fitScale)
 registerFit(folderColumn, folderFit)
@@ -583,6 +587,8 @@ local function render(profile: any)
 		return
 	end
 	profileState = profile
+	squad.setProfile(profile)
+	C.setEnabled(squadButton, not packOpen)
 	local coach = Coach.compute(profile.schoolId, profile.surnameId)
 
 	-- Identité
@@ -780,6 +786,11 @@ end)
 recruitOneButton.Activated:Connect(function()
 	if recruitOneButton.Active then
 		recruit(1)
+	end
+end)
+squadButton.Activated:Connect(function()
+	if squadButton.Active and not packOpen then
+		squad.open()
 	end
 end)
 recruitFiveButton.Activated:Connect(function()

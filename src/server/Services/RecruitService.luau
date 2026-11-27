@@ -16,6 +16,7 @@ local RarityRoll = require(Shared:WaitForChild("Util"):WaitForChild("RarityRoll"
 local PlayerData = require(script.Parent.PlayerData)
 local Remotes = require(script.Parent.Remotes)
 local CoachService = require(script.Parent.CoachService)
+local SquadService = require(script.Parent.SquadService)
 
 local COOLDOWN = 1.0
 
@@ -94,7 +95,12 @@ function RecruitService.start()
 		end
 		local list = {}
 		for _, owned in data.roster do
-			table.insert(list, { uid = owned.uid, playerId = owned.playerId, level = owned.level })
+			table.insert(list, {
+				uid = owned.uid,
+				playerId = owned.playerId,
+				level = owned.level,
+				trained = table.clone(owned.trained),
+			})
 		end
 		return list
 	end
@@ -129,6 +135,7 @@ function RecruitService.start()
 		for _ = 1, amount do
 			table.insert(results, pullOne(data))
 		end
+		SquadService.refresh(data) -- les recrues comblent les places vides des compositions
 
 		CoachService.push(player)
 		return { ok = true, results = results }

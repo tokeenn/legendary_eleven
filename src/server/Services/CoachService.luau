@@ -85,6 +85,10 @@ local function snapshot(data: PlayerData.Data)
 		notorietyLifetime = data.notorietyLifetime,
 		prestige = data.prestige,
 		rosterCount = #data.roster,
+		lineups = {
+			quick = table.clone(data.lineups.quick),
+			full = table.clone(data.lineups.full),
+		},
 		recruitPity = data.recruitPity,
 	}
 end

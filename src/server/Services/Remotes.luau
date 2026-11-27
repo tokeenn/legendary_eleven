@@ -27,6 +27,7 @@ local Remotes = {
 	SetFirstName = remoteFunction("SetFirstName"),
 	Recruit = remoteFunction("Recruit"),
 	GetRoster = remoteFunction("GetRoster"),
+	SetLineup = remoteFunction("SetLineup"),
 	ProfileUpdated = remoteEvent("ProfileUpdated"),
 }
 

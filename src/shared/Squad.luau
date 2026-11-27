@@ -1,0 +1,164 @@
+--!strict
+-- Effectif et compositions : stats d'un joueur possédé, nettoyage et remplissage d'une composition.
+-- Une composition est un tableau de taille fixe d'identifiants (`uid`) ; "" = place vide
+-- (pas de trou dans le tableau : contrainte de sauvegarde).
+
+local Config = script.Parent.Config
+local PlayerCatalog = require(Config.PlayerCatalog)
+local PlayerStats = require(Config.PlayerStats)
+local MatchFormats = require(Config.MatchFormats)
+local Progression = require(script.Parent.Progression)
+local Recruitment = require(script.Parent.Recruitment)
+
+export type Owned = {
+	uid: string,
+	playerId: string,
+	level: number,
+	trained: { [string]: number }?,
+}
+
+local Squad = {}
+
+Squad.EMPTY = ""
+
+local function fullTrained(trained: { [string]: number }?): PlayerStats.StatBlock
+	local block = {} :: PlayerStats.StatBlock
+	for _, stat in PlayerStats.ORDER do
+		block[stat] = if trained then trained[stat] or 0 else 0
+	end
+	return block
+end
+
+function Squad.statsOf(owned: Owned): PlayerStats.StatBlock?
+	local def = PlayerCatalog.get(owned.playerId)
+	if not def then
+		return nil
+	end
+	return Progression.computeStats(def.base, def.role, def.rarity, owned.level, fullTrained(owned.trained))
+end
+
+function Squad.overallOf(owned: Owned): number
+	local def = PlayerCatalog.get(owned.playerId)
+	local stats = Squad.statsOf(owned)
+	if not def or not stats then
+		return 0
+	end
+	return Recruitment.overall(stats, def.role)
+end
+
+-- Remet une composition au bon format : bonne taille, uniquement des joueurs possédés, sans doublon.
+function Squad.sanitize(slots: unknown, size: number, ownedUids: { [string]: boolean }): { string }
+	local result = table.create(size, Squad.EMPTY)
+	if type(slots) ~= "table" then
+		return result
+	end
+	local seen: { [string]: boolean } = {}
+	for i = 1, size do
+		local uid = (slots :: { any })[i]
+		if type(uid) == "string" and ownedUids[uid] and not seen[uid] then
+			result[i] = uid
+			seen[uid] = true
+		end
+	end
+	return result
+end
+
+-- Valide une composition envoyée par le client (refuse au lieu de corriger).
+function Squad.isValid(slots: unknown, size: number, ownedUids: { [string]: boolean }): boolean
+	if type(slots) ~= "table" then
+		return false
+	end
+	local list = slots :: { [any]: any }
+	local count = 0
+	for _ in list do
+		count += 1
+	end
+	if count ~= size then
+		return false
+	end
+	local seen: { [string]: boolean } = {}
+	for i = 1, size do
+		local uid = list[i]
+		if type(uid) ~= "string" then
+			return false
+		end
+		if uid ~= Squad.EMPTY then
+			if not ownedUids[uid] or seen[uid] then
+				return false
+			end
+			seen[uid] = true
+		end
+	end
+	return true
+end
+
+-- Remplit les places vides avec les meilleurs joueurs pas encore alignés.
+-- La place du gardien prend en priorité le meilleur gardien disponible.
+function Squad.fillEmpty(slots: { string }, roster: { Owned }): boolean
+	local used: { [string]: boolean } = {}
+	for _, uid in slots do
+		if uid ~= Squad.EMPTY then
+			used[uid] = true
+		end
+	end
+
+	local candidates = {}
+	for _, owned in roster do
+		if not used[owned.uid] and PlayerCatalog.get(owned.playerId) then
+			table.insert(candidates, owned)
+		end
+	end
+	table.sort(candidates, function(a, b)
+		return Squad.overallOf(a) > Squad.overallOf(b)
+	end)
+
+	local changed = false
+	local function take(predicate: (Owned) -> boolean): string?
+		for index, owned in candidates do
+			if predicate(owned) then
+				table.remove(candidates, index)
+				return owned.uid
+			end
+		end
+		return nil
+	end
+
+	local keeper = MatchFormats.KEEPER_SLOT
+	if slots[keeper] == Squad.EMPTY then
+		local uid = take(function(owned)
+			local def = PlayerCatalog.get(owned.playerId)
+			return def ~= nil and def.role == "GK"
+		end)
+		if uid then
+			slots[keeper] = uid
+			changed = true
+		end
+	end
+	for i, uid in slots do
+		if uid == Squad.EMPTY and i ~= keeper then
+			local picked = take(function(owned)
+				local def = PlayerCatalog.get(owned.playerId)
+				return def ~= nil and def.role ~= "GK"
+			end) or take(function()
+				return true
+			end)
+			if picked then
+				slots[i] = picked
+				changed = true
+			end
+		end
+	end
+	-- Aucun gardien dans l'effectif : quelqu'un garde quand même les buts.
+	if slots[keeper] == Squad.EMPTY then
+		local uid = take(function()
+			return true
+		end)
+		if uid then
+			slots[keeper] = uid
+			changed = true
+		end
+	end
+	return changed
+end
+
+return Squad

@@ -9,7 +9,11 @@
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
 local ProfileStore = require(script.Parent.Parent.Vendor.ProfileStore)
+local MatchFormats =
+	require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"):WaitForChild("MatchFormats"))
 
 export type IdentityKind = "school" | "surname"
 
@@ -38,6 +42,8 @@ export type Data = {
 	notoriety: number,
 	notorietyLifetime: number,
 	prestige: number, -- monnaie de jeu : boutique, entraînements, objets
+	-- Compositions par format (Config/MatchFormats) : uid par place, "" = vide.
+	lineups: { quick: { string }, full: { string } },
 }
 
 -- Les tests en Studio écrivent dans une base séparée : ils ne touchent jamais aux vraies données.
@@ -61,6 +67,10 @@ local function defaultData(): Data
 		notoriety = 0,
 		notorietyLifetime = 0,
 		prestige = 2500, -- de quoi ouvrir un premier dossier ×5
+		lineups = {
+			quick = table.create(MatchFormats.size(MatchFormats.BY_ID.quick), ""),
+			full = table.create(MatchFormats.size(MatchFormats.BY_ID.full), ""),
+		},
 	}
 end
 
