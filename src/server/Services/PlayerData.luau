@@ -1,10 +1,15 @@
 --!strict
--- Chargement / sauvegarde des données joueur (DataStore).
--- Limite connue : pas de verrou de session. À remplacer par ProfileStore avant la sortie publique.
+-- Chargement / sauvegarde des données joueur, via ProfileStore (verrou de session).
+-- Un profil n'est ouvert que sur un seul serveur à la fois : pas de perte ni de duplication
+-- quand un joueur change vite de serveur. Sauvegarde automatique et à la fermeture gérées par ProfileStore.
+--
+-- Règles de ProfileStore sur les données : pas de tableaux à trous, pas de tables mixtes
+-- (clés numériques + texte), pas d'Instance, de Color3/Vector3 ni de fonction.
 
-local DataStoreService = game:GetService("DataStoreService")
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
+
+local ProfileStore = require(script.Parent.Parent.Vendor.ProfileStore)
 
 export type IdentityKind = "school" | "surname"
 
@@ -35,9 +40,8 @@ export type Data = {
 	prestige: number, -- monnaie de jeu : boutique, entraînements, objets
 }
 
-local STORE_NAME = "PlayerData_v1"
-local AUTOSAVE_INTERVAL = 120
-local MAX_ATTEMPTS = 3
+-- Les tests en Studio écrivent dans une base séparée : ils ne touchent jamais aux vraies données.
+local STORE_NAME = if RunService:IsStudio() then "PlayerProfiles_Studio" else "PlayerProfiles_v1"
 
 local STARTING_SPINS = 10
 
@@ -60,104 +64,58 @@ local function defaultData(): Data
 	}
 end
 
--- Complète les clés manquantes (données créées par une ancienne version).
-local function reconcile(target: { [any]: any }, template: { [any]: any })
-	for key, value in template do
-		if target[key] == nil then
-			target[key] = if type(value) == "table" then table.clone(value) else value
-		elseif type(value) == "table" and type(target[key]) == "table" then
-			reconcile(target[key], value)
-		end
-	end
-end
-
-local store: DataStore? = nil
-local storeOk, storeResult = pcall(function()
-	return DataStoreService:GetDataStore(STORE_NAME)
-end)
-if storeOk then
-	store = storeResult
-else
-	warn("[PlayerData] DataStore indisponible :", storeResult)
-end
+-- Gabarit : ProfileStore le copie pour un nouveau joueur et complète les anciens profils (Reconcile).
+local store = ProfileStore.New(STORE_NAME, defaultData())
 
 local PlayerData = {}
 
+local profiles: { [Player]: any } = {}
 local loaded: { [Player]: Data } = {}
--- Joueurs dont les données ne doivent pas être écrites (chargement échoué en Studio).
-local readOnly: { [Player]: boolean } = {}
 local loadedCallbacks: { (Player, Data) -> () } = {}
 
 local function keyFor(player: Player): string
 	return "u_" .. player.UserId
 end
 
-local function withRetries<T>(label: string, fn: () -> T): (boolean, T | string)
-	local lastError = ""
-	for attempt = 1, MAX_ATTEMPTS do
-		local ok, result = pcall(fn)
-		if ok then
-			return true, result
-		end
-		lastError = tostring(result)
-		warn(("[PlayerData] %s — tentative %d/%d : %s"):format(label, attempt, MAX_ATTEMPTS, lastError))
-		if attempt < MAX_ATTEMPTS then
-			task.wait(2 ^ attempt)
-		end
-	end
-	return false, lastError
-end
-
 local function load(player: Player)
-	local data: Data
-	local currentStore = store
+	local profile = store:StartSessionAsync(keyFor(player), {
+		-- Abandonne si le joueur part pendant l'attente du verrou.
+		Cancel = function()
+			return player.Parent ~= Players
+		end,
+	})
 
-	if currentStore then
-		local ok, result = withRetries("Chargement " .. player.UserId, function()
-			return currentStore:GetAsync(keyFor(player))
-		end)
-		if not ok then
-			if RunService:IsStudio() then
-				warn(
-					"[PlayerData] Studio : données temporaires (activer « Studio Access to API Services »)."
-				)
-				readOnly[player] = true
-				data = defaultData()
-			else
-				player:Kick("Impossible de charger tes données. Réessaie dans un instant.")
-				return
-			end
-		else
-			data = if type(result) == "table" then result :: any else defaultData()
+	if profile == nil then
+		if player.Parent == Players then
+			player:Kick("Impossible de charger tes données. Réessaie dans un instant.")
 		end
-	else
-		readOnly[player] = true
-		data = defaultData()
+		return
 	end
 
-	reconcile(data :: any, defaultData() :: any)
+	profile:AddUserId(player.UserId) -- RGPD : rattache le profil à l'utilisateur
+	profile:Reconcile()
 
-	if player.Parent == nil then
-		return -- parti pendant le chargement
+	-- La session peut se terminer sans que le joueur parte (ouverte sur un autre serveur).
+	profile.OnSessionEnd:Connect(function()
+		profiles[player] = nil
+		loaded[player] = nil
+		if player.Parent == Players then
+			player:Kick("Ta partie a été ouverte sur un autre serveur.")
+		end
+	end)
+
+	if player.Parent ~= Players then
+		profile:EndSession() -- parti pendant le chargement
+		return
 	end
+
+	-- ProfileStore n'est pas typé finement : on passe par `any` pour annoncer notre schéma.
+	local data: Data = profile.Data :: any
+	profiles[player] = profile
 	loaded[player] = data
 	for _, callback in loadedCallbacks do
 		task.spawn(callback, player, data)
 	end
-end
-
-local function save(player: Player)
-	local data = loaded[player]
-	local currentStore = store
-	if not data or not currentStore or readOnly[player] then
-		return
-	end
-	withRetries("Sauvegarde " .. player.UserId, function()
-		currentStore:UpdateAsync(keyFor(player), function()
-			return data
-		end)
-		return true
-	end)
 end
 
 function PlayerData.get(player: Player): Data?
@@ -178,31 +136,9 @@ function PlayerData.start()
 	end
 
 	Players.PlayerRemoving:Connect(function(player)
-		save(player)
-		loaded[player] = nil
-		readOnly[player] = nil
-	end)
-
-	game:BindToClose(function()
-		local pending = 0
-		for player in loaded do
-			pending += 1
-			task.spawn(function()
-				save(player)
-				pending -= 1
-			end)
-		end
-		while pending > 0 do
-			task.wait()
-		end
-	end)
-
-	task.spawn(function()
-		while true do
-			task.wait(AUTOSAVE_INTERVAL)
-			for player in loaded do
-				task.spawn(save, player)
-			end
+		local profile = profiles[player]
+		if profile then
+			profile:EndSession() -- sauvegarde finale + libère le verrou
 		end
 	end)
 end
