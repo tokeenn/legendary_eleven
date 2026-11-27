@@ -1,0 +1,41 @@
+# Roblox place/model binaries (le code source vit dans src/)
+*.rbxl
+*.rbxlx
+*.rbxm
+*.rbxmx
+*.lock
+sourcemap.json
+
+# Builds et sorties temporaires
+build/
+out/
+*.log
+
+# Outils
+Packages/
+ServerPackages/
+DevPackages/
+roblox.toml
+globalTypes.d.luau
+globalTypes.d.lua
+
+# Secrets (clés Open Cloud, tokens)
+.env
+.env.*
+*.pem
+*.key
+
+# Claude Code : réglages locaux et données d'agents (CLAUDE.md reste versionné)
+.claude/settings.local.json
+.claude-flow/
+.swarm/
+.hive-mind/
+
+# OS / éditeurs
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+*.swp
+.vscode/*
+!.vscode/extensions.json

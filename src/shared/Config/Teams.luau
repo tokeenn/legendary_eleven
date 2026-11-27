@@ -1,0 +1,105 @@
+--!strict
+-- Équipes de l'arc 1 (Tournoi régional). Contenu 100 % original (voir docs/context/PROPRIETE_INTELLECTUELLE.md).
+
+local Styles = require(script.Parent.Styles)
+
+export type Team = {
+	id: string,
+	displayName: string,
+	theme: string,
+	styles: { Styles.Style }, -- style(s) dominant(s) ; vide = équipe du joueur
+	order: number, -- position dans l'arc
+	level: number, -- niveau moyen recommandé
+	isBoss: boolean,
+}
+
+local list: { Team } = {
+	{
+		id = "underdog_fc",
+		displayName = "Underdog FC",
+		theme = "Ton équipe : 3 joueurs et un terrain pourri.",
+		styles = {},
+		order = 0,
+		level = 1,
+		isBoss = false,
+	},
+	{
+		id = "port_gris",
+		displayName = "Les Mouettes de Port-Gris",
+		theme = "Fils de pêcheurs, costauds et brouillons.",
+		styles = { "Power" },
+		order = 1,
+		level = 2,
+		isBoss = false,
+	},
+	{
+		id = "sakura",
+		displayName = "Collège Sakura",
+		theme = "Club de kendo reconverti, très discipliné.",
+		styles = { "Technique" },
+		order = 2,
+		level = 5,
+		isBoss = false,
+	},
+	{
+		id = "ranch_tornado",
+		displayName = "Ranch Tornado",
+		theme = "Cowboys ultra rapides.",
+		styles = { "Speed" },
+		order = 3,
+		level = 9,
+		isBoss = false,
+	},
+	{
+		id = "neon_academy",
+		displayName = "Académie Néon",
+		theme = "Anciens esportifs qui lisent tes actions.",
+		styles = { "Mind" },
+		order = 4,
+		level = 13,
+		isBoss = false,
+	},
+	{
+		id = "brumenoire",
+		displayName = "Les Corbeaux de Brumenoire",
+		theme = "Équipe gothique : brouillard et feintes.",
+		styles = { "Mind" },
+		order = 5,
+		level = 17,
+		isBoss = false,
+	},
+	{
+		id = "olympe",
+		displayName = "Institut Olympe",
+		theme = "Le rival : école de riches, coach manipulateur.",
+		styles = { "Technique", "Power" },
+		order = 6,
+		level = 22,
+		isBoss = false,
+	},
+	{
+		id = "chronos_club",
+		displayName = "Chronos Club",
+		theme = "Une équipe venue de nulle part, aux joueurs aux noms historiques.",
+		styles = { "Power", "Technique", "Speed", "Mind" },
+		order = 7,
+		level = 28,
+		isBoss = true,
+	},
+}
+
+local Teams = {}
+
+Teams.ARC_1 = list
+
+Teams.BY_ID = {} :: { [string]: Team }
+for _, team in list do
+	assert(Teams.BY_ID[team.id] == nil, "Équipe en double : " .. team.id)
+	Teams.BY_ID[team.id] = team
+end
+
+function Teams.get(id: string): Team?
+	return Teams.BY_ID[id]
+end
+
+return Teams

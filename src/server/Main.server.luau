@@ -1,0 +1,49 @@
+--!strict
+-- Point d'entrée serveur : valide les données de jeu puis démarre les services.
+
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local Config = ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config")
+local Rarities = require(Config:WaitForChild("Rarities"))
+local Techniques = require(Config:WaitForChild("Techniques"))
+local Teams = require(Config:WaitForChild("Teams"))
+
+-- Les taux affichés aux joueurs doivent totaliser exactement 100 %.
+local total = 0
+for _, rarity in Rarities.ORDER do
+	total += Rarities.INFO[rarity].standardRate
+end
+assert(
+	math.abs(total - 100) < 1e-6,
+	("Les taux de rareté totalisent %.2f %% au lieu de 100 %%"):format(total)
+)
+
+-- Charge tous les modules partagés au démarrage pour détecter toute erreur de config.
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+for _, module in Shared:GetDescendants() do
+	if module:IsA("ModuleScript") then
+		require(module)
+	end
+end
+
+local techniqueCount = 0
+for _ in Techniques.BY_ID do
+	techniqueCount += 1
+end
+
+local Services = script.Parent:WaitForChild("Services")
+local PlayerData = require(Services:WaitForChild("PlayerData"))
+local CoachService = require(Services:WaitForChild("CoachService"))
+local RecruitService = require(Services:WaitForChild("RecruitService"))
+
+-- Ordre important : les fondateurs sont ajoutés avant le premier envoi du profil.
+RecruitService.start()
+CoachService.start()
+PlayerData.start()
+
+print(
+	("[Legendary Eleven] Config OK — %d techniques, %d équipes (arc 1)"):format(
+		techniqueCount,
+		#Teams.ARC_1
+	)
+)
