@@ -4,6 +4,7 @@
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 local TextService = game:GetService("TextService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
@@ -90,7 +91,9 @@ local function snapshot(data: PlayerData.Data)
 		rosterCount = #data.roster,
 		tutorialStep = data.tutorialStep,
 		-- Intro seulement pour un nouveau joueur, une seule fois (les coachs déjà nommés ne la voient jamais).
-		showIntro = not data.introSeen and data.firstName == nil,
+		-- Test en Studio : attribut « DevForceIntro » coché sur Workspace = intro à chaque Play.
+		showIntro = (not data.introSeen and data.firstName == nil)
+			or (RunService:IsStudio() and workspace:GetAttribute("DevForceIntro") == true),
 		lineups = {
 			quick = table.clone(data.lineups.quick),
 			full = table.clone(data.lineups.full),
