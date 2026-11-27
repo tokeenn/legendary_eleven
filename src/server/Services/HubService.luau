@@ -135,21 +135,18 @@ local function leaveSeat(character: Model)
 	end
 end
 
-local function placeOnField(player: Player)
-	local character = player.Character
+-- Le client possède physiquement son personnage : c'est lui qui le déplace (le serveur écrasé sinon).
+-- Le serveur valide, libère le fauteuil, précharge la zone d'arrivée, puis renvoie la destination.
+local function fieldDestination(player: Player): CFrame?
 	local target = arrivalCFrame()
-	if not character or not target then
-		return
+	if not target then
+		return nil
 	end
-	local spread = Vector3.new(math.random(-6, 6), 0, math.random(-3, 3))
-	local destination = target + spread
-	-- Streaming : la zone d'arrivée est chargée chez le joueur avant le déplacement (pas de retard ni de chute).
+	local destination = target + Vector3.new(math.random(-6, 6), 0, math.random(-3, 3))
 	pcall(function()
-		player:RequestStreamAroundAsync(destination.Position, 5)
+		player:RequestStreamAroundAsync(destination.Position, 4)
 	end)
-	leaveSeat(character)
-	task.wait() -- le personnage quitte le fauteuil avant d'être déplacé
-	character:PivotTo(destination)
+	return destination
 end
 
 function HubService.start()
@@ -165,25 +162,21 @@ function HubService.start()
 		end
 		lastMove[player] = now
 		if location == "Field" then
-			if not arrivalCFrame() then
+			local destination = fieldDestination(player)
+			if not destination then
 				return { ok = false, error = "no_field" }
 			end
+			if player.Character then
+				leaveSeat(player.Character)
+			end
 			player:SetAttribute("Location", "Field")
-			task.spawn(placeOnField, player)
-		else
-			player:SetAttribute("Location", "Office")
-			OfficeService.seatPlayer(player)
+			return { ok = true, destination = destination }
 		end
+		player:SetAttribute("Location", "Office")
+		OfficeService.seatPlayer(player)
 		return { ok = true }
 	end
 
-	Players.PlayerAdded:Connect(function(player)
-		player.CharacterAdded:Connect(function()
-			if player:GetAttribute("Location") == "Field" then
-				task.defer(placeOnField, player)
-			end
-		end)
-	end)
 	Players.PlayerRemoving:Connect(function(player)
 		lastMove[player] = nil
 	end)

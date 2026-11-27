@@ -63,4 +63,27 @@ end
 
 Hub.PROMPT_DISTANCE = 16 -- studs
 
+-- Pelouse du terrain dans la carte (sert de repère à tout le hub).
+function Hub.pitch(): BasePart?
+	local map = workspace:FindFirstChild(Hub.MAP_NAME)
+	local part = if map then map:FindFirstChild(Hub.PITCH_PART, true) else nil
+	return if part and part:IsA("BasePart") then part else nil
+end
+
+-- Centre du terrain, au niveau du sol.
+function Hub.center(): Vector3?
+	local p = Hub.pitch()
+	return if p then Vector3.new(p.Position.X, p.Position.Y + p.Size.Y / 2, p.Position.Z) else nil
+end
+
+-- Point d'arrivée au terrain (au bout de l'allée, face au terrain).
+function Hub.arrivalCFrame(): CFrame?
+	local center = Hub.center()
+	if not center then
+		return nil
+	end
+	local position = center + Hub.ARRIVAL_OFFSET
+	return CFrame.lookAt(position, position + Vector3.new(0, 0, 1))
+end
+
 return Hub

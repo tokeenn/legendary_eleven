@@ -18,6 +18,7 @@ local Teams = require(Config:WaitForChild("Teams"))
 local Coach = require(Shared:WaitForChild("Coach"))
 local Recruitment = require(Shared:WaitForChild("Recruitment"))
 local CoachName = require(Shared:WaitForChild("CoachName"))
+local Hub = require(Config:WaitForChild("Hub"))
 
 local OfficeView = require(script.Parent:WaitForChild("OfficeView"))
 local IntroCinematic = require(script.Parent:WaitForChild("Intro"):WaitForChild("IntroCinematic"))
@@ -918,14 +919,44 @@ local function startMatch(mode: "official" | "training")
 	end
 end
 
--- Déplacement bureau ↔ terrain (le serveur déplace le personnage et change l'attribut « Location »).
+-- Place son propre personnage (le client en a la maîtrise physique) : quitte le fauteuil puis se déplace.
+local function moveCharacter(destination: CFrame)
+	local character = player.Character
+	local humanoid = if character then character:FindFirstChildOfClass("Humanoid") else nil
+	if not character or not humanoid then
+		return
+	end
+	humanoid.Sit = false
+	local started = os.clock()
+	while humanoid.SeatPart ~= nil and os.clock() - started < 1.5 do
+		task.wait()
+	end
+	character:PivotTo(destination)
+end
+
+-- Déplacement bureau ↔ terrain : le serveur valide et change l'attribut « Location »,
+-- le client déplace son personnage au terrain ; le retour au bureau le rassoit (côté serveur).
 local function goTo(location: "Field" | "Office")
 	if busy or matchScreen.isOpen() then
 		return
 	end
 	closePanels()
-	call(GoTo, location)
+	local result = call(GoTo, location)
+	if result and location == "Field" and typeof(result.destination) == "CFrame" then
+		moveCharacter(result.destination)
+	end
 end
+
+-- Réapparition pendant qu'on est au terrain : on y revient directement.
+player.CharacterAdded:Connect(function(character)
+	if player:GetAttribute("Location") == "Field" then
+		character:WaitForChild("HumanoidRootPart", 10)
+		local arrival = Hub.arrivalCFrame()
+		if arrival then
+			moveCharacter(arrival)
+		end
+	end
+end)
 
 hud.onPressed(function(id)
 	if id == "squad" then
