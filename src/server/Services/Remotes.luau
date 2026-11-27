@@ -24,6 +24,7 @@ local Remotes = {
 	GetProfile = remoteFunction("GetProfile"),
 	RollIdentity = remoteFunction("RollIdentity"),
 	DecideRoll = remoteFunction("DecideRoll"),
+	SetFirstName = remoteFunction("SetFirstName"),
 	Recruit = remoteFunction("Recruit"),
 	GetRoster = remoteFunction("GetRoster"),
 	ProfileUpdated = remoteEvent("ProfileUpdated"),

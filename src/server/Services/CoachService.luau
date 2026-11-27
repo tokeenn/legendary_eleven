@@ -2,7 +2,9 @@
 -- Identité du coach : tirage de l'école et du nom de famille.
 -- Tout tirage se fait ici ; le client envoie seulement « je veux tirer » / « je garde ».
 
+local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local TextService = game:GetService("TextService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = Shared:WaitForChild("Config")
@@ -10,6 +12,7 @@ local Rarities = require(Config:WaitForChild("Rarities"))
 local Schools = require(Config:WaitForChild("Schools"))
 local Surnames = require(Config:WaitForChild("Surnames"))
 local RarityRoll = require(Shared:WaitForChild("Util"):WaitForChild("RarityRoll"))
+local CoachName = require(Shared:WaitForChild("CoachName"))
 
 local PlayerData = require(script.Parent.PlayerData)
 local Remotes = require(script.Parent.Remotes)
@@ -17,6 +20,7 @@ local Remotes = require(script.Parent.Remotes)
 type IdentityKind = PlayerData.IdentityKind
 
 local ROLL_COOLDOWN = 0.4
+local NAME_COOLDOWN = 2 -- le filtre de texte Roblox est limité en débit
 
 type Pool = {
 	rates: RarityRoll.RateTable,
@@ -29,7 +33,7 @@ local POOLS: { [IdentityKind]: Pool } = {
 		rates = Schools.RATES,
 		pity = Schools.PITY,
 		roll = function(rarity, rng)
-			return RarityRoll.pickItem(Schools.LIST, function(s)
+			return RarityRoll.pickItem(Schools.ROLLABLE, function(s)
 				return s.rarity
 			end, rarity, rng).id
 		end,
@@ -45,7 +49,7 @@ local POOLS: { [IdentityKind]: Pool } = {
 	},
 }
 
-RarityRoll.validatePool(Schools.LIST, function(s)
+RarityRoll.validatePool(Schools.ROLLABLE, function(s)
 	return s.rarity
 end, Schools.RATES, "Écoles")
 RarityRoll.validatePool(Surnames.LIST, function(s)
@@ -54,6 +58,7 @@ end, Surnames.RATES, "Noms de famille")
 
 local rng = Random.new()
 local lastRollAt: { [Player]: number } = {}
+local lastNameAt: { [Player]: number } = {}
 
 local CoachService = {}
 
@@ -61,11 +66,18 @@ local function isKind(value: unknown): boolean
 	return value == "school" or value == "surname"
 end
 
+-- Le tirage d'école se débloque en battant une équipe précise de l'histoire.
+local function schoolRerollUnlocked(data: PlayerData.Data): boolean
+	return data.storyBeaten[Schools.REROLL_UNLOCK_TEAM] == true
+end
+
 -- Copie des données envoyée au client (lecture seule : il ne peut rien modifier côté serveur).
 local function snapshot(data: PlayerData.Data)
 	return {
+		firstName = data.firstName,
 		schoolId = data.schoolId,
 		surnameId = data.surnameId,
+		schoolRerollUnlocked = schoolRerollUnlocked(data),
 		spins = table.clone(data.spins),
 		pity = table.clone(data.pity),
 		pending = table.clone(data.pending),
@@ -96,7 +108,7 @@ local function rollFor(data: PlayerData.Data, kind: IdentityKind): (string, Rari
 	return pool.roll(rarity, rng), rarity
 end
 
--- Premier passage : école et nom attribués gratuitement (sans consommer de tirage).
+-- Premier passage : école de départ + nom de famille tiré gratuitement (sans consommer de tirage).
 local function ensureIdentity(player: Player, data: PlayerData.Data)
 	-- Un tirage en attente qui n'existe plus dans la config bloquerait ce type de tirage.
 	if data.pending.school and Schools.get(data.pending.school) == nil then
@@ -106,7 +118,7 @@ local function ensureIdentity(player: Player, data: PlayerData.Data)
 		data.pending.surname = nil
 	end
 	if data.schoolId == nil or Schools.get(data.schoolId) == nil then
-		data.schoolId = (rollFor(data, "school"))
+		data.schoolId = Schools.STARTER_ID
 	end
 	if data.surnameId == nil or Surnames.get(data.surnameId) == nil then
 		data.surnameId = (rollFor(data, "surname"))
@@ -137,6 +149,9 @@ function CoachService.start()
 		local data = PlayerData.get(player)
 		if not data then
 			return { ok = false, error = "not_loaded" }
+		end
+		if identityKind == "school" and not schoolRerollUnlocked(data) then
+			return { ok = false, error = "locked" }
 		end
 		if data.pending[identityKind] ~= nil then
 			return { ok = false, error = "pending" }
@@ -181,8 +196,56 @@ function CoachService.start()
 		return { ok = true }
 	end
 
-	game:GetService("Players").PlayerRemoving:Connect(function(player)
+	-- Prénom du coach : choisi une seule fois, validé puis filtré par Roblox.
+	Remotes.SetFirstName.OnServerInvoke = function(player: Player, raw: unknown)
+		if type(raw) ~= "string" or #raw > 64 then
+			return { ok = false, error = "invalid" }
+		end
+
+		local now = os.clock()
+		if now - (lastNameAt[player] or 0) < NAME_COOLDOWN then
+			return { ok = false, error = "cooldown" }
+		end
+		lastNameAt[player] = now
+
+		local data = PlayerData.get(player)
+		if not data then
+			return { ok = false, error = "not_loaded" }
+		end
+		if data.firstName ~= nil then
+			return { ok = false, error = "name_locked" }
+		end
+
+		local name, reason = CoachName.normalize(raw)
+		if name == nil then
+			return { ok = false, error = reason or "invalid" }
+		end
+		local validName = name :: string
+
+		local filterOk, filtered = pcall(function()
+			local result =
+				TextService:FilterStringAsync(validName, player.UserId, Enum.TextFilterContext.PublicChat)
+			return result:GetNonChatStringForBroadcastAsync()
+		end)
+		if not filterOk then
+			return { ok = false, error = "filter_unavailable" }
+		end
+		if filtered ~= validName then
+			return { ok = false, error = "name_filtered" }
+		end
+
+		-- Revérifie après l'attente du filtre (deux requêtes envoyées en même temps).
+		if data.firstName ~= nil then
+			return { ok = false, error = "name_locked" }
+		end
+		data.firstName = validName
+		push(player, data)
+		return { ok = true, firstName = validName }
+	end
+
+	Players.PlayerRemoving:Connect(function(player)
 		lastRollAt[player] = nil
+		lastNameAt[player] = nil
 	end)
 end
 

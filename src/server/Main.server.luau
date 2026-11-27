@@ -7,6 +7,12 @@ local Config = ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config")
 local Rarities = require(Config:WaitForChild("Rarities"))
 local Techniques = require(Config:WaitForChild("Techniques"))
 local Teams = require(Config:WaitForChild("Teams"))
+local Schools = require(Config:WaitForChild("Schools"))
+
+assert(
+	Teams.get(Schools.REROLL_UNLOCK_TEAM),
+	"Équipe de déblocage du tirage d'école inconnue : " .. Schools.REROLL_UNLOCK_TEAM
+)
 
 -- Les taux affichés aux joueurs doivent totaliser exactement 100 %.
 local total = 0

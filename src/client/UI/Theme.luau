@@ -26,6 +26,57 @@ Theme.Color = {
 	clip = Color3.fromHex("5A5F6B"),
 }
 
+-- ─── Couleurs de l'école du coach ──────────────────────────────────────────
+-- Le bandeau, les boutons et les notes « d'école » prennent les couleurs de l'école choisie.
+-- On lie une propriété à une couleur avec `bindSchool` ; `applySchool` met tout à jour.
+-- Préfixe « @ » = attribut (ex. "@Fill" pour les boutons de Components).
+
+export type SchoolColorKey = "primary" | "secondary"
+
+Theme.School = {
+	primary = Theme.Color.schoolBlue,
+	secondary = Theme.Color.lightning,
+} :: { [SchoolColorKey]: Color3 }
+
+type Binding = { property: string, key: SchoolColorKey }
+local bindings: { [Instance]: { Binding } } = setmetatable({}, { __mode = "k" }) :: any
+
+local function write(instance: Instance, property: string, value: Color3)
+	if string.sub(property, 1, 1) == "@" then
+		instance:SetAttribute(string.sub(property, 2), value)
+	else
+		(instance :: any)[property] = value
+	end
+end
+
+function Theme.bindSchool(instance: Instance, property: string, key: SchoolColorKey)
+	local list = bindings[instance]
+	if not list then
+		list = {}
+		bindings[instance] = list
+		instance.Destroying:Once(function()
+			bindings[instance] = nil
+		end)
+	end
+	table.insert(list, { property = property, key = key })
+	write(instance, property, Theme.School[key])
+end
+
+-- Renvoie true si les couleurs ont changé.
+function Theme.applySchool(primary: Color3, secondary: Color3): boolean
+	if Theme.School.primary == primary and Theme.School.secondary == secondary then
+		return false
+	end
+	Theme.School.primary = primary
+	Theme.School.secondary = secondary
+	for instance, list in bindings do
+		for _, binding in list do
+			write(instance, binding.property, Theme.School[binding.key])
+		end
+	end
+	return true
+end
+
 local function family(font: Enum.Font): string
 	return Font.fromEnum(font).Family
 end

@@ -23,6 +23,8 @@ export type Data = {
 	roster: { OwnedPlayer },
 	recruitPity: number, -- recrutements consécutifs sans Légendaire+
 	starterGranted: boolean,
+	firstName: string?, -- choisi à la création, définitif (nil = création pas encore faite)
+	storyBeaten: { [string]: boolean }, -- équipes de l'histoire battues (id Config/Teams)
 	schoolId: string?,
 	surnameId: string?,
 	spins: { school: number, surname: number },
@@ -45,6 +47,8 @@ local function defaultData(): Data
 		roster = {},
 		recruitPity = 0,
 		starterGranted = false,
+		firstName = nil,
+		storyBeaten = {},
 		schoolId = nil,
 		surnameId = nil,
 		spins = { school = STARTING_SPINS, surname = STARTING_SPINS },

@@ -5,9 +5,11 @@ local Rarities = require(script.Parent.Rarities)
 local Styles = require(script.Parent.Styles)
 local Techniques = require(script.Parent.Techniques)
 local PlayerStats = require(script.Parent.PlayerStats)
+local Countries = require(script.Parent.Countries)
 
 export type PlayerDef = {
 	id: string,
+	country: string, -- id dans Countries (1re étape de la révélation)
 	displayName: string,
 	role: Techniques.Role,
 	style: Styles.Style,
@@ -52,6 +54,7 @@ local function make(
 	end
 	return {
 		id = id,
+		country = "", -- renseigné depuis NATIONALITY ci-dessous
 		displayName = name,
 		role = role,
 		style = style,
@@ -193,9 +196,38 @@ PlayerCatalog.LIST = {
 	),
 } :: { PlayerDef }
 
+-- Nationalité de chaque joueur (obligatoire).
+local NATIONALITY: { [string]: string } = {
+	kaito_brasier = "jp",
+	ren_aiza = "jp",
+	milo_okonkwo = "ng",
+	theo_marchal = "fr",
+	yanis_ferreira = "pt",
+	lucas_perrin = "fr",
+	kenta_mori = "jp",
+	hugo_lemaire = "fr",
+	rayan_benali = "fr",
+	sam_okoro = "ng",
+	jules_caron = "fr",
+	dakota_reyes = "mx",
+	aiko_hoshino = "jp",
+	elias_brandt = "de",
+	nina_volkova = "ua",
+	silas_corvin = "ro",
+	mateo_duval = "es",
+	lena_kurosawa = "jp",
+	jax_calloway = "ie",
+	aurelien_saint_clair = "fr",
+	zero = "unknown",
+	raven_ashford = "gb_eng",
+}
+
 PlayerCatalog.BY_ID = {} :: { [string]: PlayerDef }
 for _, def in PlayerCatalog.LIST do
 	assert(PlayerCatalog.BY_ID[def.id] == nil, "Joueur en double : " .. def.id)
+	local country = NATIONALITY[def.id]
+	assert(Countries.get(country), ("Nationalité manquante ou inconnue pour %s"):format(def.id))
+	def.country = country
 	PlayerCatalog.BY_ID[def.id] = def
 	for _, entry in def.learnset do
 		assert(
@@ -203,6 +235,10 @@ for _, def in PlayerCatalog.LIST do
 			("Technique inconnue %s pour %s"):format(entry.technique, def.id)
 		)
 	end
+end
+
+for id in NATIONALITY do
+	assert(PlayerCatalog.BY_ID[id], "Nationalité pour un joueur inexistant : " .. id)
 end
 
 function PlayerCatalog.get(id: string?): PlayerDef?

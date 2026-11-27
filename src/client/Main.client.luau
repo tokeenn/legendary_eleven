@@ -15,6 +15,8 @@ local Notoriety = require(Config:WaitForChild("Notoriety"))
 local Monetization = require(Config:WaitForChild("Monetization"))
 local Coach = require(Shared:WaitForChild("Coach"))
 local Recruitment = require(Shared:WaitForChild("Recruitment"))
+local CoachName = require(Shared:WaitForChild("CoachName"))
+local Teams = require(Config:WaitForChild("Teams"))
 
 local UI = script.Parent:WaitForChild("UI")
 local Theme = require(UI:WaitForChild("Theme"))
@@ -26,6 +28,7 @@ local GetProfile = Remotes:WaitForChild("GetProfile") :: RemoteFunction
 local RollIdentity = Remotes:WaitForChild("RollIdentity") :: RemoteFunction
 local DecideRoll = Remotes:WaitForChild("DecideRoll") :: RemoteFunction
 local Recruit = Remotes:WaitForChild("Recruit") :: RemoteFunction
+local SetFirstName = Remotes:WaitForChild("SetFirstName") :: RemoteFunction
 local ProfileUpdated = Remotes:WaitForChild("ProfileUpdated") :: RemoteEvent
 
 local player = Players.LocalPlayer
@@ -44,6 +47,13 @@ local ERRORS = {
 	roster_full = "Effectif complet.",
 	not_loaded = "Chargement du dossier…",
 	invalid = "Requête invalide.",
+	locked = "Changement d'école pas encore débloqué.",
+	name_locked = "Ton prénom est déjà inscrit.",
+	name_filtered = "Ce prénom n'est pas accepté. Essaie-en un autre.",
+	filter_unavailable = "Vérification du prénom impossible, réessaie.",
+	too_short = CoachName.REASON_TEXT.too_short,
+	too_long = CoachName.REASON_TEXT.too_long,
+	invalid_chars = CoachName.REASON_TEXT.invalid_chars,
 }
 
 local STAT_BAR_MAX = 30
@@ -174,7 +184,14 @@ end
 
 -- ─── Fiche 1 : identité du coach ───────────────────────────────────────────
 
-local clubTitle, schoolSubtitle = C.banner(sheet, nextOrder())
+local clubTitle, schoolSubtitle, banner = C.banner(sheet, nextOrder())
+local CREST_SIZE = 54
+local bannerCrest = C.crest(banner, CREST_SIZE)
+bannerCrest.frame.AnchorPoint = Vector2.new(1, 0.5)
+bannerCrest.frame.Position = UDim2.new(1, 0, 0.5, 0)
+bannerCrest.frame.ZIndex = 3
+clubTitle.Size = UDim2.new(1, -(CREST_SIZE + 10), 0, 0)
+schoolSubtitle.Size = UDim2.new(1, -(CREST_SIZE + 10), 0, 0)
 
 -- Ligne de formulaire : « LIBELLÉ  valeur manuscrite  [TAMPON] »
 local function fieldRow(labelText: string): (TextLabel, C.Stamp)
@@ -209,6 +226,8 @@ local function fieldRow(labelText: string): (TextLabel, C.Stamp)
 	return value, stamp
 end
 
+local firstNameValue, firstNameStamp = fieldRow("PRÉNOM")
+firstNameStamp.frame.Visible = false -- le prénom n'a pas de rareté
 local surnameValue, surnameStamp = fieldRow("NOM")
 local schoolValue, schoolStamp = fieldRow("ÉCOLE")
 
@@ -220,7 +239,8 @@ local statTraining = C.statRow(sheet, "ENTRAÎNEMENT", nextOrder())
 local statScouting = C.statRow(sheet, "RECRUTEMENT", nextOrder())
 local statCharisma = C.statRow(sheet, "CHARISME", nextOrder())
 
-local perkNote = note(sheet, font.hand, 18, color.schoolBlue)
+local perkNote = note(sheet, font.hand, 18, color.ink)
+Theme.bindSchool(perkNote, "TextColor3", "primary")
 
 C.rule(sheet, nextOrder(), color.ink, 2)
 local reputationLabel = note(sheet, font.display, 16, color.ink)
@@ -242,8 +262,10 @@ local recruitNote = note(desk, font.hand, 17, color.pencil)
 C.rule(desk, nextOrder(), color.ink, 2)
 C.text({ text = "TIRAGES D'IDENTITÉ", font = font.display, size = 16, order = nextOrder(), parent = desk })
 local identityRow = halfRow(desk)
-local rollSchoolButton = halfButton(identityRow, "", color.schoolBlue, 1)
-local rollSurnameButton = halfButton(identityRow, "", color.schoolBlue, 2)
+local rollSchoolButton = halfButton(identityRow, "", Theme.School.primary, 1)
+local rollSurnameButton = halfButton(identityRow, "", Theme.School.primary, 2)
+Theme.bindSchool(rollSchoolButton, "@Fill", "primary")
+Theme.bindSchool(rollSurnameButton, "@Fill", "primary")
 local pityNote = note(desk, font.hand, 17, color.pencil)
 
 local statusNote = note(desk, font.hand, 18, color.stampRed)
@@ -254,7 +276,7 @@ ratesToggle.BackgroundTransparency = 1
 ratesToggle.Size = UDim2.new(1, 0, 0, 22)
 ratesToggle.FontFace = font.typewriter
 ratesToggle.TextSize = 13
-ratesToggle.TextColor3 = color.schoolBlue
+Theme.bindSchool(ratesToggle, "TextColor3", "primary")
 ratesToggle.TextXAlignment = Enum.TextXAlignment.Left
 ratesToggle.Text = "› Voir les taux"
 ratesToggle.LayoutOrder = nextOrder()
@@ -332,6 +354,11 @@ stampSlot.Parent = folder
 local folderStamp = C.stamp(stampSlot, 170)
 folderStamp.frame.AnchorPoint = Vector2.new(0, 0.5)
 folderStamp.frame.Position = UDim2.new(0, 4, 0.5, 0)
+-- Écusson de l'école proposée (affiché seulement pour un dossier d'école).
+local folderCrest = C.crest(stampSlot, 44)
+folderCrest.frame.AnchorPoint = Vector2.new(1, 0.5)
+folderCrest.frame.Position = UDim2.new(1, -6, 0.5, 0)
+folderCrest.frame.Visible = false
 
 local folderDetail = C.text({ text = "", font = font.hand, size = 20, order = 4, parent = folder })
 local folderCurrent = C.text({ text = "", font = font.typewriter, size = 13, order = 5, parent = folder })
@@ -345,10 +372,92 @@ C.list(decisionRow, 12, true)
 local keepButton = halfButton(decisionRow, "GARDER", color.pitch, 1)
 local discardButton = halfButton(decisionRow, "JETER", color.stampRed, 2)
 
+-- ─── Fiche d'inscription (première connexion : choix du prénom) ───────────
+
+local creationOverlay = Instance.new("Frame")
+creationOverlay.Name = "CreationOverlay"
+creationOverlay.Size = UDim2.fromScale(1, 1)
+creationOverlay.BackgroundColor3 = color.board
+creationOverlay.BackgroundTransparency = 0.1
+creationOverlay.Visible = false
+creationOverlay.ZIndex = 30
+creationOverlay.Active = true
+creationOverlay.Parent = gui
+
+local creationColumn = Instance.new("Frame")
+creationColumn.AnchorPoint = Vector2.new(0.5, 0.5)
+creationColumn.Position = UDim2.fromScale(0.5, 0.5)
+creationColumn.Size = UDim2.new(0.9, 0, 0, 0)
+creationColumn.AutomaticSize = Enum.AutomaticSize.Y
+creationColumn.BackgroundTransparency = 1
+creationColumn.Parent = creationOverlay
+local creationLimit = Instance.new("UISizeConstraint")
+creationLimit.MaxSize = Vector2.new(420, math.huge)
+creationLimit.Parent = creationColumn
+local creationFit = Instance.new("UIScale")
+creationFit.Parent = creationColumn
+
+local creationHolder, creationCard = C.paperCard(creationColumn)
+C.clip(creationHolder)
+C.padding(creationCard, 22, 22)
+C.list(creationCard, 8)
+
+local function creationText(
+	text: string,
+	textFont: Font,
+	size: number,
+	textColor: Color3,
+	slot: number
+): TextLabel
+	return C.text({
+		text = text,
+		font = textFont,
+		size = size,
+		color = textColor,
+		order = slot,
+		parent = creationCard,
+	})
+end
+
+creationText("FICHE D'INSCRIPTION — CLUB DE FOOTBALL", font.typewriter, 13, color.pencil, 1)
+creationText("QUI EST LE NOUVEAU COACH ?", font.display, 28, color.ink, 2)
+C.rule(creationCard, 3, color.lightning, 5)
+creationText("PRÉNOM", font.label, 14, color.pencil, 4)
+
+local nameField = Instance.new("TextBox")
+nameField.Size = UDim2.new(1, 0, 0, 40)
+nameField.BackgroundTransparency = 1
+nameField.ClearTextOnFocus = false
+nameField.FontFace = font.hand
+nameField.TextSize = 30
+nameField.TextColor3 = color.ink
+nameField.PlaceholderText = "Écris ton prénom ici"
+nameField.PlaceholderColor3 = color.pencil
+nameField.TextXAlignment = Enum.TextXAlignment.Left
+nameField.Text = ""
+nameField.LayoutOrder = 5
+nameField.Parent = creationCard
+C.rule(creationCard, 6, color.rule, 2)
+
+local namePreview = creationText("", font.hand, 20, color.ink, 7)
+Theme.bindSchool(namePreview, "TextColor3", "primary")
+local surnameHint = creationText("", font.typewriter, 13, color.pencil, 8)
+creationText("Définitif : ton prénom ne pourra plus être changé.", font.typewriter, 12, color.stampRed, 9)
+local creationError = creationText("", font.hand, 18, color.stampRed, 10)
+
+local signSlot = Instance.new("Frame")
+signSlot.BackgroundTransparency = 1
+signSlot.Size = UDim2.new(1, 0, 0, 50 + Theme.BUTTON_DEPTH)
+signSlot.LayoutOrder = 11
+signSlot.Parent = creationCard
+local signButton = C.button(signSlot, "SIGNER LA FICHE", color.pitch, 1)
+C.setEnabled(signButton, false)
+
 gui.Parent = playerGui
 gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(refit)
 registerFit(board, fitScale)
 registerFit(folderColumn, folderFit)
+registerFit(creationColumn, creationFit)
 refit()
 
 -- ─── Rendu ─────────────────────────────────────────────────────────────────
@@ -406,6 +515,11 @@ local function openFolder(kind: Kind, pendingId: string, currentId: string?)
 	folderName.Text = entry.name
 	stampWith(folderStamp, entry.rarity)
 	folderDetail.Text = entry.detail
+	local pendingSchool = if kind == "school" then Schools.get(pendingId) else nil
+	folderCrest.frame.Visible = pendingSchool ~= nil
+	if pendingSchool then
+		folderCrest.set(pendingSchool.palette, pendingSchool.crest)
+	end
 	folderCurrent.Text = if current
 		then ("Actuel : %s (%s)"):format(current.name, Rarities.INFO[current.rarity].displayName)
 		else ""
@@ -476,6 +590,29 @@ local function render(profile: any)
 	clubTitle.Text = coach.clubName
 	schoolSubtitle.Text = if school then school.name else "Sans école"
 
+	-- Couleurs et écusson de l'école : toute l'interface suit l'école du coach.
+	local schoolDef = Schools.get(profile.schoolId) or Schools.get(Schools.STARTER_ID)
+	if schoolDef and profile.schoolId ~= lastSchoolId then
+		Theme.applySchool(schoolDef.palette.primary, schoolDef.palette.secondary)
+		bannerCrest.set(schoolDef.palette, schoolDef.crest)
+	end
+
+	firstNameValue.Text = if type(profile.firstName) == "string" then profile.firstName else "—"
+
+	-- Fiche d'inscription tant que le prénom n'est pas choisi.
+	local needsName = type(profile.firstName) ~= "string"
+	if needsName and not creationOverlay.Visible then
+		C.popIn(creationHolder)
+	end
+	creationOverlay.Visible = needsName
+	local surnameDef = Surnames.get(profile.surnameId)
+	surnameHint.Text = if surnameDef
+		then ("Nom de famille tiré au sort : %s (%s). Tu pourras le retirer depuis ton bureau."):format(
+			surnameDef.displayName,
+			Rarities.INFO[surnameDef.rarity].displayName
+		)
+		else ""
+
 	local surname = entryOf("surname", profile.surnameId)
 	surnameValue.Text = if surname then surname.name else "—"
 	schoolValue.Text = if school then school.name else "—"
@@ -544,14 +681,25 @@ local function render(profile: any)
 	end
 
 	-- Tirages d'identité
-	rollSchoolButton.Text = ("ÉCOLE ×%d"):format(profile.spins.school)
+	local schoolUnlocked = profile.schoolRerollUnlocked == true
+	rollSchoolButton.Text = if schoolUnlocked
+		then ("ÉCOLE ×%d"):format(profile.spins.school)
+		else "ÉCOLE · VERROU"
 	rollSurnameButton.Text = ("NOM ×%d"):format(profile.spins.surname)
-	C.setEnabled(rollSchoolButton, profile.spins.school > 0)
+	C.setEnabled(rollSchoolButton, schoolUnlocked and profile.spins.school > 0)
 	C.setEnabled(rollSurnameButton, profile.spins.surname > 0)
-	pityNote.Text = ("Épique garanti dans %d · Légendaire garanti dans %d"):format(
-		Schools.PITY.threshold - profile.pity.school,
-		Surnames.PITY.threshold - profile.pity.surname
-	)
+	if schoolUnlocked then
+		pityNote.Text = ("Épique garanti dans %d · Légendaire garanti dans %d"):format(
+			Schools.PITY.threshold - profile.pity.school,
+			Surnames.PITY.threshold - profile.pity.surname
+		)
+	else
+		local unlockTeam = Teams.get(Schools.REROLL_UNLOCK_TEAM)
+		pityNote.Text = ("Changer d'école : bats « %s » · Légendaire garanti dans %d"):format(
+			if unlockTeam then unlockTeam.displayName else "?",
+			Surnames.PITY.threshold - profile.pity.surname
+		)
+	end
 
 	ratesNote.Text = ("Recrutement — %s\nÉcole — %s\nNom — %s"):format(
 		formatRates(Recruitment.effectiveRates(maxRarity)),
@@ -647,6 +795,56 @@ end)
 discardButton.Activated:Connect(function()
 	if openKind and discardButton.Active and not busy then
 		call(DecideRoll, openKind, false)
+	end
+end)
+
+-- Fiche d'inscription : aperçu en direct, puis envoi au serveur (qui revalide et filtre).
+local signing = false
+
+local function refreshNamePreview()
+	local raw = nameField.Text
+	local length = utf8.len(raw)
+	if length and length > CoachName.MAX_LENGTH then
+		-- Coupe au nombre de caractères maximum (le changement relance cette fonction).
+		nameField.Text = string.sub(raw, 1, (utf8.offset(raw, CoachName.MAX_LENGTH + 1) :: number) - 1)
+		return
+	end
+	local name, reason = CoachName.normalize(raw)
+	local surnameDef = if profileState then Surnames.get(profileState.surnameId) else nil
+	namePreview.Text = if name
+		then ("Coach %s %s"):format(name, if surnameDef then surnameDef.displayName else "")
+		else ""
+	creationError.Text = if name == nil and raw ~= "" and reason then CoachName.REASON_TEXT[reason] else ""
+	C.setEnabled(signButton, name ~= nil and not signing)
+end
+
+local function submitName()
+	local name = CoachName.normalize(nameField.Text)
+	if signing or name == nil then
+		return
+	end
+	signing = true
+	C.setEnabled(signButton, false)
+	local ok, result = pcall(SetFirstName.InvokeServer, SetFirstName, name)
+	signing = false
+	refreshNamePreview()
+	if not ok then
+		creationError.Text = "Erreur réseau, réessaie."
+	elseif type(result) == "table" and not result.ok then
+		creationError.Text = ERRORS[result.error] or "Action impossible."
+	end
+	-- En cas de succès, le serveur renvoie le profil et la fiche se ferme au rendu.
+end
+
+nameField:GetPropertyChangedSignal("Text"):Connect(refreshNamePreview)
+nameField.FocusLost:Connect(function(enterPressed)
+	if enterPressed then
+		submitName()
+	end
+end)
+signButton.Activated:Connect(function()
+	if signButton.Active then
+		submitName()
 	end
 end)
 

@@ -1,7 +1,8 @@
 --!strict
 -- Ouverture d'un dossier de recrutement.
--- Rythme : dossier scellé (indice de rareté sur le sceau) → anticipation → pour les Épiques et plus,
--- « sortie de vestiaire » (poste, style, origine) → la fiche se retourne → le tampon frappe.
+-- Rythme : dossier scellé (indice de rareté sur le sceau) → anticipation → révélation successive
+-- PAYS (drapeau) → POSTE → CLUB → la fiche se retourne → le tampon frappe.
+-- Les Épiques et plus ont un rythme plus lent et l'éclair ; toucher accélère, PASSER saute tout.
 -- En ×5, les recrues sont révélées de la moins rare à la plus rare, puis récapitulées.
 
 local TweenService = game:GetService("TweenService")
@@ -11,6 +12,7 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = Shared:WaitForChild("Config")
 local Rarities = require(Config:WaitForChild("Rarities"))
 local PlayerCatalog = require(Config:WaitForChild("PlayerCatalog"))
+local Countries = require(Config:WaitForChild("Countries"))
 local PlayerStats = require(Config:WaitForChild("PlayerStats"))
 local Techniques = require(Config:WaitForChild("Techniques"))
 local Progression = require(Shared:WaitForChild("Progression"))
@@ -157,9 +159,18 @@ local function buildCard(parent: Instance, def: PlayerCatalog.PlayerDef, sealCol
 	local name = label(front, def.displayName, font.display, 26, color.ink)
 	name.Position = UDim2.fromOffset(130, 78)
 	name.Size = UDim2.new(1, -146, 0, 0)
+	local country = Countries.get(def.country)
+	local originX = 130
+	if country then
+		local flag = C.flag(front, 24, 16)
+		flag.frame.Position = UDim2.fromOffset(130, 148)
+		flag.frame.ZIndex = 3
+		flag.set(country.flag)
+		originX = 162
+	end
 	local origin = label(front, def.origin, font.typewriter, 13, color.pencil)
-	origin.Position = UDim2.fromOffset(130, 148)
-	origin.Size = UDim2.new(1, -146, 0, 0)
+	origin.Position = UDim2.fromOffset(originX, 148)
+	origin.Size = UDim2.new(1, -(originX + 16), 0, 0)
 
 	frame(front, {
 		BackgroundColor3 = color.ink,
@@ -417,7 +428,7 @@ function PackOpening.play(playerGui: PlayerGui, results: { Result })
 	envelopeHolder:Destroy()
 
 	-- 3. Révélations
-	local function clue(caption: string, value: string, ink: Color3)
+	local function clue(caption: string, value: string, ink: Color3, hold: number, flagDef: Countries.Flag?)
 		if skipAll then
 			return
 		end
@@ -439,19 +450,29 @@ function PackOpening.play(playerGui: PlayerGui, results: { Result })
 			Size = UDim2.new(1, 0, 0, 8),
 			ZIndex = 11,
 		})
+		local textX = 24
+		if flagDef then
+			local flag = C.flag(plate, 72, 48)
+			flag.frame.AnchorPoint = Vector2.new(0, 0.5)
+			flag.frame.Position = UDim2.new(0, 22, 0.5, -4)
+			flag.frame.Rotation = -2
+			flag.frame.ZIndex = 11
+			flag.set(flagDef)
+			textX = 112
+		end
 		local cap = label(plate, caption, font.typewriter, 14, color.lightning)
-		cap.Position = UDim2.fromOffset(24, 10)
-		cap.Size = UDim2.new(1, -48, 0, 0)
+		cap.Position = UDim2.fromOffset(textX, 10)
+		cap.Size = UDim2.new(1, -(textX + 24), 0, 0)
 		cap.ZIndex = 11
 		local val = label(plate, value, font.display, 40, color.white)
-		val.Position = UDim2.fromOffset(24, 30)
-		val.Size = UDim2.new(1, -48, 0, 0)
+		val.Position = UDim2.fromOffset(textX, 30)
+		val.Size = UDim2.new(1, -(textX + 24), 0, 0)
 		val.TextTruncate = Enum.TextTruncate.AtEnd
 		val.TextWrapped = false
 		val.ZIndex = 11
 
 		TweenService:Create(plate, SLIDE, { Position = UDim2.fromScale(0.5, 0.45) }):Play()
-		beat(0.9)
+		beat(hold)
 		TweenService:Create(plate, SLIDE_OUT, { Position = UDim2.fromScale(1.6, 0.45) }):Play()
 		beat(0.15)
 		plate:Destroy()
@@ -463,11 +484,22 @@ function PackOpening.play(playerGui: PlayerGui, results: { Result })
 			local ink = Theme.rarityInk(def.rarity)
 			local walkout = isBig(def.rarity) and not skipAll
 
-			if walkout then
-				flashOnce(0.5)
-				clue("POSTE", Recruitment.ROLE_NAME[def.role], ink)
-				clue("STYLE", Theme.STYLE_LABEL[def.style], ink)
-				clue("ORIGINE", def.origin, ink)
+			-- Révélation successive : pays → poste → club, puis la fiche.
+			if not skipAll then
+				if walkout then
+					flashOnce(0.5)
+				end
+				local hold = if walkout then 0.9 else 0.55
+				local country = Countries.get(def.country)
+				clue(
+					"PAYS",
+					if country then country.displayName else "Inconnu",
+					ink,
+					hold,
+					if country then country.flag else nil
+				)
+				clue("POSTE", Recruitment.ROLE_NAME[def.role], ink, hold)
+				clue("CLUB", def.origin, ink, hold)
 			end
 
 			if not skipAll then
