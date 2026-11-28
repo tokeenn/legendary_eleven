@@ -1,7 +1,7 @@
 --!strict
 -- Vue selon le lieu du joueur (attribut « Location » posé par le serveur) :
 -- • bureau : caméra fixe face au coach assis, déplacements et saut coupés ;
--- • terrain : caméra et commandes normales de Roblox (le joueur marche dans le hub).
+-- • terrain, Académie : caméra et commandes normales de Roblox (le joueur marche).
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -30,7 +30,8 @@ local function getControls(): any
 end
 
 local function inOffice(): boolean
-	return player:GetAttribute("Location") ~= "Field"
+	local location = player:GetAttribute("Location")
+	return location ~= "Field" and location ~= "Academy" and location ~= "Stadium"
 end
 
 local function applyCharacterRules(character: Model?)

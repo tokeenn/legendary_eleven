@@ -22,6 +22,12 @@ local Hub = require(Config:WaitForChild("Hub"))
 
 local OfficeView = require(script.Parent:WaitForChild("OfficeView"))
 local IntroCinematic = require(script.Parent:WaitForChild("Intro"):WaitForChild("IntroCinematic"))
+local AcademyIntro = require(script.Parent:WaitForChild("Intro"):WaitForChild("AcademyIntro"))
+local ZoneLighting = require(script.Parent:WaitForChild("ZoneLighting"))
+local HubHologram = require(script.Parent:WaitForChild("HubHologram"))
+local StadiumFX = require(script.Parent:WaitForChild("StadiumFX"))
+local StadiumMap = require(Shared:WaitForChild("Stadium"):WaitForChild("StadiumMap"))
+local AcademyMap = require(Shared:WaitForChild("Academy"):WaitForChild("AcademyMap"))
 local UI = script.Parent:WaitForChild("UI")
 local Theme = require(UI:WaitForChild("Theme"))
 local C = require(UI:WaitForChild("Components"))
@@ -67,6 +73,8 @@ local ERRORS = {
 	lineup_incomplete = "Composition incomplète : recrute des joueurs !",
 	in_match = "Un match est déjà en cours.",
 	no_field = "Le terrain n'est pas disponible pour l'instant.",
+	no_stadium = "Le Stade National n'est pas disponible pour l'instant.",
+	no_academy = "L'Académie d'élite n'est pas disponible pour l'instant.",
 	too_short = CoachName.REASON_TEXT.too_short,
 	too_long = CoachName.REASON_TEXT.too_long,
 	invalid_chars = CoachName.REASON_TEXT.invalid_chars,
@@ -80,6 +88,9 @@ local PANEL_WIDTH = 420
 local loading = LoadingScreen.mount(playerGui)
 
 OfficeView.start()
+ZoneLighting.start()
+HubHologram.start()
+StadiumFX.start()
 
 -- ─── Calques ───────────────────────────────────────────────────────────────
 
@@ -934,24 +945,50 @@ local function moveCharacter(destination: CFrame)
 	character:PivotTo(destination)
 end
 
--- Déplacement bureau ↔ terrain : le serveur valide et change l'attribut « Location »,
--- le client déplace son personnage au terrain ; le retour au bureau le rassoit (côté serveur).
-local function goTo(location: "Field" | "Office")
-	if busy or matchScreen.isOpen() then
+-- Caméra normale qui suit le personnage (après une intro).
+local function followCharacter()
+	local camera = workspace.CurrentCamera
+	camera.CameraType = Enum.CameraType.Custom
+	camera.FieldOfView = 70
+	local character = player.Character
+	local humanoid = if character then character:FindFirstChildOfClass("Humanoid") else nil
+	if humanoid then
+		camera.CameraSubject = humanoid
+	end
+end
+
+-- Déplacements bureau ↔ terrain ↔ Académie : le serveur valide et change l'attribut « Location »,
+-- le client déplace son personnage ; le retour au bureau le rassoit (côté serveur).
+-- Chaque entrée dans l'Académie joue son intro, puis le joueur apparaît sur le repère PlayerSpawn.
+local travelling = false
+local function goTo(location: "Field" | "Office" | "Academy" | "Stadium")
+	if busy or travelling or matchScreen.isOpen() then
 		return
 	end
 	closePanels()
+	travelling = true
 	local result = call(GoTo, location)
-	if result and location == "Field" and typeof(result.destination) == "CFrame" then
-		moveCharacter(result.destination)
+	if result and typeof(result.destination) == "CFrame" then
+		if location == "Academy" then
+			AcademyIntro.play(playerGui)
+			moveCharacter(result.destination)
+			followCharacter()
+		else
+			moveCharacter(result.destination)
+		end
 	end
+	travelling = false
 end
 
 -- Réapparition pendant qu'on est au terrain : on y revient directement.
 player.CharacterAdded:Connect(function(character)
-	if player:GetAttribute("Location") == "Field" then
+	local location = player:GetAttribute("Location")
+	if location == "Field" or location == "Academy" or location == "Stadium" then
 		character:WaitForChild("HumanoidRootPart", 10)
-		local arrival = Hub.arrivalCFrame()
+		local arrival = if location == "Field"
+			then Hub.arrivalCFrame()
+			elseif location == "Academy" then AcademyMap.spawnCFrame()
+			else StadiumMap.spawnCFrame()
 		if arrival then
 			moveCharacter(arrival)
 		end
@@ -984,6 +1021,13 @@ ProximityPromptService.PromptTriggered:Connect(function(prompt)
 		startMatch("official")
 	elseif stationId == "training" then
 		startMatch("training")
+	elseif stationId == "tactics" then
+		showPanel("squad")
+		tutorial.notify("squadOpened")
+	elseif stationId == "academy" then
+		goTo("Academy")
+	elseif stationId == "stadium" then
+		goTo("Stadium")
 	elseif stationId == "cosmetics" then
 		hud.toast("Les cosmétiques arrivent bientôt : maillots, tenues et objets !")
 	end
@@ -992,7 +1036,9 @@ end)
 -- Le HUD suit le lieu du joueur ; arriver au terrain fait avancer le tutoriel.
 local function onLocationChanged()
 	local location = player:GetAttribute("Location")
-	hud.setMode(if location == "Field" then "Field" else "Office")
+	hud.setMode(
+		if location == "Field" or location == "Academy" or location == "Stadium" then location else "Office"
+	)
 	if location == "Field" then
 		tutorial.notify("fieldReached")
 	end

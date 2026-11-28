@@ -52,3 +52,6 @@ desktop.ini
 # Exports 3D (lourds, régénérables depuis Blender)
 assets/
 *.fbx
+
+# Python
+__pycache__/

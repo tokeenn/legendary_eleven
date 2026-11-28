@@ -1,0 +1,38 @@
+// Repères, projecteurs, pyro et faisceaux du Grand Stade National (tools/blender/export_stade.py → stade.json).
+// Usage : node tools/gen_stadium_data.js assets/maps/stade.json → src/shared/Stadium/StadiumData.luau
+"use strict";
+const fs = require("fs");
+const path = require("path");
+const d = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+const v = (p) => `Vector3.new(${p.map((x) => Math.round(x * 1000) / 1000).join(", ")})`;
+const L = [];
+L.push("--!strict");
+L.push("-- GÉNÉRÉ par tools/gen_stadium_data.js à partir de Stade_National.blend — ne pas modifier à la main.");
+L.push("-- Positions Blender en mètres (x, y, z haut) ; conversion monde : StadiumMap.toWorld.");
+L.push("");
+L.push("local StadiumData = {}");
+L.push("");
+L.push("StadiumData.MARKERS = {");
+for (const [k, p] of Object.entries(d.markers)) L.push(`\t${k} = ${v(p)},`);
+L.push("} :: { [string]: Vector3 }");
+L.push("");
+L.push("-- Projecteurs du toit : position et direction (Blender).");
+L.push("StadiumData.FLOODS = {");
+for (const f of d.floods) L.push(`\t{ position = ${v(f.pos)}, direction = ${v(f.dir)} },`);
+L.push("} :: { { position: Vector3, direction: Vector3 } }");
+L.push("");
+L.push("-- Jets de flammes le long des lignes droites de la piste.");
+L.push("StadiumData.PYRO = {");
+for (const p of d.pyro.sort((a, b) => a.name.localeCompare(b.name))) L.push(`\t${v(p.pos)},`);
+L.push("} :: { Vector3 }");
+L.push("");
+L.push("-- Faisceaux dans le ciel : base (haut de la façade) et sommet.");
+L.push("StadiumData.SKY_BEAMS = {");
+for (const b of d.skybeams.sort((a, b) => a.name.localeCompare(b.name))) L.push(`\t{ base = ${v(b.base)}, top = ${v(b.top)} },`);
+L.push("} :: { { base: Vector3, top: Vector3 } }");
+L.push("");
+L.push("return StadiumData");
+L.push("");
+const out = path.join(__dirname, "..", "src", "shared", "Stadium", "StadiumData.luau");
+fs.writeFileSync(out, L.join("\n"));
+console.log("OK", out);

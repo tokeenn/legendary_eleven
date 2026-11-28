@@ -215,6 +215,19 @@ function CoachService.start()
 
 	-- Tutoriel : le client signale la fin de l'étape en cours (aucun effet sur l'économie).
 	-- L'intro a été vue (ou passée) : on ne la rejoue plus. Aucun effet sur l'économie.
+	-- Test en Studio : attribut « DevTutorialStep » (nombre) sur le joueur = place le tutoriel à cette étape.
+	if RunService:IsStudio() then
+		PlayerData.onLoaded(function(player, data)
+			player:GetAttributeChangedSignal("DevTutorialStep"):Connect(function()
+				local step = player:GetAttribute("DevTutorialStep")
+				if type(step) == "number" then
+					data.tutorialStep = math.clamp(math.floor(step), 0, #Tutorial.STEPS)
+					push(player, data)
+				end
+			end)
+		end)
+	end
+
 	Remotes.IntroSeen.OnServerEvent:Connect(function(player: Player)
 		local data = PlayerData.get(player)
 		if data and not data.introSeen then

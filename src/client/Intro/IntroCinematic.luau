@@ -118,6 +118,25 @@ local function prepareDoors(map: Instance, cal: Calibration): { DoorTrack }
 	return tracks
 end
 
+-- Le hub des joueurs (place, hologrammes, stations) n'apparaît pas dans l'intro : retiré localement
+-- pendant le vol de caméra, remis en place à la fin.
+local function hideHub(map: Instance): () -> ()
+	local removed: { { instance: Instance, parent: Instance } } = {}
+	for _, item in
+		{ map:FindFirstChild("Hub"), map:FindFirstChild("HubHolo"), workspace:FindFirstChild("Hub") }
+	do
+		if item and item.Parent then
+			table.insert(removed, { instance = item, parent = item.Parent })
+			item.Parent = nil
+		end
+	end
+	return function()
+		for _, entry in removed do
+			entry.instance.Parent = entry.parent
+		end
+	end
+end
+
 local function setCoreGui(enabled: boolean)
 	pcall(function()
 		StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.All, enabled)
@@ -280,6 +299,7 @@ local function playFlight(playerGui: PlayerGui): (boolean, (() -> ())?)
 		return false, nil
 	end
 	local samples = IntroPath.CAMERA
+	local restoreHub = hideHub(map)
 	local doors = prepareDoors(map, cal)
 	local cameraFrames = table.create(#samples) :: { CFrame }
 	for i, row in samples do
@@ -422,6 +442,7 @@ local function playFlight(playerGui: PlayerGui): (boolean, (() -> ())?)
 	title.hide()
 	return true,
 		function()
+			restoreHub()
 			setCoreGui(true) -- la caméra du bureau reprend la main à l'image suivante
 			for _, other in hidden do
 				if other.Parent then

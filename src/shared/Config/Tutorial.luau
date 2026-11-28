@@ -1,7 +1,7 @@
 --!strict
 -- Tutoriel de première session : la manager du club guide le coach, une étape à la fois.
 -- Déroulé : bureau (accueil, fiche du coach) → terrain (invocation, effectif, premier match) → victoire.
--- `target` = ce que la flèche (bouton du HUD) ou le faisceau (station du terrain) désigne ;
+-- `target` = ce que la flèche (bouton du HUD) ou le repère flottant (station du terrain) désigne ;
 -- `advance` = ce qui termine l'étape. Personnage original (archétype générique de la manager d'équipe).
 
 export type Target = "coach" | "squad" | "field" | "office" | "station:invocation" | "station:match"
@@ -39,7 +39,7 @@ Tutorial.STEPS = {
 	},
 	{
 		id = "invocation",
-		text = "Bienvenue au terrain, le cœur du club ! Suis le faisceau jusqu'à la station INVOCATION et recrute des joueurs.",
+		text = "Bienvenue au terrain, le cœur du club ! Suis la flèche jaune jusqu'au pôle INVOCATION et recrute des joueurs.",
 		target = "station:invocation",
 		advance = "recruited",
 	},
@@ -52,7 +52,7 @@ Tutorial.STEPS = {
 	{
 		-- Le serveur reconnaît cette étape (id "match") : adversaire faible, victoire quasi assurée.
 		id = "match",
-		text = "C'est l'heure de ton premier match, coach %s ! Va au centre du terrain, station MATCH.",
+		text = "C'est l'heure de ton premier match, coach %s ! Rends-toi au pôle MATCH AMICAL, suis la flèche jaune.",
 		target = "station:match",
 		advance = "matchWon",
 	},

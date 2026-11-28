@@ -125,8 +125,8 @@ function OfficeService.start()
 		player:SetAttribute("Location", "Office") -- le bureau est le point d'apparition
 
 		player.CharacterAdded:Connect(function(character)
-			-- Au terrain, c'est HubService qui place le personnage.
-			if player:GetAttribute("Location") ~= "Field" then
+			-- Ailleurs qu'au bureau (terrain, Académie), c'est le client qui place le personnage.
+			if player:GetAttribute("Location") == "Office" then
 				seat(player, character)
 			end
 		end)

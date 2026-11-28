@@ -10,7 +10,7 @@ local color = Theme.Color
 local font = Theme.Font
 
 export type ButtonId = "coach" | "squad" | "field" | "office"
-export type Mode = "Office" | "Field"
+export type Mode = "Office" | "Field" | "Academy" | "Stadium"
 
 export type Hud = {
 	gui: ScreenGui,
@@ -27,12 +27,28 @@ export type Hud = {
 
 -- Bureau : gestion (fiche du coach, effectif) + sortie vers le terrain.
 -- Terrain : retour au bureau + effectif ; le reste se fait aux stations du terrain.
+-- Académie d'élite, Stade National : retour au terrain ou au bureau + effectif.
 local MENU: { { id: ButtonId, label: string, fill: Color3?, school: boolean?, modes: { [Mode]: boolean } } } =
 	{
 		{ id = "coach", label = "MON COACH", school = true, modes = { Office = true } },
-		{ id = "squad", label = "EFFECTIF", fill = color.ink, modes = { Office = true, Field = true } },
-		{ id = "field", label = "TERRAIN", fill = color.pitch, modes = { Office = true } },
-		{ id = "office", label = "BUREAU", fill = color.schoolBlue, modes = { Field = true } },
+		{
+			id = "squad",
+			label = "EFFECTIF",
+			fill = color.ink,
+			modes = { Office = true, Field = true, Academy = true, Stadium = true },
+		},
+		{
+			id = "field",
+			label = "TERRAIN",
+			fill = color.pitch,
+			modes = { Office = true, Academy = true, Stadium = true },
+		},
+		{
+			id = "office",
+			label = "BUREAU",
+			fill = color.schoolBlue,
+			modes = { Field = true, Academy = true, Stadium = true },
+		},
 	}
 
 local Hud = {}

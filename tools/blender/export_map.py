@@ -6,6 +6,9 @@
 #   • les effets de l'intro par matière (cœur / lueur) → « <nom>__Core », « <nom>__Glow ».
 # Les effets sont exportés à l'image FX_FRAME (le jeu les replace ensuite image par image).
 import bpy, bmesh, sys
+import os
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import roblox_fbx  # export commun : textures intégrées + contrôles Roblox
 
 out = sys.argv[sys.argv.index("--") + 1]
 FX_FRAME = 443
@@ -54,9 +57,16 @@ def fx_suffix(mat_name):
 def glass_suffix(mat_name):
     return "__Glass" if mat_name == "M_Glass" else ""
 
+# Le hub des joueurs et ses hologrammes ont leur propre export (export_hub.py, séparé par matière).
+HUB_OBJECTS = {"HubSpawn"}
+for coll_name in ("Hub", "HubHolo"):
+    coll = bpy.data.collections.get(coll_name)
+    if coll:
+        HUB_OBJECTS |= {o.name for o in coll.all_objects}
+
 selected = []
 for ob in list(bpy.data.objects):
-    if ob.type != "MESH" or ob.name in SKIP:
+    if ob.type != "MESH" or ob.name in SKIP or ob.name in HUB_OBJECTS:
         continue
     if ob.name in MARKERS:
         selected.append(ob)
@@ -75,12 +85,5 @@ for ob in list(bpy.data.objects):
     else:
         selected.append(ob)
 
-bpy.ops.object.select_all(action="DESELECT")
-for ob in selected:
-    ob.hide_set(False)
-    ob.hide_viewport = False
-    ob.select_set(True)
-bpy.ops.export_scene.fbx(filepath=out, use_selection=True, object_types={"MESH"},
-    apply_unit_scale=True, apply_scale_options="FBX_SCALE_UNITS", axis_forward="-Z", axis_up="Y",
-    mesh_smooth_type="FACE", path_mode="COPY", embed_textures=True, bake_anim=False)
+roblox_fbx.export(selected, out)
 print("OK", len(selected), "objets ->", out)
