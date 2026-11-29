@@ -3,7 +3,6 @@
 -- (Mon coach, Recrutement, Effectif) + tutoriel guidé. Direction artistique : « Le carnet du coach ».
 
 local Players = game:GetService("Players")
-local ProximityPromptService = game:GetService("ProximityPromptService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
 
@@ -13,10 +12,8 @@ local Rarities = require(Config:WaitForChild("Rarities"))
 local Schools = require(Config:WaitForChild("Schools"))
 local Surnames = require(Config:WaitForChild("Surnames"))
 local Notoriety = require(Config:WaitForChild("Notoriety"))
-local Monetization = require(Config:WaitForChild("Monetization"))
 local Teams = require(Config:WaitForChild("Teams"))
 local Coach = require(Shared:WaitForChild("Coach"))
-local Recruitment = require(Shared:WaitForChild("Recruitment"))
 local CoachName = require(Shared:WaitForChild("CoachName"))
 local Hub = require(Config:WaitForChild("Hub"))
 
@@ -26,12 +23,16 @@ local AcademyIntro = require(script.Parent:WaitForChild("Intro"):WaitForChild("A
 local ZoneLighting = require(script.Parent:WaitForChild("ZoneLighting"))
 local HubHologram = require(script.Parent:WaitForChild("HubHologram"))
 local StadiumFX = require(script.Parent:WaitForChild("StadiumFX"))
+local BusTravel = require(script.Parent:WaitForChild("BusTravel"))
+local StationZones = require(script.Parent:WaitForChild("StationZones"))
+local RecruitCinematic = require(script.Parent:WaitForChild("Recruit"):WaitForChild("RecruitCinematic"))
 local StadiumMap = require(Shared:WaitForChild("Stadium"):WaitForChild("StadiumMap"))
 local AcademyMap = require(Shared:WaitForChild("Academy"):WaitForChild("AcademyMap"))
 local UI = script.Parent:WaitForChild("UI")
 local Theme = require(UI:WaitForChild("Theme"))
 local C = require(UI:WaitForChild("Components"))
 local PackOpening = require(UI:WaitForChild("PackOpening"))
+local RecruitMenu = require(UI:WaitForChild("RecruitMenu"))
 local SquadScreen = require(UI:WaitForChild("SquadScreen"))
 local Hud = require(UI:WaitForChild("Hud"))
 local Tutorial = require(UI:WaitForChild("Tutorial"))
@@ -43,6 +44,8 @@ local GetProfile = Remotes:WaitForChild("GetProfile") :: RemoteFunction
 local RollIdentity = Remotes:WaitForChild("RollIdentity") :: RemoteFunction
 local DecideRoll = Remotes:WaitForChild("DecideRoll") :: RemoteFunction
 local Recruit = Remotes:WaitForChild("Recruit") :: RemoteFunction
+local RecruitRobux = Remotes:WaitForChild("RecruitRobux") :: RemoteFunction
+local RecruitGranted = Remotes:WaitForChild("RecruitGranted") :: RemoteEvent
 local SetFirstName = Remotes:WaitForChild("SetFirstName") :: RemoteFunction
 local StartMatch = Remotes:WaitForChild("StartMatch") :: RemoteFunction
 local GoTo = Remotes:WaitForChild("GoTo") :: RemoteFunction
@@ -55,7 +58,7 @@ local color = Theme.Color
 local font = Theme.Font
 
 type Kind = "school" | "surname"
-type PanelId = "coach" | "recruit" | "squad"
+type PanelId = "coach" | "squad"
 
 local ERRORS = {
 	cooldown = "Doucement, coach !",
@@ -63,6 +66,12 @@ local ERRORS = {
 	nothing_pending = "Aucun dossier en attente.",
 	no_spins = "Plus de tirages disponibles.",
 	no_prestige = "Pas assez de Prestige.",
+	no_notoriety = "Pas assez de Notoriété pour ce dossier.",
+	pack_locked = "Palier de Notoriété insuffisant pour ce dossier.",
+	pack_closed = "Ce dossier n'est plus disponible.",
+	not_at_station = "Approche-toi de la station pour agir.",
+	product_unavailable = "Achat indisponible pour l'instant.",
+	paid_random_restricted = "Les tirages payants sont indisponibles dans ta région.",
 	roster_full = "Effectif complet.",
 	not_loaded = "Chargement du dossier…",
 	invalid = "Requête invalide.",
@@ -88,7 +97,6 @@ local PANEL_WIDTH = 420
 local loading = LoadingScreen.mount(playerGui)
 
 OfficeView.start()
-ZoneLighting.start()
 HubHologram.start()
 StadiumFX.start()
 
@@ -326,39 +334,18 @@ local reputationLabel = note(sheet, font.display, 16, color.ink)
 local setReputation = C.meter(sheet, nextOrder(), color.lightning)
 local reputationDetail = note(sheet, font.typewriter, 13, color.pencil)
 
--- ─── Fiche « Invocation » (station du terrain) : recrues + identité du coach ─
+-- ─── Tirages d'identité (dans la fiche du coach) ───────────────────────────
+-- Le recrutement des joueurs se fait au menu Invocation du terrain (RecruitMenu, packs Gala).
 
-local recruitPanel = makePanel()
-local recruitClose = closeButton(recruitPanel)
-local desk = recruitPanel.card
-
-C.text({ text = "INVOCATION", font = font.display, size = 28, order = nextOrder(), parent = desk })
-C.text({
-	text = "Ouvre un dossier : pays, poste, club… puis la recrue !",
-	font = font.hand,
-	size = 19,
-	color = color.pencil,
-	order = nextOrder(),
-	parent = desk,
-})
-C.rule(desk, nextOrder(), color.lightning, 5)
-local walletNote = note(desk, font.typewriter, 13, color.ink)
-local recruitRow = halfRow(desk)
-local recruitOneButton = halfButton(recruitRow, "", color.signal, 1)
-local recruitFiveButton = halfButton(recruitRow, "", color.signal, 2)
-local recruitNote = note(desk, font.hand, 17, color.pencil)
-local recruitRates = ratesBlock(desk)
-
--- Tirages d'identité (nom de famille, école) : eux aussi à l'invocation.
-C.rule(desk, nextOrder(), color.rule, 2)
-C.text({ text = "IDENTITÉ DU COACH", font = font.display, size = 16, order = nextOrder(), parent = desk })
-local identityRow = halfRow(desk)
+C.rule(sheet, nextOrder(), color.ink, 2)
+C.text({ text = "TIRAGES D'IDENTITÉ", font = font.display, size = 16, order = nextOrder(), parent = sheet })
+local identityRow = halfRow(sheet)
 local rollSurnameButton = halfButton(identityRow, "", Theme.School.primary, 1)
 local rollSchoolButton = halfButton(identityRow, "", Theme.School.primary, 2)
 Theme.bindSchool(rollSchoolButton, "@Fill", "primary")
 Theme.bindSchool(rollSurnameButton, "@Fill", "primary")
-local pityNote = note(desk, font.hand, 17, color.pencil)
-local identityRates = ratesBlock(desk)
+local pityNote = note(sheet, font.hand, 17, color.pencil)
+local identityRates = ratesBlock(sheet)
 
 -- ─── Dossier de tirage d'identité (superposé) ──────────────────────────────
 
@@ -520,10 +507,11 @@ gui.Parent = playerGui
 gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(refit)
 local squad = SquadScreen.mount(playerGui)
 local matchScreen = MatchScreen.mount(playerGui)
+local recruitMenu = RecruitMenu.mount(playerGui)
 
 -- ─── Gestion des fiches ────────────────────────────────────────────────────
 
-local panels: { [PanelId]: Panel } = { coach = coachPanel, recruit = recruitPanel }
+local panels: { coach: Panel } = { coach = coachPanel }
 local openPanelId: PanelId? = nil
 local tutorial: Tutorial.Controller
 
@@ -548,7 +536,7 @@ local function showPanel(id: PanelId)
 		squad.open()
 		return
 	end
-	local panel = panels[id]
+	local panel = coachPanel
 	dim.Visible = true
 	panel.column.Visible = true
 	C.popIn(panel.holder)
@@ -563,7 +551,6 @@ squad.onClosed(function()
 end)
 dim.Activated:Connect(closePanels)
 coachClose.Activated:Connect(closePanels)
-recruitClose.Activated:Connect(closePanels)
 
 -- ─── Rendu ─────────────────────────────────────────────────────────────────
 
@@ -613,10 +600,14 @@ local tutorialLock: { active: boolean, target: string? } = { active = false, tar
 local function refreshHud()
 	local blocked = creationOverlay.Visible
 		or packOpen
+		or recruitMenu.isOpen()
 		or (tutorialLock.active and tutorialLock.target == nil)
 	hud.setEnabled(not blocked)
 	hud.setLocked(if tutorialLock.active then tutorialLock.target else nil)
 end
+
+-- Fermer le menu de recrutement rend le HUD.
+recruitMenu.onClosed(refreshHud)
 
 local function openFolder(kind: Kind, pendingId: string, currentId: string?)
 	local entry = entryOf(kind, pendingId)
@@ -779,29 +770,11 @@ local function render(profile: any)
 		if schoolDef then schoolDef.palette else nil,
 		if schoolDef then schoolDef.crest else nil
 	)
-	hud.setWallet(thousands(profile.prestige), ("%d · %s"):format(profile.notoriety, tierLabel))
+	hud.setWallet(thousands(profile.prestige), thousands(profile.notoriety))
 
-	-- Recrutement
-	local maxRarity = tier.maxRecruitRarity
-	walletNote.Text = ("Prestige %s · Effectif %d/%d"):format(
-		thousands(profile.prestige),
-		profile.rosterCount or 0,
-		Monetization.BASE_ROSTER_SIZE
-	)
-	recruitOneButton.Text = ("×1 · %s"):format(thousands(Recruitment.COST_SINGLE))
-	recruitFiveButton.Text = ("×%d · %s"):format(Recruitment.MULTI_COUNT, thousands(Recruitment.COST_MULTI))
-	C.setEnabled(recruitOneButton, not packOpen and profile.prestige >= Recruitment.COST_SINGLE)
-	C.setEnabled(recruitFiveButton, not packOpen and profile.prestige >= Recruitment.COST_MULTI)
-	if nextTier and nextTier.maxRecruitRarity ~= maxRarity then
-		recruitNote.Text = ("Rareté max : %s · %s débloqué au palier « %s »"):format(
-			Rarities.INFO[maxRarity].displayName,
-			Rarities.INFO[nextTier.maxRecruitRarity].displayName,
-			nextTier.displayName
-		)
-	else
-		recruitNote.Text = ("Rareté max : %s"):format(Rarities.INFO[maxRarity].displayName)
-	end
-	recruitRates.Text = ("Recrutement — %s"):format(formatRates(Recruitment.effectiveRates(maxRarity)))
+	-- Recrutement : le menu Invocation (packs Gala) est mis à jour avec le profil.
+	recruitMenu.setProfile(profile)
+	BusTravel.setProfile(profile) -- palier de Notoriété pour les destinations du bus
 
 	-- Tirages d'identité
 	local schoolUnlocked = profile.schoolRerollUnlocked == true
@@ -848,11 +821,11 @@ end
 
 tutorial = Tutorial.mount(playerGui, {
 	resolveTarget = function(target)
-		-- Fiche d'invocation ouverte pendant l'étape « recruter » : la flèche montre le bouton du dossier.
-		if target == "station:invocation" and openPanelId == "recruit" then
-			return if recruitFiveButton.Active then recruitFiveButton else recruitOneButton
+		-- Menu Invocation ouvert pendant l'étape « recruter » : la flèche montre le bouton ×5.
+		if target == "station:invocation" and recruitMenu.isOpen() then
+			return if recruitMenu.fiveButton.Active then recruitMenu.fiveButton else recruitMenu.oneButton
 		end
-		if openPanelId ~= nil then
+		if openPanelId ~= nil or recruitMenu.isOpen() then
 			return nil -- la fiche demandée est déjà ouverte
 		end
 		return (hud.buttons :: any)[target]
@@ -898,28 +871,53 @@ local function roll(kind: Kind)
 	end
 end
 
-local function recruit(count: number)
-	if busy or packOpen then
+-- Affiche la révélation d'un tirage (résultats renvoyés par le serveur), puis rafraîchit l'interface.
+-- Une révélation déjà en cours met la suivante en file (achat Robux qui aboutit pendant l'animation).
+local revealing = false
+local pendingGrant: { any }? = nil
+local playReveal: (results: { any }) -> ()
+
+playReveal = function(results: { any })
+	if revealing then
+		pendingGrant = results
 		return
 	end
-	local result = call(Recruit, count)
-	if result == nil or type(result.results) ~= "table" then
-		return
-	end
+	revealing = true
 	packOpen = true
 	tutorial.setSuspended(true)
+	recruitMenu.setBusy(true)
 	render(profileState)
-	local ok, err = pcall(PackOpening.play, playerGui, result.results)
+	local ok, err = pcall(PackOpening.play, playerGui, results, RecruitCinematic.play)
 	if not ok then
 		warn("[PackOpening]", err)
 	end
 	packOpen = false
+	recruitMenu.setBusy(false)
 	tutorial.setSuspended(false)
 	if tutorial.isActive() then
-		closePanels() -- le tutoriel reprend avec la fiche fermée
+		closePanels()
 	end
 	tutorial.notify("recruited")
 	render(profileState)
+	revealing = false
+	local nextResults = pendingGrant
+	pendingGrant = nil
+	if nextResults then
+		task.spawn(playReveal, nextResults)
+	end
+end
+
+-- Tirage d'un pack (payé en Notoriété) : le serveur valide coût, palier et présence au pôle.
+local function recruit(packId: string, count: number)
+	if busy or packOpen then
+		return
+	end
+	local result = call(Recruit, packId, count)
+	if result == nil or type(result.results) ~= "table" then
+		return
+	end
+	recruitMenu.close()
+	playReveal(result.results)
 end
 
 -- Lance un match (l'écran s'ouvre à l'événement « start » envoyé par le serveur).
@@ -962,7 +960,7 @@ end
 -- Chaque entrée dans l'Académie joue son intro, puis le joueur apparaît sur le repère PlayerSpawn.
 local travelling = false
 local function goTo(location: "Field" | "Office" | "Academy" | "Stadium")
-	if busy or travelling or matchScreen.isOpen() then
+	if busy or travelling or matchScreen.isOpen() or BusTravel.isMenuOpen() then
 		return
 	end
 	closePanels()
@@ -995,6 +993,11 @@ player.CharacterAdded:Connect(function(character)
 	end
 end)
 
+-- Bus du hub : la destination choisie passe par le même déplacement que le HUD.
+BusTravel.start(function(destination)
+	goTo(destination)
+end)
+
 hud.onPressed(function(id)
 	if id == "squad" then
 		showPanel("squad")
@@ -1009,14 +1012,30 @@ hud.onPressed(function(id)
 	end
 end)
 
--- Stations du terrain : approcher et appuyer (ProximityPrompt), la fiche correspondante s'ouvre.
-ProximityPromptService.PromptTriggered:Connect(function(prompt)
-	local stationId = prompt:GetAttribute("StationId")
-	if type(stationId) ~= "string" or packOpen or matchScreen.isOpen() then
+-- Rien ne se déclenche pendant une fiche, un menu, une cinématique, un voyage ou quand le joueur est assis.
+local function interactionBlocked(): boolean
+	local character = player.Character
+	local humanoid = if character then character:FindFirstChildOfClass("Humanoid") else nil
+	return packOpen
+		or matchScreen.isOpen()
+		or BusTravel.isMenuOpen()
+		or BusTravel.isTravelling()
+		or openPanelId ~= nil
+		or recruitMenu.isOpen()
+		or travelling
+		or creationOverlay.Visible
+		or (humanoid ~= nil and humanoid.SeatPart ~= nil)
+end
+
+-- Stations du terrain : entrer dans la zone d'une station ouvre la fiche correspondante (sans touche).
+StationZones.start(function(stationId)
+	if interactionBlocked() then
 		return
 	end
 	if stationId == "invocation" then
-		showPanel("recruit")
+		closePanels()
+		recruitMenu.open(profileState)
+		refreshHud()
 	elseif stationId == "match" then
 		startMatch("official")
 	elseif stationId == "training" then
@@ -1024,14 +1043,14 @@ ProximityPromptService.PromptTriggered:Connect(function(prompt)
 	elseif stationId == "tactics" then
 		showPanel("squad")
 		tutorial.notify("squadOpened")
-	elseif stationId == "academy" then
-		goTo("Academy")
-	elseif stationId == "stadium" then
-		goTo("Stadium")
+	elseif stationId == "bus" then
+		closePanels()
+		recruitMenu.close()
+		BusTravel.board()
 	elseif stationId == "cosmetics" then
 		hud.toast("Les cosmétiques arrivent bientôt : maillots, tenues et objets !")
 	end
-end)
+end, interactionBlocked)
 
 -- Le HUD suit le lieu du joueur ; arriver au terrain fait avancer le tutoriel.
 local function onLocationChanged()
@@ -1063,14 +1082,22 @@ rollSurnameButton.Activated:Connect(function()
 		roll("surname")
 	end
 end)
-recruitOneButton.Activated:Connect(function()
-	if recruitOneButton.Active then
-		recruit(1)
+recruitMenu.onPull(function(packId, count)
+	recruit(packId, count)
+end)
+recruitMenu.onRobux(function(packId, count)
+	if busy or packOpen then
+		return
+	end
+	if call(RecruitRobux, packId, count) ~= nil then
+		recruitMenu.close()
+		hud.toast("Achat en cours…")
 	end
 end)
-recruitFiveButton.Activated:Connect(function()
-	if recruitFiveButton.Active then
-		recruit(Recruitment.MULTI_COUNT)
+-- Achat Robux : les recrues arrivent par RecruitGranted (révélation) une fois le reçu validé.
+RecruitGranted.OnClientEvent:Connect(function(grant)
+	if type(grant) == "table" and type(grant.results) == "table" then
+		playReveal(grant.results)
 	end
 end)
 keepButton.Activated:Connect(function()
@@ -1167,6 +1194,8 @@ task.spawn(function()
 		end
 	end
 
+	-- L'ambiance du bureau n'est appliquée qu'après l'intro (sinon le campus de l'intro 3D serait de nuit).
+	ZoneLighting.start()
 	local office = workspace:FindFirstChild("Offices")
 	loading.finish(officeReady, if office then { office, gui } else { gui })
 end)

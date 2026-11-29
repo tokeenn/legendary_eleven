@@ -25,6 +25,8 @@ local color = Theme.Color
 local font = Theme.Font
 
 export type Result = { playerId: string, rarity: Rarities.Rarity }
+-- Cinématique 3D facultative pour la meilleure recrue (RecruitCinematic.play) : renvoie (passée, terminer).
+export type Cinematic = (playerGui: PlayerGui, playerId: string) -> (boolean, () -> ())
 
 local STAT_SHORT: { [PlayerStats.StatId]: string } = {
 	kick = "FRA",
@@ -101,15 +103,23 @@ local function buildCard(parent: Instance, def: PlayerCatalog.PlayerDef, sealCol
 		Size = UDim2.fromScale(1, 1),
 	})
 
-	-- Dos : dossier kraft scellé
+	-- Dos : dossier parchemin scellé (Gala).
 	-- ClipsDescendants : le contenu ne déborde pas pendant le retournement (la largeur passe par 0).
 	local back = frame(root, {
-		BackgroundColor3 = color.kraft,
+		BackgroundColor3 = color.cream,
 		Size = UDim2.fromScale(1, 1),
 		ZIndex = 2,
 		ClipsDescendants = true,
 	})
-	C.stroke(back)
+	C.corner(back, Theme.CORNER_CARD)
+	local backInset = frame(back, {
+		BackgroundTransparency = 1,
+		Position = UDim2.fromOffset(5, 5),
+		Size = UDim2.new(1, -10, 1, -10),
+		ZIndex = 3,
+	})
+	C.corner(backInset, Theme.CORNER_CARD - 3)
+	C.stroke(backInset, color.goldDeep, 1.2).Transparency = 0.25
 	local backSeal = frame(back, {
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(0.5, 0.5),
@@ -120,45 +130,65 @@ local function buildCard(parent: Instance, def: PlayerCatalog.PlayerDef, sealCol
 	local sealCorner = Instance.new("UICorner")
 	sealCorner.CornerRadius = UDim.new(0.5, 0)
 	sealCorner.Parent = backSeal
-	C.stroke(backSeal, color.ink, 2)
+	C.stroke(backSeal, color.gold, 2)
 
-	-- Face : fiche de joueur
+	-- Face : carte de recrue Gala (dégradé de la rareté, filet or, étoiles).
 	local front = frame(root, {
-		BackgroundColor3 = color.paper,
+		BackgroundColor3 = if def.rarity == "Secret" then Theme.SECRET_BACKGROUND else color.night,
 		Size = UDim2.fromScale(1, 1),
 		ZIndex = 2,
 		Visible = false,
 		ClipsDescendants = true,
 	})
-	C.stroke(front)
-
-	local band = frame(front, {
-		BackgroundColor3 = ink,
-		Position = UDim2.fromOffset(-8, 14),
-		Size = UDim2.new(1, 16, 0, 46),
-		Rotation = -2,
+	C.corner(front, Theme.CORNER_CARD)
+	local gradient = Instance.new("UIGradient")
+	gradient.Rotation = 90
+	gradient.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(
+			0,
+			(if def.rarity == "Secret" then Theme.SECRET_BACKGROUND else color.night):Lerp(ink, 0.12)
+		),
+		ColorSequenceKeypoint.new(1, ink:Lerp(Color3.new(1, 1, 1), 0.08)),
+	})
+	gradient.Parent = front
+	local inset = frame(front, {
+		BackgroundTransparency = 1,
+		Position = UDim2.fromOffset(4, 4),
+		Size = UDim2.new(1, -8, 1, -8),
 		ZIndex = 3,
 	})
-	C.stroke(band)
-	local role = label(band, Recruitment.ROLE_NAME[def.role], font.display, 24, color.white)
+	C.corner(inset, Theme.CORNER_CARD - 2)
+	C.stroke(inset, color.gold, 1.5).Transparency = 0.1
+
+	local band = frame(front, {
+		BackgroundColor3 = color.night,
+		BackgroundTransparency = 0.25,
+		Position = UDim2.fromOffset(0, 14),
+		Size = UDim2.new(1, 0, 0, 46),
+		ZIndex = 3,
+	})
+	local role = label(band, Recruitment.ROLE_NAME[def.role], font.title, 22, color.text)
 	role.Position = UDim2.fromOffset(18, 6)
 	role.Size = UDim2.new(0.6, 0, 0, 0)
-	local styleTag = label(band, Theme.STYLE_LABEL[def.style], font.label, 15, color.lightning)
+	local styleTag = label(band, Theme.STYLE_LABEL[def.style], font.uiBold, 13, color.gold)
 	styleTag.AnchorPoint = Vector2.new(1, 0)
-	styleTag.Position = UDim2.new(1, -18, 0, 12)
+	styleTag.Position = UDim2.new(1, -18, 0, 13)
 	styleTag.Size = UDim2.new(0.4, 0, 0, 0)
 	styleTag.TextXAlignment = Enum.TextXAlignment.Right
 
-	local ovr = label(front, tostring(overall), font.display, 72, color.ink)
+	local ovr = label(front, tostring(overall), font.title, 72, color.text)
 	ovr.Position = UDim2.fromOffset(18, 66)
 	ovr.Size = UDim2.new(0, 110, 0, 0)
-	local ovrCaption = label(front, "NOTE", font.typewriter, 13, color.pencil)
+	local ovrCaption = label(front, "NOTE", font.ui, 13, color.dim)
 	ovrCaption.Position = UDim2.fromOffset(20, 150)
 	ovrCaption.Size = UDim2.new(0, 100, 0, 0)
 
-	local name = label(front, def.displayName, font.display, 26, color.ink)
-	name.Position = UDim2.fromOffset(130, 78)
+	local name = label(front, def.displayName, font.title, 24, color.text)
+	name.Position = UDim2.fromOffset(130, 74)
 	name.Size = UDim2.new(1, -146, 0, 0)
+	local stars = C.stars(front, Theme.RARITY_STARS[def.rarity], ink, 14)
+	stars.Position = UDim2.fromOffset(130, 112)
+	stars.ZIndex = 3
 	local country = Countries.get(def.country)
 	local originX = 130
 	if country then
@@ -168,14 +198,15 @@ local function buildCard(parent: Instance, def: PlayerCatalog.PlayerDef, sealCol
 		flag.set(country.flag)
 		originX = 162
 	end
-	local origin = label(front, def.origin, font.typewriter, 13, color.pencil)
+	local origin = label(front, def.origin, font.ui, 13, color.dim)
 	origin.Position = UDim2.fromOffset(originX, 148)
 	origin.Size = UDim2.new(1, -(originX + 16), 0, 0)
 
 	frame(front, {
-		BackgroundColor3 = color.ink,
+		BackgroundColor3 = color.gold,
+		BackgroundTransparency = 0.3,
 		Position = UDim2.fromOffset(18, 178),
-		Size = UDim2.new(1, -36, 0, 2),
+		Size = UDim2.new(1, -36, 0, 1),
 	})
 
 	-- Grille des 7 stats (2 colonnes)
@@ -191,11 +222,11 @@ local function buildCard(parent: Instance, def: PlayerCatalog.PlayerDef, sealCol
 	gridLayout.Parent = grid
 	for i, stat in PlayerStats.ORDER do
 		local cell = frame(grid, { BackgroundTransparency = 1, LayoutOrder = i })
-		local short = label(cell, STAT_SHORT[stat], font.typewriter, 13, color.pencil)
+		local short = label(cell, STAT_SHORT[stat], font.ui, 13, color.dim)
 		short.Size = UDim2.new(0.5, 0, 1, 0)
 		short.AutomaticSize = Enum.AutomaticSize.None
 		short.TextYAlignment = Enum.TextYAlignment.Center
-		local value = label(cell, tostring(stats[stat]), font.display, 20, color.ink)
+		local value = label(cell, tostring(stats[stat]), font.uiBold, 20, color.text)
 		value.AnchorPoint = Vector2.new(1, 0)
 		value.Position = UDim2.fromScale(1, 0)
 		value.Size = UDim2.new(0.5, 0, 1, 0)
@@ -214,8 +245,8 @@ local function buildCard(parent: Instance, def: PlayerCatalog.PlayerDef, sealCol
 				else ("Apprend %s au niv. %d"):format(technique.displayName, first.level)
 		end
 	end
-	local techniqueNote = label(front, techniqueText, font.hand, 19, color.schoolBlue)
-	techniqueNote.Position = UDim2.fromOffset(18, 310)
+	local techniqueNote = label(front, techniqueText, font.subtitle, 17, color.gold)
+	techniqueNote.Position = UDim2.fromOffset(18, 312)
 	techniqueNote.Size = UDim2.new(1, -36, 0, 0)
 
 	local stampHolder = frame(front, {
@@ -239,7 +270,7 @@ end
 local PackOpening = {}
 
 -- Bloque jusqu'à la fermeture par le joueur.
-function PackOpening.play(playerGui: PlayerGui, results: { Result })
+function PackOpening.play(playerGui: PlayerGui, results: { Result }, cinematic: Cinematic?)
 	local sorted = table.clone(results)
 	table.sort(sorted, function(a, b)
 		return rank(a.rarity) < rank(b.rarity)
@@ -356,7 +387,7 @@ function PackOpening.play(playerGui: PlayerGui, results: { Result })
 
 	-- 1. Dossier scellé
 	local sealColor = if isBig(best.rarity) then Theme.rarityInk(best.rarity) else color.stampRed
-	local envelopeHolder, envelope = C.paperCard(stage, color.kraft)
+	local envelopeHolder, envelope = C.paperCard(stage)
 	envelopeHolder.AnchorPoint = Vector2.new(0.5, 0.5)
 	envelopeHolder.Position = UDim2.fromScale(0.5, 0.42)
 	envelopeHolder.Size = UDim2.new(0, 280, 0, 0)
@@ -365,8 +396,9 @@ function PackOpening.play(playerGui: PlayerGui, results: { Result })
 	envelopeList.HorizontalAlignment = Enum.HorizontalAlignment.Center
 	C.text({
 		text = "DOSSIER DE RECRUTEMENT",
-		font = font.typewriter,
-		size = 14,
+		font = font.uiBold,
+		size = 13,
+		color = color.goldDeep,
 		align = Enum.TextXAlignment.Center,
 		order = 1,
 		parent = envelope,
@@ -436,14 +468,15 @@ function PackOpening.play(playerGui: PlayerGui, results: { Result })
 			AnchorPoint = Vector2.new(0.5, 0.5),
 			Position = UDim2.fromScale(-0.6, 0.45),
 			Size = UDim2.fromOffset(440, 96),
-			BackgroundColor3 = color.ink,
-			Rotation = -3,
+			BackgroundColor3 = color.night,
+			BackgroundTransparency = 0.15,
 			ZIndex = 10,
 		})
+		C.corner(plate, Theme.CORNER_SMALL)
 		local plateScale = Instance.new("UIScale")
 		plateScale.Scale = stageScale.Scale
 		plateScale.Parent = plate
-		C.stroke(plate, ink, 4)
+		C.stroke(plate, ink, 2)
 		frame(plate, {
 			BackgroundColor3 = ink,
 			Position = UDim2.new(0, 0, 1, -8),
@@ -478,14 +511,28 @@ function PackOpening.play(playerGui: PlayerGui, results: { Result })
 		plate:Destroy()
 	end
 
+	local finishCinematic: (() -> ())? = nil
 	for index, result in sorted do
 		local def = PlayerCatalog.get(result.playerId)
 		if def then
 			local ink = Theme.rarityInk(def.rarity)
 			local walkout = isBig(def.rarity) and not skipAll
 
+			-- Meilleure recrue : révélation au stade (cinématique 3D), la fiche glisse ensuite par-dessus.
+			local staged = false
+			if cinematic and index == #sorted and not skipAll then
+				gui.Enabled = false
+				local ok, _, finish = pcall(cinematic, playerGui, result.playerId)
+				gui.Enabled = true
+				if ok and finish then
+					staged = true
+					finishCinematic = finish
+					backdrop.BackgroundTransparency = 0.6
+				end
+			end
+
 			-- Révélation successive : pays → poste → club, puis la fiche.
-			if not skipAll then
+			if not skipAll and not staged then
 				if walkout then
 					flashOnce(0.5)
 				end
@@ -532,6 +579,11 @@ function PackOpening.play(playerGui: PlayerGui, results: { Result })
 						else "Touchez pour continuer"
 				)
 				card.root:Destroy()
+			end
+			if finishCinematic then
+				finishCinematic()
+				finishCinematic = nil
+				backdrop.BackgroundTransparency = 0.08
 			end
 		end
 	end

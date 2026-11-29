@@ -2,7 +2,8 @@
 -- Hub du terrain (place des Tilleuls importée de Blender) : points d'interaction des 4 pôles et des
 -- stations hors de la place, lumières douces du hub, et déplacements bureau ↔ terrain ↔ Académie d'élite.
 -- Le lieu du joueur est l'attribut « Location » ("Office" | "Field" | "Academy").
--- Les stations ne font qu'ouvrir une fiche côté client ; toute action reste validée par son service.
+-- Les stations ne font qu'ouvrir une fiche côté client (zone d'activation, sans touche) ;
+-- toute action reste validée par son service.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -18,6 +19,8 @@ local Remotes = require(script.Parent.Remotes)
 local COOLDOWN = 1
 local LAMP_COLOR = Color3.fromRGB(255, 233, 176)
 local SPAWN_COLOR = Color3.fromRGB(38, 230, 255)
+local GOLD = Color3.fromHex("D9BE86") -- or Gala (docs/design/ART_DIRECTION.md)
+local NIGHT = Color3.fromHex("0A0F1C")
 
 local HubService = {}
 
@@ -57,31 +60,24 @@ local function addPrompt(part: BasePart, station: Hub.Station, labelOffset: Vect
 
 	local billboard = Instance.new("BillboardGui")
 	billboard.Size = UDim2.fromOffset(200, 44)
-	-- Le décalage s'applique dans le repère de la pièce : on convertit le décalage voulu (monde).
-	billboard.StudsOffsetWorldSpace = part.CFrame:VectorToObjectSpace(labelOffset)
+	-- Décalage voulu dans le monde (au-dessus de la pièce).
+	billboard.StudsOffsetWorldSpace = labelOffset
 	billboard.MaxDistance = 110
 	billboard.Parent = part
 	local label = Instance.new("TextLabel")
 	label.Size = UDim2.fromScale(1, 1)
 	label.BackgroundTransparency = 1
-	label.FontFace = Font.new(Font.fromEnum(Enum.Font.Oswald).Family, Enum.FontWeight.Bold)
+	-- Charte Gala : titres Merriweather, or fin.
+	label.FontFace = Font.new(Font.fromEnum(Enum.Font.Merriweather).Family, Enum.FontWeight.Bold)
 	label.TextScaled = true
-	label.TextColor3 = Color3.fromHex("FFFFFF")
-	label.TextStrokeColor3 = Color3.fromHex("26324A")
-	label.TextStrokeTransparency = 0
+	label.TextColor3 = GOLD
+	label.TextStrokeColor3 = NIGHT
+	label.TextStrokeTransparency = 0.2
 	label.Text = if station.soon then station.label .. " · BIENTÔT" else station.label
 	label.Parent = billboard
 
-	-- Bouton d'interaction (codes des jeux Roblox : approcher, appuyer).
-	local prompt = Instance.new("ProximityPrompt")
-	prompt.ActionText = station.action
-	prompt.ObjectText = station.label
-	prompt.HoldDuration = 0
-	prompt.MaxActivationDistance = Hub.PROMPT_DISTANCE
-	prompt.RequiresLineOfSight = false
-	prompt.KeyboardKeyCode = Enum.KeyCode.E
-	prompt:SetAttribute("StationId", station.id)
-	prompt.Parent = part
+	-- Zone d'activation (côté client : StationZones) : nom et identifiant de la station.
+	part:SetAttribute("StationLabel", station.label)
 end
 
 -- Pôle de la place : point d'interaction au bord du pôle, côté centre de la place.
@@ -112,30 +108,20 @@ local function buildPole(folder: Folder, station: Hub.Station, frame: CFrame)
 	glow.Parent = folder
 end
 
--- Station hors de la place (entraînement, Académie) : anneau lumineux au sol.
+-- Station hors de la place (entraînement, Académie) : disque au sol portant la station.
+-- L'anneau doré et le libellé de zone sont dessinés côté client par StationZones (DA Gala).
 local function buildRing(folder: Folder, station: Hub.Station, frame: CFrame)
 	local base = Hub.toWorld(frame, station.offset or Vector3.zero)
 	local flat = CFrame.Angles(0, 0, math.rad(90)) -- cylindre couché = disque au sol
-
-	local ring = Instance.new("Part")
-	ring.Name = station.id .. "_Ring"
-	ring.Shape = Enum.PartType.Cylinder
-	ring.Size = Vector3.new(0.3, 14, 14)
-	ring.CFrame = CFrame.new(base + Vector3.new(0, 0.15, 0)) * flat
-	ring.Color = station.color
-	ring.Material = Enum.Material.Neon
-	ring.Anchored = true
-	ring.CanCollide = false
-	ring.CastShadow = false
-	ring.Parent = folder
 
 	local pad = Instance.new("Part")
 	pad.Name = station.id
 	pad.Shape = Enum.PartType.Cylinder
 	pad.Size = Vector3.new(0.5, 12, 12)
 	pad.CFrame = CFrame.new(base + Vector3.new(0, 0.25, 0)) * flat
-	pad.Color = Color3.fromHex("FFFFFF")
+	pad.Color = station.color
 	pad.Material = Enum.Material.SmoothPlastic
+	pad.Transparency = 0.82
 	pad.Anchored = true
 	pad.CanCollide = true
 	pad:SetAttribute("StationId", station.id)
@@ -159,17 +145,103 @@ local function buildHub()
 		end
 	end
 
-	-- Lampadaires (lumière chaude) et cristal d'apparition (cyan).
+	-- Lampadaires (lumière chaude) et lumière cyan sur l'apparition (devant le bus).
 	for i, lamp in Hub.LAMPS do
 		local holder = anchorPart("Lamp_" .. i, CFrame.new(Hub.toWorld(frame, lamp)))
 		pointLight(holder, LAMP_COLOR, 12, 1)
 		holder.Parent = folder
 	end
-	local spawnGlow = anchorPart("Spawn_Glow", CFrame.new(frame.Position + Vector3.new(0, 9, 0)))
+	-- Bus d'équipe : entrer dans la zone devant la porte ouvre le menu des destinations (côté client).
+	local busPoint = Hub.part(Hub.BUS_POINT)
+	if busPoint then
+		busPoint.Transparency = 1
+		busPoint.CanCollide = false
+		busPoint:SetAttribute("StationId", "bus")
+		busPoint:SetAttribute("StationLabel", "BUS DE L'ÉQUIPE")
+	else
+		warn("[Hub] repère du bus introuvable (Hub." .. Hub.BUS_POINT .. ").")
+	end
+
+	local spawnMarker = Hub.part(Hub.SPAWN_MARKER)
+	local glowAt = if spawnMarker then spawnMarker.Position else frame.Position
+	local spawnGlow = anchorPart("Spawn_Glow", CFrame.new(glowAt + Vector3.new(0, 9, 0)))
 	pointLight(spawnGlow, SPAWN_COLOR, 18, 1.2)
 	spawnGlow.Parent = folder
 
 	folder.Parent = workspace
+end
+
+-- ─── Bus de retour (Académie, Stade) ───────────────────────────────────────
+
+local function hubBusModel(): Model?
+	local map = workspace:FindFirstChild(Hub.MAP_NAME)
+	local hub = if map then map:FindFirstChild(Hub.GEOMETRY) else nil
+	local bus = if hub then hub:FindFirstChild("TeamBus") else nil
+	return if bus and bus:IsA("Model") then bus else nil
+end
+
+-- Copie du bus du hub garée à l'arrivée d'une autre carte : même porte, même zone, même menu.
+-- Le repère de montée est une pièce séparée (le Hub du Tilleuls la range à côté du modèle, pas dedans) :
+-- on en crée un à `travel` et on pose le bus derrière, roues sur le sol de la carte.
+local function groundAt(position: Vector3): number?
+	local params = RaycastParams.new()
+	local origin = position + Vector3.new(0, 40, 0)
+	local result = workspace:Raycast(origin, Vector3.new(0, -200, 0), params)
+	return result and result.Position.Y or nil
+end
+
+local function placeReturnBus(mapName: string, travel: CFrame?)
+	if not travel then
+		return
+	end
+	local maps = workspace:FindFirstChild("Maps")
+	local map = if maps then maps:FindFirstChild(mapName) else nil
+	if not map then
+		warn(("[Hub] carte « %s » introuvable : pas de bus de retour."):format(mapName))
+		return
+	end
+	if map:FindFirstChild("TeamBus") then
+		return
+	end
+	local source = hubBusModel()
+	if not source then
+		warn("[Hub] TeamBus introuvable dans le hub : pas de bus de retour.")
+		return
+	end
+	local body = source:FindFirstChild("Bus_Body")
+	if not body or not body:IsA("BasePart") then
+		warn("[Hub] Bus_Body introuvable : pas de bus de retour.")
+		return
+	end
+	local bodyPart = body :: BasePart
+
+	local clone = source:Clone()
+	clone.Name = "TeamBus"
+	-- Le bus est garé 18 studs derrière le repère de montée (le joueur apparaît dos au bus).
+	local behind = travel.Position - travel.LookVector * 18
+	local groundY = groundAt(behind) or (travel.Position.Y - 4)
+	local delta = Vector3.new(
+		behind.X - bodyPart.Position.X,
+		(groundY + bodyPart.Size.Y / 2) - bodyPart.Position.Y,
+		behind.Z - bodyPart.Position.Z
+	)
+	clone:PivotTo(clone:GetPivot() + delta)
+
+	-- Repère de montée (zone automatique du menu des destinations).
+	local point = Instance.new("Part")
+	point.Name = Hub.BUS_POINT
+	point.Size = Vector3.new(2, 2, 2)
+	point.CFrame = CFrame.new(travel.Position)
+	point.Transparency = 1
+	point.Anchored = true
+	point.CanCollide = false
+	point.CanQuery = false
+	point.CanTouch = false
+	point:SetAttribute("StationId", "bus")
+	point:SetAttribute("StationLabel", "BUS DE L'ÉQUIPE")
+	point.Parent = clone
+
+	clone.Parent = map
 end
 
 -- ─── Déplacements ──────────────────────────────────────────────────────────
@@ -206,6 +278,8 @@ end
 
 function HubService.start()
 	buildHub()
+	placeReturnBus(AcademyMap.MAP_NAME, AcademyMap.busTravelCFrame())
+	placeReturnBus(StadiumMap.MAP_NAME, StadiumMap.busTravelCFrame())
 
 	Remotes.GoTo.OnServerInvoke = function(player: Player, location: unknown)
 		if

@@ -61,9 +61,15 @@ for coll in ("Hub", "HubHolo"):
     for ob in list(bpy.data.collections[coll].all_objects):
         if ob.type == "MESH":
             selected += split(ob)
-marker = bpy.data.objects.get("HubSpawn")
-if marker:
-    selected.append(marker)
+for name in ("HubSpawn", "Bus_TravelPoint"):   # reperes (apparition, zone de voyage du bus)
+    marker = bpy.data.objects.get(name)
+    if marker:
+        selected.append(marker)
+# vantaux du bus : exportes portes fermees (l'ouverture Door_Open_* est refaite en Tween dans Roblox)
+for ob in selected:
+    if ob.name.startswith("Bus_Door"):
+        ob.animation_data_clear()
+        ob.location = (0, 0, 0)
 
 roblox_fbx.export(selected, out)
 print("OK", len(selected), "objets ->", out)

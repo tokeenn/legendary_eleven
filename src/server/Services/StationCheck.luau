@@ -1,0 +1,40 @@
+--!strict
+-- Validation de proximité d'une station du terrain, côté serveur (ne jamais faire confiance au client).
+-- Les stations sont les pièces portant l'attribut « StationId », rangées dans Workspace.Hub (HubService).
+
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local Hub = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"):WaitForChild("Hub"))
+
+local StationCheck = {}
+
+-- Le joueur est-il au terrain et à portée de la station `id` ?
+-- `margin` = studs de tolérance au-delà du rayon de la zone (latence, déplacement autorisé).
+function StationCheck.at(player: Player, id: string, margin: number?): boolean
+	local location = player:GetAttribute("Location")
+	if location ~= "Field" and location ~= "Academy" and location ~= "Stadium" then
+		return false
+	end
+	local station: BasePart?
+	if id == "bus" then
+		-- Le repère du bus vit à côté du modèle TeamBus, pas dans le dossier des stations.
+		station = Hub.part(Hub.BUS_POINT)
+	else
+		local folder = workspace:FindFirstChild("Hub")
+		local found = if folder then folder:FindFirstChild(id) else nil
+		if found and found:IsA("BasePart") then
+			station = found :: BasePart
+		end
+	end
+	local character = player.Character
+	local foundRoot = if character then character:FindFirstChild("HumanoidRootPart") else nil
+	local root: BasePart? = if foundRoot and foundRoot:IsA("BasePart") then foundRoot :: BasePart else nil
+	if not station or not root then
+		return false
+	end
+	local radius = if id == "bus" then Hub.BUS_ZONE_RADIUS else Hub.ZONE_RADIUS
+	local offset = root.Position - station.Position
+	return Vector3.new(offset.X, 0, offset.Z).Magnitude <= radius + (margin or 0)
+end
+
+return StationCheck

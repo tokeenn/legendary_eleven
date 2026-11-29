@@ -89,4 +89,15 @@ function StadiumMap.spawnCFrame(): CFrame?
 	return CFrame.lookAt(position, Vector3.new(center.X, position.Y, center.Z))
 end
 
+-- Bus de retour : copie du bus d'équipe garée derrière le joueur à l'arrivée (voir AcademyMap).
+StadiumMap.BUS_TRAVEL_BACK = 9 -- studs
+
+function StadiumMap.busTravelCFrame(): CFrame?
+	local spawn = StadiumMap.spawnCFrame()
+	if not spawn then
+		return nil
+	end
+	return spawn * CFrame.new(0, 0, StadiumMap.BUS_TRAVEL_BACK)
+end
+
 return StadiumMap

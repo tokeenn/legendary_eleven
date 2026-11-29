@@ -27,6 +27,7 @@ local RARITY_FLOOR: { [Rarities.Rarity]: number } = {
 	Epic = 24,
 	Legendary = 30,
 	Mythic = 36,
+	Secret = 42,
 }
 
 local ROLE_PROFILE: { [Techniques.Role]: PlayerStats.StatBlock } = {
@@ -194,6 +195,46 @@ PlayerCatalog.LIST = {
 		"Les Corbeaux de Brumenoire",
 		{ L(1, "sunrise_wall") }
 	),
+
+	-- Mythique (packs Académie d'élite et Tournoi)
+	make(
+		"orion_valmont",
+		"Orion Valmont",
+		"FW",
+		"Power",
+		"Mythic",
+		"Institut Olympe",
+		{ L(1, "blazing_cyclone"), L(1, "winter_blade") }
+	),
+	make(
+		"ayame_tsukishiro",
+		"Ayame Tsukishiro",
+		"MF",
+		"Technique",
+		"Mythic",
+		"Académie Néon",
+		{ L(1, "beat_drop") }
+	),
+
+	-- Secret (pack du Tournoi uniquement)
+	make(
+		"nox",
+		"Nox",
+		"FW",
+		"Mind",
+		"Secret",
+		"Club disparu",
+		{ L(1, "winter_blade"), L(1, "blazing_cyclone") }
+	),
+	make(
+		"aria_solenne",
+		"Aria Solenne",
+		"GK",
+		"Mind",
+		"Secret",
+		"Les Corbeaux de Brumenoire",
+		{ L(1, "sunrise_wall"), L(1, "titan_palm") }
+	),
 } :: { PlayerDef }
 
 -- Nationalité de chaque joueur (obligatoire).
@@ -220,6 +261,10 @@ local NATIONALITY: { [string]: string } = {
 	aurelien_saint_clair = "fr",
 	zero = "unknown",
 	raven_ashford = "gb_eng",
+	orion_valmont = "fr",
+	ayame_tsukishiro = "jp",
+	nox = "unknown",
+	aria_solenne = "fr",
 }
 
 PlayerCatalog.BY_ID = {} :: { [string]: PlayerDef }

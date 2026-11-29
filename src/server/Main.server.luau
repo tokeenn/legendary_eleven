@@ -47,6 +47,7 @@ local HubService = require(Services:WaitForChild("HubService"))
 local AcademyService = require(Services:WaitForChild("AcademyService"))
 local StadiumService = require(Services:WaitForChild("StadiumService"))
 local MatchService = require(Services:WaitForChild("MatchService"))
+local MonetizationService = require(Services:WaitForChild("MonetizationService"))
 
 -- Ordre important : fondateurs ajoutés, puis compositions remplies, avant le premier envoi du profil.
 OfficeService.start()
@@ -57,6 +58,7 @@ RecruitService.start()
 SquadService.start()
 CoachService.start()
 MatchService.start()
+MonetizationService.start()
 PlayerData.start()
 
 print(

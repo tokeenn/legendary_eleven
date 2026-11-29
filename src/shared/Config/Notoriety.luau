@@ -30,6 +30,7 @@ Notoriety.RECRUIT_COST = {
 	Epic = 150,
 	Legendary = 600,
 	Mythic = 2500,
+	Secret = 10000,
 } :: { [Rarities.Rarity]: number }
 
 function Notoriety.getTier(lifetime: number): Tier

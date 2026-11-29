@@ -10,13 +10,20 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local AcademyMap = require(Shared:WaitForChild("Academy"):WaitForChild("AcademyMap"))
 local StadiumMap = require(Shared:WaitForChild("Stadium"):WaitForChild("StadiumMap"))
+local OfficeLighting = require(Shared:WaitForChild("Office"):WaitForChild("OfficeLighting"))
 
-type Profile = { LIGHTING: { [string]: any }, ATMOSPHERE: { [string]: any }, BLOOM: { [string]: any } }
+export type Profile = {
+	LIGHTING: { [string]: any },
+	ATMOSPHERE: { [string]: any },
+	BLOOM: { [string]: any },
+	COLOR: { [string]: any }?,
+}
 
 -- Ambiance de chaque lieu (les autres lieux gardent l'éclairage du serveur).
 local PROFILES: { [string]: Profile } = {
 	Academy = AcademyMap :: any,
 	Stadium = StadiumMap :: any,
+	Office = OfficeLighting :: any,
 }
 
 local player = Players.LocalPlayer
@@ -95,6 +102,11 @@ local function enterZone(profile: Profile)
 	local cc = Instance.new("ColorCorrectionEffect")
 	cc.Name = "ZoneGrade"
 	cc.Parent = Lighting
+	if profile.COLOR then
+		for prop, value in profile.COLOR do
+			(cc :: any)[prop] = value
+		end
+	end
 	table.insert(created, cc)
 	grade = cc
 end
@@ -124,6 +136,77 @@ local current: string? = nil
 -- Étalonnage de l'Académie (luminosité de l'intro), nil hors de l'Académie.
 function ZoneLighting.academyGrade(): ColorCorrectionEffect?
 	return if current == "Academy" then grade else nil
+end
+
+-- Ambiance temporaire (cinématique) : appliquée par-dessus l'ambiance courante, puis tout est rétabli
+-- à l'appel de la fonction renvoyée. Renvoie aussi l'étalonnage créé pour l'occasion.
+function ZoneLighting.override(profile: Profile): (() -> (), ColorCorrectionEffect)
+	local store: { [Instance]: { [string]: any } } = {}
+	local props = {}
+	for prop in profile.LIGHTING do
+		table.insert(props, prop)
+	end
+	store[Lighting] = snapshot(Lighting, props)
+	for _, child in Lighting:GetChildren() do
+		local effectProps = EFFECT_PROPS[child.ClassName]
+		if effectProps then
+			store[child] = snapshot(child, effectProps)
+		end
+	end
+	local made: { Instance } = {}
+	local function find(className: string): Instance
+		local found = Lighting:FindFirstChildOfClass(className)
+		if found then
+			return found
+		end
+		local new = Instance.new(className)
+		new.Parent = Lighting
+		table.insert(made, new)
+		return new
+	end
+	for prop, value in profile.LIGHTING do
+		(Lighting :: any)[prop] = value
+	end
+	local atmosphere = find("Atmosphere") :: any
+	for prop, value in profile.ATMOSPHERE do
+		atmosphere[prop] = value
+	end
+	local bloom = find("BloomEffect") :: any
+	bloom.Enabled = true
+	for prop, value in profile.BLOOM do
+		bloom[prop] = value
+	end
+	for _, child in Lighting:GetChildren() do
+		if
+			child:IsA("ColorCorrectionEffect")
+			or child:IsA("SunRaysEffect")
+			or child:IsA("DepthOfFieldEffect")
+		then
+			child.Enabled = false
+		end
+	end
+	local cc = Instance.new("ColorCorrectionEffect")
+	cc.Name = "CinematicGrade"
+	cc.Parent = Lighting
+	if profile.COLOR then
+		for prop, value in profile.COLOR do
+			(cc :: any)[prop] = value
+		end
+	end
+	table.insert(made, cc)
+	return function()
+		for _, instance in made do
+			instance:Destroy()
+		end
+		for instance, values in store do
+			if instance.Parent or instance == Lighting then
+				for prop, value in values do
+					(instance :: any)[prop] = value
+				end
+			end
+		end
+	end,
+		cc
 end
 
 function ZoneLighting.start()

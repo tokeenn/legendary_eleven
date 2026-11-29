@@ -99,6 +99,7 @@ local function snapshot(data: PlayerData.Data)
 			full = table.clone(data.lineups.full),
 		},
 		recruitPity = data.recruitPity,
+		packPity = table.clone(data.packPity),
 	}
 end
 

@@ -7,6 +7,7 @@
 --   anneau de compte à rebours.
 -- Animations coupées au-delà de 250 studs (performance).
 
+local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
@@ -17,7 +18,6 @@ local CULL_DISTANCE = 250
 local BASE_TRANSPARENCY = 0.5
 local HOLO_TINT = 0.35 -- remplissage éclairci vers le blanc (lueur rose / lilas des rendus Blender)
 local PARTICLE_SIZE = 0.35
-local BALL_AXIS = Vector3.new(0.3, 1, 0).Unit -- inclinaison du ballon géant
 
 local RED = Color3.fromRGB(255, 41, 51)
 local VIOLET = Color3.fromRGB(158, 77, 255)
@@ -355,72 +355,519 @@ local function makeCosmetics(): ((t: number) -> ())?
 	end
 end
 
+-- ─── Pôle « Match amical » : mise en scène VS (Gala) ───────────────────────
+-- Deux avatars R6 holographiques face à face, un ballon scripté, un emblème VS, une arène miniature
+-- et un anneau de compte à rebours. Construit en pièces Roblox animées côté client (≤ 60 pièces).
+
+local VS_GOLD = Color3.fromHex("D9BE86")
+local VS_ACCENT = Color3.fromRGB(255, 184, 46)
+local VS_RED = Color3.fromRGB(220, 60, 64)
+local VS_UNIT = 0.35
+
+local function vsPart(
+	parent: Instance,
+	name: string,
+	size: Vector3,
+	cframe: CFrame,
+	tint: Color3,
+	transparency: number,
+	material: Enum.Material?
+): Part
+	local part = Instance.new("Part")
+	part.Name = name
+	part.Anchored = true
+	part.CanCollide = false
+	part.CanQuery = false
+	part.CanTouch = false
+	part.CastShadow = false
+	part.Massless = true
+	part.Size = size
+	part.CFrame = cframe
+	part.Color = tint
+	part.Transparency = transparency
+	part.Material = material or Enum.Material.Neon
+	part.Parent = parent
+	return part
+end
+
+type VSAvatar = {
+	root: CFrame,
+	torso: Part,
+	head: Part,
+	armL: Part,
+	armR: Part,
+	legL: Part,
+	legR: Part,
+}
+
+local function vsAvatar(parent: Instance, name: string, root: CFrame, tint: Color3): VSAvatar
+	local u = VS_UNIT
+	local function outline(part: Part)
+		local box = Instance.new("SelectionBox")
+		box.Adornee = part
+		box.Color3 = tint
+		box.LineThickness = 0.05
+		box.SurfaceTransparency = 1
+		box.Transparency = 0.1
+		box.Parent = part
+	end
+	local torso = vsPart(
+		parent,
+		name .. "_Torso",
+		Vector3.new(2, 2, 1) * u,
+		root * CFrame.new(0, 1.35, 0),
+		tint,
+		0.2,
+		Enum.Material.Neon
+	)
+	local head = vsPart(
+		parent,
+		name .. "_Head",
+		Vector3.new(1.2, 1.2, 1.2) * u,
+		root * CFrame.new(0, 1.95, 0),
+		tint:Lerp(Color3.new(1, 1, 1), 0.35),
+		0.05,
+		Enum.Material.Neon
+	)
+	local armL = vsPart(
+		parent,
+		name .. "_ArmL",
+		Vector3.new(0.9, 1.8, 0.9) * u,
+		root * CFrame.new(-0.55, 1.35, 0),
+		tint,
+		0.28,
+		Enum.Material.Neon
+	)
+	local armR = vsPart(
+		parent,
+		name .. "_ArmR",
+		Vector3.new(0.9, 1.8, 0.9) * u,
+		root * CFrame.new(0.55, 1.35, 0),
+		tint,
+		0.28,
+		Enum.Material.Neon
+	)
+	local legL = vsPart(
+		parent,
+		name .. "_LegL",
+		Vector3.new(0.9, 2, 0.9) * u,
+		root * CFrame.new(-0.22, 0.65, 0),
+		tint,
+		0.3,
+		Enum.Material.Neon
+	)
+	local legR = vsPart(
+		parent,
+		name .. "_LegR",
+		Vector3.new(0.9, 2, 0.9) * u,
+		root * CFrame.new(0.22, 0.65, 0),
+		tint,
+		0.3,
+		Enum.Material.Neon
+	)
+	for _, part in { torso, head, armL, armR, legL, legR } do
+		outline(part)
+		local light = Instance.new("PointLight")
+		light.Color = tint
+		light.Range = 6
+		light.Brightness = 0.5
+		light.Shadows = false
+		light.Parent = part
+	end
+	return { root = root, torso = torso, head = head, armL = armL, armR = armR, legL = legL, legR = legR }
+end
+
+-- Pose : balancement, bras (radians), jambes (radians), tête (radians).
+local function vsPose(
+	av: VSAvatar,
+	bob: number,
+	armL: number,
+	armR: number,
+	legL: number,
+	legR: number,
+	headYaw: number
+)
+	local root = av.root
+	local u = VS_UNIT
+	av.torso.CFrame = root * CFrame.new(0, 1.35 + bob, 0)
+	av.head.CFrame = root * CFrame.new(0, 1.95 + bob, 0) * CFrame.Angles(0, headYaw, 0)
+	local shoulderY = 1.65 + bob
+	local armHalf = 1.8 * u / 2
+	av.armL.CFrame = root
+		* CFrame.new(-0.55, shoulderY, 0)
+		* CFrame.Angles(armL, 0, 0)
+		* CFrame.new(0, -armHalf, 0)
+	av.armR.CFrame = root
+		* CFrame.new(0.55, shoulderY, 0)
+		* CFrame.Angles(armR, 0, 0)
+		* CFrame.new(0, -armHalf, 0)
+	local hipY = 1.0 + bob
+	local legHalf = 2 * u / 2
+	av.legL.CFrame = root
+		* CFrame.new(-0.22, hipY, 0)
+		* CFrame.Angles(legL, 0, 0)
+		* CFrame.new(0, -legHalf, 0)
+	av.legR.CFrame = root * CFrame.new(0.22, hipY, 0) * CFrame.Angles(legR, 0, 0) * CFrame.new(0, -legHalf, 0)
+end
+
+-- Une seule sphère de match : supprime les doublons, garde/recrée « Hub_MatchBall ».
+local function sanitizeBall(parent: Instance, fallbackCFrame: CFrame): BasePart
+	local kept: BasePart? = nil
+	for _, descendant in workspace:GetDescendants() do
+		if descendant:IsA("BasePart") then
+			if descendant.Name == "Hub_MatchBall" then
+				if kept == nil and descendant:IsDescendantOf(workspace) then
+					kept = descendant
+				else
+					descendant:Destroy()
+				end
+			elseif descendant.Name == "Holo_Match_Ball" then
+				descendant:SetAttribute("VSHidden", true)
+				descendant.Transparency = 1
+				descendant.CanCollide = false
+				descendant.CanQuery = false
+				descendant.CanTouch = false
+			end
+		end
+	end
+	local ball = kept
+	if not ball then
+		ball = Instance.new("Part")
+		ball.Name = "Hub_MatchBall"
+		ball.Shape = Enum.PartType.Ball
+		ball.Size = Vector3.one * 1.4
+		ball.Parent = parent
+	end
+	if ball:IsA("BasePart") then
+		if ball:IsA("MeshPart") then
+			ball.TextureID = ""
+		end
+		if ball.Size.Magnitude > 5 then
+			ball.Size = Vector3.one * 1.4
+		end
+		ball.Anchored = true
+		ball.CanCollide = false
+		ball.CanQuery = false
+		ball.CanTouch = false
+		ball.Massless = true
+		ball.Material = Enum.Material.Neon
+		ball.Color = Color3.new(1, 1, 1)
+		ball.Transparency = 0.25
+		ball.CFrame = fallbackCFrame
+		ball.Parent = ball.Parent or parent
+	end
+	return ball
+end
+
 local function makeMatch(): ((t: number) -> ())?
-	local playerA, playerB = avatar("Holo_Match_A_"), avatar("Holo_Match_B_")
-	local field = pieces.Holo_Match_Field
-	local ball = pieces.Holo_Match_Ball
-	if not playerA or not playerB or not field or not ball then
+	local pole = Hub.part(Hub.POLE_MATCH)
+	if not pole then
 		return nil
 	end
-	local giant = Hub.part("Hub_MatchBall")
-	local giantRest = if giant then giant.CFrame else nil
-	local center = field.rest.Position
-	local footA = ball.rest.Position
-	local footB = footA + 2 * (Vector3.new(center.X, footA.Y, center.Z) - footA)
-	local pitchParts = { "Holo_Match_Field", "Holo_Match_Lines", "Holo_Match_Circle" }
-	local counts: { Piece } = {}
+	local frame = Hub.frame()
+	local axis = if frame then frame.XVector else Vector3.xAxis
+	local ground = pole.Position.Y - pole.Size.Y / 2
+	-- La scène flotte au-dessus du socle, face au ciel : lisible même en plein jour.
+	local center = Vector3.new(pole.Position.X, ground + 12, pole.Position.Z)
+
+	local container = Instance.new("Model")
+	container.Name = "VS"
+	container.Parent = folder or pole
+
+	-- Socles.
+	vsPart(
+		container,
+		"Socle_A",
+		Vector3.new(3.2, 0.3, 3.2),
+		CFrame.new(center - axis * 3 + Vector3.new(0, 0.15, 0)),
+		VS_GOLD,
+		0.35,
+		Enum.Material.SmoothPlastic
+	)
+	vsPart(
+		container,
+		"Socle_B",
+		Vector3.new(3.2, 0.3, 3.2),
+		CFrame.new(center + axis * 3 + Vector3.new(0, 0.15, 0)),
+		VS_GOLD,
+		0.35,
+		Enum.Material.SmoothPlastic
+	)
+
+	local posA = center - axis * 3
+	local posB = center + axis * 3
+	local rootA = CFrame.lookAt(posA, Vector3.new(posB.X, posA.Y, posB.Z))
+	local rootB = CFrame.lookAt(posB, Vector3.new(posA.X, posB.Y, posA.Z))
+	local avatarA = vsAvatar(container, "VS_A", rootA, Color3.fromRGB(80, 150, 255))
+	local avatarB = vsAvatar(container, "VS_B", rootB, VS_RED)
+
+	-- Arène miniature : lignes Neon fines au sol (pas de disque plein qui éblouit).
+	local line1 = vsPart(
+		container,
+		"VS_LineA",
+		Vector3.new(0.08, 0.06, 6),
+		CFrame.new(center + Vector3.new(0, 0.12, 0)),
+		VS_GOLD,
+		0.45
+	)
+	local line2 = vsPart(
+		container,
+		"VS_LineB",
+		Vector3.new(6, 0.06, 0.08),
+		CFrame.new(center + Vector3.new(0, 0.12, 0)),
+		VS_GOLD,
+		0.45
+	)
+
+	-- Ballon (une seule sphère).
+	local ballA = posA + Vector3.new(0, 0.6, 0) - axis * 0.6
+	local ball = sanitizeBall(container, CFrame.new(ballA))
+	local trail = Instance.new("Trail")
+	local attach0 = Instance.new("Attachment")
+	local attach1 = Instance.new("Attachment")
+	attach0.Parent = ball
+	attach1.Parent = ball
+	attach0.Position = Vector3.new(0, 0.3, 0)
+	attach1.Position = Vector3.new(0, -0.3, 0)
+	trail.Attachment0 = attach0
+	trail.Attachment1 = attach1
+	trail.Lifetime = 0.25
+	trail.Color = ColorSequence.new(VS_GOLD)
+	trail.Transparency = NumberSequence.new(0.2, 1)
+	trail.Parent = ball
+	local glow = Instance.new("PointLight")
+	glow.Color = Color3.new(1, 1, 1)
+	glow.Range = 4
+	glow.Brightness = 0.4
+	glow.Parent = ball
+
+	-- Emblème « VS » : deux chevrons dorés qui se croisent + lettres Merriweather.
+	local emblem = vsPart(
+		container,
+		"VS_Emblem",
+		Vector3.new(0.1, 0.9, 1.8),
+		CFrame.new(center + Vector3.new(0, 4.6, 0)) * CFrame.Angles(0, math.rad(90), 0),
+		VS_GOLD,
+		0.15,
+		Enum.Material.SmoothPlastic
+	)
+	local gui = Instance.new("SurfaceGui")
+	gui.Face = Enum.NormalId.Right
+	gui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+	gui.PixelsPerStud = 60
+	gui.LightInfluence = 0
+	gui.Parent = emblem
+	local letters = Instance.new("TextLabel")
+	letters.Size = UDim2.fromScale(1, 1)
+	letters.BackgroundTransparency = 1
+	letters.FontFace = Font.new(Font.fromEnum(Enum.Font.Merriweather).Family, Enum.FontWeight.Bold)
+	letters.TextScaled = true
+	letters.TextColor3 = VS_GOLD
+	letters.Text = "V S"
+	letters.Parent = gui
+	local chevronL = vsPart(
+		container,
+		"VS_ChevronL",
+		Vector3.new(0.06, 0.14, 2.0),
+		CFrame.new(center + Vector3.new(-0.2, 4.6, 0)) * CFrame.Angles(math.rad(40), 0, 0),
+		VS_GOLD,
+		0.35
+	)
+	local chevronR = vsPart(
+		container,
+		"VS_ChevronR",
+		Vector3.new(0.06, 0.14, 2.0),
+		CFrame.new(center + Vector3.new(0.2, 4.6, 0)) * CFrame.Angles(math.rad(-40), 0, 0),
+		VS_GOLD,
+		0.35
+	)
+	chevronL.CanQuery = false
+	chevronR.CanQuery = false
+
+	-- Particules dorées de l'emblème.
+	local emitter = Instance.new("ParticleEmitter")
+	emitter.Rate = 6
+	emitter.Lifetime = NumberRange.new(1, 2)
+	emitter.Speed = NumberRange.new(0.5, 1.5)
+	emitter.Acceleration = Vector3.new(0, 1.5, 0)
+	emitter.Size = NumberSequence.new(0.15)
+	emitter.Color = ColorSequence.new(VS_GOLD)
+	emitter.LightEmission = 1
+	emitter.Parent = emblem
+
+	-- Anneau de compte à rebours (12 segments).
+	local counts: { Part } = {}
+	for i = 0, 11 do
+		local a = 2 * math.pi * i / 12
+		local offset = Vector3.new(math.cos(a), 0, math.sin(a)) * 4.4
+		local tangent = Vector3.new(-math.sin(a), 0, math.cos(a))
+		local seg = vsPart(
+			container,
+			("VS_Count%02d"):format(i),
+			Vector3.new(0.35, 0.08, 0.35),
+			CFrame.lookAt(
+				center + offset + Vector3.new(0, 0.2, 0),
+				center + offset + tangent + Vector3.new(0, 0.2, 0)
+			),
+			VS_ACCENT,
+			0.85
+		)
+		counts[i + 1] = seg
+	end
+
+	-- Balayage lumineux (un trait fin qui monte le long des avatars).
+	local scan = vsPart(
+		container,
+		"VS_Scan",
+		Vector3.new(6, 0.03, 0.2),
+		CFrame.new(center + Vector3.new(0, 0.6, 0)),
+		VS_ACCENT,
+		0.7
+	)
+
+	local footA = posA + Vector3.new(0, 0.45, 0) - axis * 0.5
+	local chestB = posB + Vector3.new(0, 1.5, 0)
+	local kneeB = posB + Vector3.new(0, 1.1, 0)
+
+	return function(t: number)
+		local loop = t % LOOP
+		local breathe = math.sin(phase(t, 2.5)) * 0.04
+		local juggle = loop < 3
+		local lobbing = loop >= 3 and loop < 4.2
+		local control = loop >= 4.2 and loop < 5.4
+
+		-- Le joueur dans la zone : les avatars tournent la tête vers lui et l'emblème s'illumine.
+		local character = Players.LocalPlayer.Character
+		local rootPart = if character then character:FindFirstChild("HumanoidRootPart") :: BasePart? else nil
+		local near = rootPart ~= nil and (rootPart.Position - center).Magnitude <= Hub.ZONE_RADIUS + 2
+		local headTurn = if near then math.rad(18) else math.rad(6) * math.sin(phase(t, 5))
+
+		-- Avatars : respiration ; A jongle (jambe droite), B contrôle (bras levés).
+		local kickA = if juggle then math.rad(45) * math.max(0, math.sin(loop * math.pi)) else 0
+		local armB = if control then math.rad(80) else math.rad(8) * math.sin(phase(t, 3))
+		vsPose(
+			avatarA,
+			breathe,
+			math.rad(10) * math.sin(phase(t, 3)),
+			-math.rad(10) * math.sin(phase(t, 3)),
+			0,
+			kickA,
+			headTurn
+		)
+		vsPose(avatarB, -breathe, armB, -armB, 0, 0, -headTurn)
+
+		-- Ballon scripté (aucune physique).
+		local ballCFrame: CFrame
+		if juggle then
+			local bounce = math.abs(math.sin(loop * math.pi)) -- 3 touches en 3 s
+			ballCFrame = CFrame.new(footA + Vector3.new(0, 0.2 + 1.4 * bounce, 0))
+		elseif lobbing then
+			local u = (loop - 3) / 1.2
+			local arc = footA:Lerp(chestB, u) + Vector3.new(0, 3 * 4 * u * (1 - u), 0)
+			ballCFrame = CFrame.new(arc)
+		elseif control then
+			local u = math.clamp((loop - 4.2) / 1.2, 0, 1)
+			ballCFrame = CFrame.new(chestB + Vector3.new(0, -0.6 * math.sin(u * math.pi), 0))
+		else
+			ballCFrame = CFrame.new(kneeB + Vector3.new(0, 0.2, 0))
+		end
+		ball.CFrame = ballCFrame
+		ball.Transparency = 0.25
+
+		-- Emblème : rotation lente (±12°) et pulsation à la passe.
+		local angle = math.rad(12) * math.sin(phase(t, 8))
+		emblem.CFrame = CFrame.new(center + Vector3.new(0, 4.6, 0))
+			* CFrame.Angles(0, math.rad(90) + angle, 0)
+		local pulse = if lobbing then 1 else 0
+		emblem.Transparency = if near then 0.05 else 0.15 + 0.25 * (1 - pulse)
+
+		-- Arène : demi-tour par boucle.
+		local rotation = CFrame.new(center) * CFrame.Angles(0, loop * math.pi / LOOP, 0) * CFrame.new(-center)
+		line1.CFrame = rotation * CFrame.new(center + Vector3.new(0, 0.12, 0))
+		line2.CFrame = rotation
+			* CFrame.new(center + Vector3.new(0, 0.12, 0))
+			* CFrame.Angles(0, math.rad(90), 0)
+
+		-- Compte à rebours : un segment de plus toutes les 0,7 s.
+		local lit = if loop < 8.9 then math.floor(loop / 0.7) + 1 else 0
+		for i, seg in counts do
+			seg.Transparency = if i <= lit then 0.15 else 0.85
+		end
+
+		-- Balayage : monte en 2 s puis repart.
+		local scanU = (loop % 2) / 2
+		scan.CFrame = CFrame.new(center + Vector3.new(0, 0.3 + scanU * 4.2, 0))
+		scan.Transparency = 0.6 + 0.35 * scanU
+
+		-- Scintillement léger (3 fois par boucle).
+		local flickering = flickerFactor(t) < 0.6
+		line1.Transparency = if flickering then 0.65 else 0.45
+		line2.Transparency = if flickering then 0.65 else 0.45
+		if flickering then
+			for _, seg in counts do
+				if seg.Transparency < 0.5 then
+					seg.Transparency = math.min(seg.Transparency + 0.2, 1)
+				end
+			end
+		end
+	end
+end
+
+-- Masque les pièces importées du pôle Match (remplacées par la scène VS) et les retire du scintillement.
+local function hideImportedMatch()
+	-- Géométrie du pôle d'origine (socle doré, obélisque) : masquée sous la scène VS.
+	local hubFolder = folder and folder.Parent
+	if hubFolder then
+		for _, descendant in hubFolder:GetDescendants() do
+			if descendant:IsA("BasePart") and string.find(descendant.Name, "^Hub_MatchAmical") then
+				descendant.Transparency = 1
+				descendant.CanCollide = false
+				descendant.CanQuery = false
+				descendant.CanTouch = false
+			end
+		end
+	end
+	local names = {
+		"Holo_Match_A_Head",
+		"Holo_Match_A_Torso",
+		"Holo_Match_A_ArmL",
+		"Holo_Match_A_ArmR",
+		"Holo_Match_A_LegL",
+		"Holo_Match_A_LegR",
+		"Holo_Match_B_Head",
+		"Holo_Match_B_Torso",
+		"Holo_Match_B_ArmL",
+		"Holo_Match_B_ArmR",
+		"Holo_Match_B_LegL",
+		"Holo_Match_B_LegR",
+		"Holo_Match_Field",
+		"Holo_Match_Lines",
+		"Holo_Match_Circle",
+		"Holo_Match_Beam",
+	}
+	for _, name in names do
+		local piece = pieces[name]
+		if piece then
+			piece.part.Transparency = 1
+			piece.part.CanQuery = false
+			piece.part.CanTouch = false
+		end
+	end
 	for i = 0, 11 do
 		local piece = pieces[("Holo_Match_Count%02d"):format(i)]
 		if piece then
-			table.insert(counts, piece)
+			piece.part.Transparency = 1
 		end
 	end
-
-	-- Frappe : jambe droite −55° puis +14°, bras qui s'écartent ; s = temps depuis la frappe.
-	local function kickPose(s: number): Pose
-		local leg = 0
-		if s < 0.25 then
-			leg = -math.rad(55) * (s / 0.25)
-		elseif s < 0.4 then
-			leg = -math.rad(55) + math.rad(69) * ((s - 0.25) / 0.15)
-		elseif s < 0.8 then
-			leg = math.rad(14) * (1 - (s - 0.4) / 0.4)
+	local kept = {}
+	for _, part in fills do
+		if not string.find(part.Name, "^Holo_Match") then
+			table.insert(kept, part)
 		end
-		local arms = if s < 0.8 then math.rad(25) * math.sin(math.pi * s / 0.8) else 0
-		return { yaw = 0, lift = 0, armL = arms, armR = -arms, head = 0, legR = leg }
 	end
-
-	return function(t)
-		local pitch = CFrame.new(center) * CFrame.Angles(0, t * math.pi / LOOP, 0) * CFrame.new(-center) -- ½ tour / 10 s, continu
-		for _, name in pitchParts do
-			local piece = pieces[name]
-			if piece then
-				place(piece, pitch * piece.rest)
-			end
-		end
-		local cycle = t % 2
-		poseAvatar(playerA, kickPose(cycle), pitch)
-		poseAvatar(playerB, kickPose((cycle - 1) % 2), pitch)
-		-- Balle en cloche (3 studs) : A → B pendant la 1re seconde, B → A pendant la 2e.
-		local from, to = footA, footB
-		local u = cycle
-		if cycle >= 1 then
-			from, to, u = footB, footA, cycle - 1
-		end
-		local arc = from:Lerp(to, u) + Vector3.new(0, 3 * 4 * u * (1 - u), 0)
-		place(ball, pitch * CFrame.new(arc))
-		-- Compte à rebours : un segment de plus toutes les 0,7 s, tous éteints à 8,9 s.
-		local lit = if (t % LOOP) < 8.9 then math.floor((t % LOOP) / 0.7) + 1 else 0
-		for i, piece in counts do
-			piece.part.Transparency = if i <= lit then 0 else 0.85
-		end
-		if giant and giantRest then
-			giant.CFrame = rotateAround(
-				giantRest,
-				giantRest.Position,
-				CFrame.fromAxisAngle(BALL_AXIS, phase(t, LOOP)) -- 1 tour / 10 s sur un axe légèrement incliné
-			)
-		end
+	table.clear(fills)
+	for _, part in kept do
+		table.insert(fills, part)
 	end
 end
 
@@ -470,6 +917,7 @@ function HubHologram.start()
 		folder = holo
 		collect(holo)
 		styleAll()
+		hideImportedMatch()
 		local scenes = {}
 		for _, make in { makeInvocation, makeCosmetics, makeMatch } do
 			local scene = make()

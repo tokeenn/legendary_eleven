@@ -30,7 +30,11 @@ export type OwnedPlayer = {
 export type Data = {
 	version: number,
 	roster: { OwnedPlayer },
-	recruitPity: number, -- recrutements consécutifs sans Légendaire+
+	recruitPity: number, -- ancien compteur (dossier unique) ; remplacé par packPity
+	-- Garanties par pack (Config/RecruitPacks) : recrutements consécutifs sans la rareté garantie.
+	packPity: { [string]: number },
+	-- Achats Robux déjà accordés (PurchaseId → true) : un reçu n'est jamais accordé deux fois.
+	receipts: { [string]: boolean },
 	starterGranted: boolean,
 	firstName: string?, -- choisi à la création, définitif (nil = création pas encore faite)
 	storyBeaten: { [string]: boolean }, -- équipes de l'histoire battues (id Config/Teams)
@@ -58,6 +62,8 @@ local function defaultData(): Data
 		version = 1,
 		roster = {},
 		recruitPity = 0,
+		packPity = {},
+		receipts = {},
 		starterGranted = false,
 		firstName = nil,
 		storyBeaten = {},
@@ -66,9 +72,10 @@ local function defaultData(): Data
 		spins = { school = STARTING_SPINS, surname = STARTING_SPINS },
 		pity = { school = 0, surname = 0 },
 		pending = {},
-		notoriety = 0,
+		-- Les packs se paient en Notoriété : 250 au départ = un premier dossier ×5 du tutoriel (à valider).
+		notoriety = 250,
 		notorietyLifetime = 0,
-		prestige = 2500, -- de quoi ouvrir un premier dossier ×5
+		prestige = 2500,
 		lineups = {
 			quick = table.create(MatchFormats.size(MatchFormats.BY_ID.quick), ""),
 			full = table.create(MatchFormats.size(MatchFormats.BY_ID.full), ""),

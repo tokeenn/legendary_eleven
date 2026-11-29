@@ -1,5 +1,8 @@
 --!strict
--- Dossiers de recrutement : tirage serveur, débit du Prestige, ajout à l'effectif.
+-- Recrutement par packs (Config/RecruitPacks) : tout est décidé ici, le client n'envoie que « pack + nombre ».
+-- • Paiement en Notoriété (★), ou en Robux par un produit du pack (ProcessReceipt, MonetizationService).
+-- • Garantie par pack comptée et sauvegardée (data.packPity) ; ×5 avec une recrue de rareté minimale garantie.
+-- • Le joueur doit être au pôle Invocation du hub (distance revalidée) ; packs verrouillés par palier / date.
 
 local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")
@@ -10,7 +13,8 @@ local Config = Shared:WaitForChild("Config")
 local Rarities = require(Config:WaitForChild("Rarities"))
 local PlayerCatalog = require(Config:WaitForChild("PlayerCatalog"))
 local Monetization = require(Config:WaitForChild("Monetization"))
-local Recruitment = require(Shared:WaitForChild("Recruitment"))
+local Notoriety = require(Config:WaitForChild("Notoriety"))
+local RecruitPacks = require(Config:WaitForChild("RecruitPacks"))
 local RarityRoll = require(Shared:WaitForChild("Util"):WaitForChild("RarityRoll"))
 
 local PlayerData = require(script.Parent.PlayerData)
@@ -18,27 +22,25 @@ local Remotes = require(script.Parent.Remotes)
 local CoachService = require(script.Parent.CoachService)
 local SquadService = require(script.Parent.SquadService)
 local Analytics = require(script.Parent.Analytics)
+local StationCheck = require(script.Parent.StationCheck)
 
 local COOLDOWN = 1.0
+local STATION_MARGIN = 12 -- studs au-delà de la zone du pôle (latence, déplacement)
+
+type Rarity = Rarities.Rarity
 
 local rng = Random.new()
 local lastAt: { [Player]: number } = {}
 local recruitable = PlayerCatalog.recruitable()
 
-RarityRoll.validatePool(
-	recruitable,
-	function(def)
-		return def.rarity
-	end,
-	(function()
-		local rates = {}
-		for _, rarity in Rarities.ORDER do
-			rates[rarity] = Rarities.INFO[rarity].standardRate
-		end
-		return rates
-	end)(),
-	"Recrutement"
-)
+-- Chaque pack doit pouvoir tirer chacune de ses raretés.
+for _, pack in RecruitPacks.LIST do
+	if not pack.soon then
+		RarityRoll.validatePool(recruitable, function(def)
+			return def.rarity
+		end, pack.rates, "Pack " .. pack.id)
+	end
+end
 
 local RecruitService = {}
 
@@ -71,17 +73,122 @@ local function grantStarters(data: PlayerData.Data)
 	data.starterGranted = true
 end
 
-local function pullOne(data: PlayerData.Data)
-	local maxRarity = Recruitment.maxRarityFor(data.notorietyLifetime)
-	local rates = Recruitment.effectiveRates(maxRarity)
-	local rarity, counter = RarityRoll.roll(rates, rng, data.recruitPity, Recruitment.pityFor(maxRarity))
-	data.recruitPity = counter
-	local def = RarityRoll.pickItem(recruitable, function(d)
-		return d.rarity
-	end, rarity, rng)
-	local owned = newOwned(def.id)
-	table.insert(data.roster, owned)
-	return { uid = owned.uid, playerId = def.id, rarity = def.rarity }
+local function tierRank(id: string): number
+	for i, tier in Notoriety.TIERS do
+		if tier.id == id then
+			return i
+		end
+	end
+	return math.huge
+end
+
+local function tierUnlocked(data: PlayerData.Data, pack: RecruitPacks.Pack): boolean
+	if not pack.requiredTier then
+		return true
+	end
+	local current = Notoriety.getTier(data.notorietyLifetime)
+	return tierRank(current.id) >= tierRank(pack.requiredTier)
+end
+
+-- Le joueur est-il au pôle Invocation ? (le serveur revalide toujours la distance)
+local function atInvocation(player: Player): boolean
+	return StationCheck.at(player, "invocation", STATION_MARGIN)
+end
+
+-- Tire `count` recrues du pack et les ajoute à l'effectif (garanties comprises).
+local function pull(data: PlayerData.Data, pack: RecruitPacks.Pack, count: number): { any }
+	local counter = data.packPity[pack.id] or 0
+	local rarities: { Rarity } = {}
+	for _ = 1, count do
+		local rarity, nextCounter = RarityRoll.roll(pack.rates :: any, rng, counter, pack.pity)
+		counter = nextCounter
+		table.insert(rarities, rarity)
+	end
+	-- ×5 : au moins une recrue de la rareté garantie, sinon la dernière est retirée au-dessus du seuil.
+	if count > 1 then
+		local met = false
+		for _, rarity in rarities do
+			if RarityRoll.isAtLeast(rarity, pack.multiGuarantee) then
+				met = true
+			end
+		end
+		if not met then
+			local upgraded = RarityRoll.rollAtLeast(pack.rates :: any, rng, pack.multiGuarantee)
+			rarities[#rarities] = upgraded
+			if RarityRoll.isAtLeast(upgraded, pack.pity.minRarity) then
+				counter = 0
+			end
+		end
+	end
+	data.packPity[pack.id] = counter
+
+	local results = {}
+	for _, rarity in rarities do
+		local def = RarityRoll.pickItem(recruitable, function(d)
+			return d.rarity
+		end, rarity, rng)
+		local owned = newOwned(def.id)
+		table.insert(data.roster, owned)
+		table.insert(results, { uid = owned.uid, playerId = def.id, rarity = def.rarity })
+	end
+	return results
+end
+
+local function validate(
+	player: Player,
+	packId: unknown,
+	count: unknown
+): (RecruitPacks.Pack?, number, string?)
+	local pack = RecruitPacks.get(packId)
+	if not pack or (count ~= 1 and count ~= RecruitPacks.MULTI_COUNT) then
+		return nil, 0, "invalid"
+	end
+	local amount = count :: number
+	local data = PlayerData.get(player)
+	if not data then
+		return nil, 0, "not_loaded"
+	end
+	if not RecruitPacks.isOpen(pack, os.time()) then
+		return nil, 0, "pack_closed"
+	end
+	if not tierUnlocked(data, pack) then
+		return nil, 0, "pack_locked"
+	end
+	if not atInvocation(player) then
+		return nil, 0, "not_at_station"
+	end
+	if #data.roster + amount > rosterCapacity(player) then
+		return nil, 0, "roster_full"
+	end
+	return pack, amount, nil
+end
+
+-- Achat Robux validé (MonetizationService) : accorde le tirage sans coût, envoie les recrues au client.
+function RecruitService.grantPurchase(player: Player, productKey: string): boolean
+	local data = PlayerData.get(player)
+	if not data then
+		return false
+	end
+	for _, pack in RecruitPacks.LIST do
+		for kind, key in pack.robux do
+			if key == productKey then
+				-- Mêmes garde-fous que l'achat en Notoriété (jamais de tirage payant hors règles).
+				if not RecruitPacks.isOpen(pack, os.time()) or not tierUnlocked(data, pack) then
+					return false
+				end
+				local amount = if kind == "multi" then RecruitPacks.MULTI_COUNT else 1
+				if #data.roster + amount > rosterCapacity(player) then
+					return false
+				end
+				local results = pull(data, pack, amount)
+				SquadService.refresh(data)
+				CoachService.push(player)
+				Remotes.RecruitGranted:FireClient(player, { packId = pack.id, results = results })
+				return true
+			end
+		end
+	end
+	return false
 end
 
 function RecruitService.start()
@@ -106,41 +213,34 @@ function RecruitService.start()
 		return list
 	end
 
-	Remotes.Recruit.OnServerInvoke = function(player: Player, count: unknown)
-		if count ~= 1 and count ~= Recruitment.MULTI_COUNT then
-			return { ok = false, error = "invalid" }
-		end
-		local amount = count :: number
-
+	Remotes.Recruit.OnServerInvoke = function(player: Player, packId: unknown, count: unknown)
 		local now = os.clock()
 		if now - (lastAt[player] or 0) < COOLDOWN then
 			return { ok = false, error = "cooldown" }
 		end
 		lastAt[player] = now
 
-		local data = PlayerData.get(player)
-		if not data then
-			return { ok = false, error = "not_loaded" }
+		local pack, amount, err = validate(player, packId, count)
+		if not pack then
+			return { ok = false, error = err }
 		end
-
-		local cost = if amount == 1 then Recruitment.COST_SINGLE else Recruitment.COST_MULTI
-		if data.prestige < cost then
-			return { ok = false, error = "no_prestige" }
+		local data = PlayerData.get(player) :: PlayerData.Data
+		local cost = if amount == 1 then pack.cost.single else pack.cost.multi
+		if data.notoriety < cost then
+			return { ok = false, error = "no_notoriety" }
 		end
-		if #data.roster + amount > rosterCapacity(player) then
-			return { ok = false, error = "roster_full" }
-		end
-
-		data.prestige -= cost
-		Analytics.currencySpent(player, "Prestige", cost, data.prestige, ("Recruit_x%d"):format(amount))
-		local results = {}
-		for _ = 1, amount do
-			table.insert(results, pullOne(data))
-		end
+		data.notoriety -= cost
+		Analytics.currencySpent(
+			player,
+			"Notoriety",
+			cost,
+			data.notoriety,
+			("Recruit_%s_x%d"):format(pack.id, amount)
+		)
+		local results = pull(data, pack, amount)
 		SquadService.refresh(data) -- les recrues comblent les places vides des compositions
-
 		CoachService.push(player)
-		return { ok = true, results = results }
+		return { ok = true, packId = pack.id, results = results }
 	end
 
 	Players.PlayerRemoving:Connect(function(player)

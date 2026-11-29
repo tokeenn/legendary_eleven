@@ -1,8 +1,9 @@
 --!strict
 -- Raretés (joueurs, écoles, noms de famille, équipements).
 -- Les taux sont affichés en jeu (obligation Roblox pour les objets aléatoires payants).
+-- Les taux par pack de recrutement sont dans Config/RecruitPacks ; « standardRate » reste le dossier de base.
 
-export type Rarity = "Common" | "Rare" | "Epic" | "Legendary" | "Mythic"
+export type Rarity = "Common" | "Rare" | "Epic" | "Legendary" | "Mythic" | "Secret"
 
 export type RarityInfo = {
 	displayName: string,
@@ -17,7 +18,7 @@ export type RarityInfo = {
 
 local Rarities = {}
 
-Rarities.ORDER = { "Common", "Rare", "Epic", "Legendary", "Mythic" } :: { Rarity }
+Rarities.ORDER = { "Common", "Rare", "Epic", "Legendary", "Mythic", "Secret" } :: { Rarity }
 
 Rarities.INFO = {
 	Common = {
@@ -54,6 +55,14 @@ Rarities.INFO = {
 		standardRate = 0, -- obtenu uniquement par événements / recrutement ciblé
 		growth = 1.6,
 		trainingCap = 130,
+	},
+	-- 6e rareté : uniquement dans le pack du Tournoi (Config/RecruitPacks). Or sur noir.
+	Secret = {
+		displayName = "Secret",
+		color = Color3.fromHex("FFC72C"),
+		standardRate = 0,
+		growth = 1.8,
+		trainingCap = 160,
 	},
 } :: { [Rarity]: RarityInfo }
 

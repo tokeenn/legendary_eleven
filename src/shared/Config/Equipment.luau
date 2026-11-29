@@ -32,6 +32,7 @@ Equipment.RARITY_BONUS = {
 	Epic = 10,
 	Legendary = 15,
 	Mythic = 22,
+	Secret = 30,
 } :: { [Rarities.Rarity]: number }
 
 -- Stats boostées par emplacement.

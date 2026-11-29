@@ -114,6 +114,19 @@ function AcademyMap.spawnCFrame(): CFrame?
 	return CFrame.lookAt(position, position + forward)
 end
 
+-- Bus de retour : une copie du bus d'équipe est garée derrière le joueur à l'arrivée.
+-- Le repère de montée est posé à `BUS_TRAVEL_BACK` studs derrière l'apparition : hors de la zone au
+-- débarquement, il faut faire quelques pas vers le bus pour rouvrir le menu.
+AcademyMap.BUS_TRAVEL_BACK = 9 -- studs
+
+function AcademyMap.busTravelCFrame(): CFrame?
+	local spawn = AcademyMap.spawnCFrame()
+	if not spawn then
+		return nil
+	end
+	return spawn * CFrame.new(0, 0, AcademyMap.BUS_TRAVEL_BACK)
+end
+
 -- Projecteur Blender → luminosité Roblox.
 function AcademyMap.brightness(light: AcademyData.Light): number
 	if light.kind == "Point" then

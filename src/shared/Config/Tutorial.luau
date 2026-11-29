@@ -58,7 +58,7 @@ Tutorial.STEPS = {
 	},
 	{
 		id = "victory",
-		text = "PREMIÈRE VICTOIRE ! Le Prestige gagné sert à recruter, la Notoriété fait grandir ta réputation. Le terrain est à toi !",
+		text = "PREMIÈRE VICTOIRE ! Le Prestige sert à la boutique et aux entraînements ; la Notoriété sert à recruter et fait grandir ta réputation. Le terrain est à toi !",
 		advance = "next",
 	},
 } :: { Step }

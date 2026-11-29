@@ -6,7 +6,7 @@
 -- converties en monde par Hub.toWorld à partir du repère calculé sur les pôles importés.
 
 export type Location = "Office" | "Field" | "Academy" | "Stadium"
-export type StationId = "invocation" | "tactics" | "cosmetics" | "match" | "training" | "academy" | "stadium"
+export type StationId = "invocation" | "tactics" | "cosmetics" | "match" | "training" | "bus"
 
 export type Station = {
 	id: StationId,
@@ -70,20 +70,6 @@ Hub.STATIONS = {
 		offset = Vector3.new(36, -26, 0),
 		color = Color3.fromHex("5FA394"),
 	},
-	{
-		id = "academy",
-		label = "ACADÉMIE D'ÉLITE",
-		action = "Visiter",
-		offset = Vector3.new(-36, -26, 0),
-		color = Color3.fromHex("2E4A7D"),
-	},
-	{
-		id = "stadium",
-		label = "STADE NATIONAL",
-		action = "Visiter",
-		offset = Vector3.new(-36, 26, 0),
-		color = Color3.fromRGB(212, 163, 59),
-	},
 } :: { Station }
 
 Hub.BY_ID = {} :: { [StationId]: Station }
@@ -91,7 +77,9 @@ for _, station in Hub.STATIONS do
 	Hub.BY_ID[station.id] = station
 end
 
-Hub.PROMPT_DISTANCE = 16 -- studs
+-- Zones des stations : y entrer déclenche l'action (plus de touche E).
+Hub.ZONE_RADIUS = 8 -- studs
+Hub.BUS_ZONE_RADIUS = 6 -- studs, devant la porte du bus
 
 -- Lampadaires de la place (build_hub.py : un emplacement sur deux du pourtour, hors allée d'entrée).
 Hub.LAMPS = {} :: { Vector3 }
@@ -138,17 +126,17 @@ function Hub.center(): Vector3?
 	return if frame then frame.Position else nil
 end
 
-Hub.ARRIVAL_BACK = 14 -- studs au sud du socle d'apparition (hors du cristal), face au nord
+Hub.BUS_POINT = "Bus_TravelPoint" -- repère devant la porte du bus (bouton « Monter dans le bus »)
 
--- Arrivée au terrain : devant le socle d'apparition au centre de la place, face au nord (Invocation).
+-- Arrivée au terrain : devant la porte du bus garé au centre de la place, dos au bus (face à l'allée).
 function Hub.arrivalCFrame(): CFrame?
 	local frame = Hub.frame()
 	local marker = Hub.part(Hub.SPAWN_MARKER)
 	if not frame or not marker then
 		return nil
 	end
-	local position = marker.Position + frame.ZVector * Hub.ARRIVAL_BACK + Vector3.new(0, 3, 0)
-	return CFrame.lookAt(position, position - frame.ZVector)
+	local position = marker.Position + Vector3.new(0, 3, 0)
+	return CFrame.lookAt(position, position + frame.ZVector)
 end
 
 return Hub

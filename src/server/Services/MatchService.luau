@@ -25,10 +25,13 @@ local PlayerData = require(script.Parent.PlayerData)
 local Remotes = require(script.Parent.Remotes)
 local CoachService = require(script.Parent.CoachService)
 local Analytics = require(script.Parent.Analytics)
+local StationCheck = require(script.Parent.StationCheck)
 
 type Kind = Techniques.Kind
 type Side = "home" | "away"
 type Command = QuickMatch.Command
+
+local STATION_MARGIN = 12 -- studs au-delà de la zone du pôle (latence, déplacement)
 
 type Member = {
 	playerId: string,
@@ -473,6 +476,11 @@ function MatchService.start()
 		local data = PlayerData.get(player)
 		if not data then
 			return { ok = false, error = "not_loaded" }
+		end
+		-- Le serveur revalide toujours la présence à la station (Match amical ou Entraînement).
+		local station = if mode == "training" then "training" else "match"
+		if not StationCheck.at(player, station, STATION_MARGIN) then
+			return { ok = false, error = "not_at_station" }
 		end
 		local home = homeTeam(data)
 		if not home then

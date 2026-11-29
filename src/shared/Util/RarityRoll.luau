@@ -80,6 +80,11 @@ function RarityRoll.roll(
 	return rarity, counter
 end
 
+-- Tire une rareté d'au moins `minimum` (garantie d'un ×5), selon les mêmes taux relatifs.
+function RarityRoll.rollAtLeast(rates: RateTable, rng: Random, minimum: Rarity): Rarity
+	return weightedPick(rates, rng, minimum)
+end
+
 -- Choisit uniformément un élément de la rareté donnée.
 function RarityRoll.pickItem<T>(items: { T }, getRarity: (T) -> Rarity, rarity: Rarity, rng: Random): T
 	local candidates = {}

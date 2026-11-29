@@ -223,7 +223,7 @@ function Tutorial.mount(playerGui: PlayerGui, options: Options): Controller
 	markerArrow.TextStrokeTransparency = 0
 	markerArrow.Parent = marker
 
-	local ARRIVED = 14 -- studs : assez près pour le bouton d'interaction
+	local ARRIVED = 10 -- studs : le joueur est dans la zone de la station
 
 	local function setWorldGuide(station: BasePart?, label: string?)
 		local character = player.Character
@@ -249,8 +249,8 @@ function Tutorial.mount(playerGui: PlayerGui, options: Options): Controller
 			local station = if stationId and options.resolveStation
 				then options.resolveStation(stationId)
 				else nil
-			local prompt = if station then station:FindFirstChildWhichIsA("ProximityPrompt") else nil
-			setWorldGuide(station, if prompt then string.upper(prompt.ObjectText) else nil)
+			local label = if station then station:GetAttribute("StationLabel") else nil
+			setWorldGuide(station, if type(label) == "string" then label else nil)
 			task.wait(GUIDE_REFRESH)
 		end
 	end)

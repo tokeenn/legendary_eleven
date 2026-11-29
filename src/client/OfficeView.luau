@@ -78,6 +78,22 @@ function OfficeView.start()
 		return offices:FindFirstChild(name) :: Model?
 	end
 
+	-- Pions de la table tactique (boucle de 12 s), animés côté client.
+	local pawns: { BasePart } = {}
+	local pawnBase: { [BasePart]: CFrame } = {}
+	local function collectPawns(model: Model)
+		for _, descendant in model:GetDescendants() do
+			if
+				descendant:IsA("BasePart")
+				and string.find(descendant.Name, "^TacticPawn")
+				and pawnBase[descendant] == nil
+			then
+				table.insert(pawns, descendant)
+				pawnBase[descendant] = descendant.CFrame
+			end
+		end
+	end
+
 	-- Au bureau, la caméra par défaut reprend la main après une réapparition : on la refixe à chaque image.
 	RunService:BindToRenderStep("OfficeCamera", Enum.RenderPriority.Camera.Value + 1, function()
 		if not inOffice() then
@@ -98,6 +114,17 @@ function OfficeView.start()
 		local fov = office:GetAttribute("FieldOfView")
 		if type(fov) == "number" then
 			camera.FieldOfView = fov
+		end
+
+		-- Pions tactiques : petits cercles lents autour de leur position de repos.
+		collectPawns(office)
+		local t = os.clock()
+		for i, pawn in pawns do
+			local base = pawnBase[pawn]
+			if base and pawn.Parent then
+				local angle = 2 * math.pi * (t / 12) + i * 0.7
+				pawn.CFrame = base * CFrame.new(0.45 * math.cos(angle), 0, 0.45 * math.sin(angle))
+			end
 		end
 	end)
 
