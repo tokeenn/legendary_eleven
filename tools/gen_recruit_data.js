@@ -16,6 +16,12 @@ if (!input || !markersPath) {
 const data = JSON.parse(fs.readFileSync(input, "utf8"));
 const markers = JSON.parse(fs.readFileSync(markersPath, "utf8"));
 const STEP = 2;
+
+// Repères ajoutés par le jeu (absents des marqueurs Blender) : séquence Secret, § 6.6 de
+// docs/design/PROMPTS_BLENDER_RECRUTEMENT.md (glitch de l'écran 36 → 45, éclair qui frappe la pelouse à 75).
+const EXTRA_MARKERS = {
+	Normal_Secret: { Glitch: 36, Strike: 75 },
+};
 const r = (v, n = 4) => Math.round(v * 10 ** n) / 10 ** n;
 
 // m = 3 × 4 (rotation + translation) Blender → (position, quaternion) dans le repère scène.
@@ -85,7 +91,8 @@ L.push("RecruitData.SHOTS = {");
 for (const key of Object.keys(data.cameras)) {
 	const info = markers["Cam_" + key];
 	if (!info) continue;
-	const m = Object.entries(info.markers)
+	const all = Object.assign({}, info.markers, EXTRA_MARKERS[key] || {});
+	const m = Object.entries(all)
 		.map(([k, v]) => `${k} = ${v}`)
 		.join(", ");
 	L.push(`\t${key} = { frames = ${info.frames}, celebrate = ${info.celebrate ? info.celebrate.start_frame : 0}, markers = { ${m} } },`);
@@ -112,6 +119,19 @@ L.push("RecruitData.FIREWORKS = {");
 for (const p of [[-92.19, -50, 37.38], [92.19, -50, 37.38], [92.19, 50, 37.38], [-92.19, 50, 37.38]]) L.push(`\t${scenePoint(p)},`);
 L.push("} :: { Vector3 }");
 L.push(`RecruitData.SCREEN_HEIGHT = { start = ${pts.ScreenCube_bottom_start_z}, finish = ${pts.ScreenCube_bottom_end_z} }`);
+L.push("");
+// Défilé ×5 (BLD-001) : places de la ligne (1 = moins rare, à gauche vu de la caméra), lueur de la porte du tunnel.
+const multi = markers.Multi;
+if (multi) {
+	L.push("-- Défilé ×5 : places de la ligne (1 = moins rare, à gauche vu de la caméra) et lueur de la porte du tunnel.");
+	L.push("RecruitData.MULTI = {");
+	L.push("	slots = {");
+	for (let i = 1; i <= 5; i++) L.push(`		${scenePoint(multi.slots["Multi_Slot_" + i])},`);
+	L.push("	},");
+	L.push(`	walkSlot = 3, -- la marche Walk_Multi et le plan Multi_Walk cadrent la place 3`);
+	L.push(`	doorGlow = ${scenePoint(multi.door_glow)},`);
+	L.push("} :: { slots: { Vector3 }, walkSlot: number, doorGlow: Vector3 }");
+}
 L.push("");
 L.push("RecruitData.CAMERAS = {");
 for (const [key, frames] of Object.entries(data.cameras)) {

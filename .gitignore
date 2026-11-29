@@ -9,6 +9,7 @@ sourcemap.json
 # Documents de référence : gardés en local, jamais publiés (seul le code va sur GitHub)
 docs/
 CLAUDE.md
+AI_COORDINATION.md
 
 # Builds et sorties temporaires
 build/

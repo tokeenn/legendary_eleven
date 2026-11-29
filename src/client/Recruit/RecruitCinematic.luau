@@ -8,6 +8,7 @@
 -- Tout est local au joueur ; la scène reste affichée derrière la fiche jusqu'à `finish()`.
 
 local Players = game:GetService("Players")
+local Lighting = game:GetService("Lighting")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local StarterGui = game:GetService("StarterGui")
@@ -16,6 +17,7 @@ local TweenService = game:GetService("TweenService")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local RecruitData = require(Shared:WaitForChild("Recruit"):WaitForChild("RecruitData"))
 local StadiumMap = require(Shared:WaitForChild("Stadium"):WaitForChild("StadiumMap"))
+local StadiumData = require(Shared:WaitForChild("Stadium"):WaitForChild("StadiumData"))
 local Config = Shared:WaitForChild("Config")
 local Rarities = require(Config:WaitForChild("Rarities"))
 local Countries = require(Config:WaitForChild("Countries"))
@@ -60,6 +62,42 @@ local NIGHT = {
 	BLOOM = { Intensity = 0.6, Size = 28, Threshold = 1.4 },
 }
 
+-- Intensité des effets par rareté (comme `apply_rarity` dans recrutement/ambiance.py).
+-- door = lueur de la porte du tunnel · sweep = faisceaux mobiles · mist = brume ajoutée ·
+-- bloom = multiplicateur du Bloom · phones = densité des téléphones du public.
+local RARITY_FX = {
+	Common = { door = 0.5, sweep = 0.5, mist = 0.00, bloom = 0.55, phones = 2 },
+	Rare = { door = 0.8, sweep = 0.75, mist = 0.02, bloom = 0.65, phones = 3 },
+	Epic = { door = 1.1, sweep = 1.0, mist = 0.04, bloom = 0.75, phones = 4 },
+	Legendary = { door = 1.5, sweep = 1.3, mist = 0.06, bloom = 0.9, phones = 5 },
+	Mythic = { door = 1.9, sweep = 1.6, mist = 0.08, bloom = 1.05, phones = 6 },
+	Secret = { door = 2.3, sweep = 1.9, mist = 0.1, bloom = 1.2, phones = 7 },
+} :: { [string]: { door: number, sweep: number, mist: number, bloom: number, phones: number } }
+
+-- Bouche du tunnel : 8 m × 4 m, cadre néon à 4,2 m (assets/blender/stade/build_stade.py, l. 314-325).
+-- Dimensions en mètres, repère scène ; la pièce est légèrement en retrait dans l'ouverture, face au terrain (+Z).
+local TUNNEL_DOOR = {
+	width = 7.8,
+	height = 3.9,
+	depth = 0.3,
+	offset = Vector3.new(0, 1.95, -0.3),
+}
+
+-- Séquence Secret (docs/design/PROMPTS_BLENDER_RECRUTEMENT.md § 6.6) : fausse piste Mythique (rouge),
+-- glitch, coupure, éclair sur le rond central, puis noir et or. Valeurs regroupées pour être retouchées facilement.
+local SECRET_FX = {
+	gold = Color3.fromHex("FFB81F"),
+	fakeMythic = Color3.fromHex("C8312B"),
+	glitch = { blackChance = 0.3, jitter = 16, contrast = 1.8, saturation = 2.4 },
+	strike = {
+		at = Vector3.new(6, 0, 10), -- mètres, repère scène (rond central)
+		segments = 8,
+		height = 34, -- mètres
+		duration = 0.28, -- s
+		shake = 1.4,
+	},
+}
+
 local seen: { [string]: number } = {}
 
 local function setCoreGui(enabled: boolean)
@@ -88,7 +126,7 @@ local function localPart(name: string, size: Vector3, cframe: CFrame, parent: In
 	return part
 end
 
-local function surfaceText(part: BasePart, face: Enum.NormalId, text: string, tint: Color3)
+local function surfaceText(part: BasePart, face: Enum.NormalId, text: string, tint: Color3): TextLabel
 	local gui = Instance.new("SurfaceGui")
 	gui.Face = face
 	gui.LightInfluence = 0
@@ -106,6 +144,7 @@ local function surfaceText(part: BasePart, face: Enum.NormalId, text: string, ti
 	label.TextStrokeColor3 = color.ink
 	label.TextStrokeTransparency = 0.3
 	label.Parent = gui
+	return label
 end
 
 -- Mannequin R6 (proportions du mannequin Blender) : pièces locales recalées sur les os.
@@ -159,6 +198,7 @@ function RecruitCinematic.play(playerGui: PlayerGui, playerId: string): (boolean
 		return false, function() end
 	end
 	local rarity: Rarities.Rarity = def.rarity
+	local fx = RARITY_FX[rarity] or RARITY_FX.Common
 	local version = if (seen[rarity] or 0) >= 1 then "Fast" else "Normal"
 	seen[rarity] = (seen[rarity] or 0) + 1
 	local key = version .. "_" .. rarity
@@ -170,6 +210,9 @@ function RecruitCinematic.play(playerGui: PlayerGui, playerId: string): (boolean
 	local origin, scale = frame.origin, frame.scale
 	local ink = Theme.rarityInk(rarity)
 	local markers = shot.markers
+	-- Secret Normal : fausse piste Mythique (rouge) avant le glitch ; or après l'éclair.
+	local secretStory = rarity == "Secret" and version == "Normal"
+	local accent: Color3 = if secretStory then SECRET_FX.fakeMythic else ink
 
 	-- ─── Décor local ───────────────────────────────────────────────────────
 	local folder = Instance.new("Folder")
@@ -236,7 +279,7 @@ function RecruitCinematic.play(playerGui: PlayerGui, playerId: string): (boolean
 		folder
 	)
 	decal.Transparency = 1
-	surfaceText(decal, Enum.NormalId.Top, ROLE_CODE[def.role] or "", ink)
+	local decalLabel = surfaceText(decal, Enum.NormalId.Top, ROLE_CODE[def.role] or "", accent)
 	local decalGui = decal:FindFirstChildWhichIsA("SurfaceGui") :: SurfaceGui
 	decalGui.Enabled = false
 
@@ -301,7 +344,7 @@ function RecruitCinematic.play(playerGui: PlayerGui, playerId: string): (boolean
 		table.insert(
 			fireworks,
 			emitterAt(toWorld(p), {
-				Color = ColorSequence.new(ink, color.white),
+				Color = ColorSequence.new(accent, color.white),
 				LightEmission = 1,
 				Lifetime = NumberRange.new(1.2, 1.8),
 				Speed = NumberRange.new(30, 45),
@@ -331,10 +374,230 @@ function RecruitCinematic.play(playerGui: PlayerGui, playerId: string): (boolean
 	local rimHolder = localPart("Rim", Vector3.one, CFrame.new(reveal + Vector3.new(0, 8, -14)), folder)
 	rimHolder.Transparency = 1
 	local rim = Instance.new("PointLight")
-	rim.Color = ink
+	rim.Color = accent
 	rim.Range = 18
 	rim.Brightness = 0
 	rim.Parent = rimHolder
+
+	-- ─── Effets d'ambiance par rareté (Suite § 1.1 à 1.4 et 1.6) ───────────
+	local function attach(parent: BasePart, position: Vector3?): Attachment
+		local a = Instance.new("Attachment")
+		if position then
+			a.Position = position
+		end
+		a.Parent = parent
+		return a
+	end
+
+	-- 1. Porte du tunnel : pièce Neon + SurfaceLight + Beam de lumière vers la pelouse.
+	local doorAt = toWorld(RecruitData.POINTS.TunnelExit + TUNNEL_DOOR.offset)
+	local doorPart = localPart(
+		"TunnelDoor",
+		Vector3.new(TUNNEL_DOOR.width * scale, TUNNEL_DOOR.height * scale, TUNNEL_DOOR.depth * scale),
+		CFrame.lookAt(doorAt, doorAt + Vector3.new(0, 0, 1)),
+		folder
+	)
+	doorPart.Material = Enum.Material.Neon
+	doorPart.Color = accent
+	doorPart.Transparency = 1
+	local doorLight = Instance.new("SurfaceLight")
+	doorLight.Face = Enum.NormalId.Front
+	doorLight.Angle = 120
+	doorLight.Range = 60
+	doorLight.Brightness = 0
+	doorLight.Color = accent
+	doorLight.Parent = doorPart
+	local doorTarget =
+		localPart("TunnelBeamTarget", Vector3.one, CFrame.new(reveal + Vector3.new(0, 2, 0)), folder)
+	doorTarget.Transparency = 1
+	local doorBeam = Instance.new("Beam")
+	doorBeam.Attachment0 = attach(doorPart)
+	doorBeam.Attachment1 = attach(doorTarget)
+	doorBeam.Color = ColorSequence.new(accent)
+	doorBeam.LightEmission = 1
+	doorBeam.FaceCamera = true
+	doorBeam.Width0 = 2
+	doorBeam.Width1 = 10 * fx.door
+	doorBeam.Transparency = NumberSequence.new(1, 1)
+	doorBeam.Enabled = false
+	doorBeam.Parent = doorPart
+
+	-- 2. Faisceaux mobiles des projecteurs du toit (Beam + SpotLight qui pivotent).
+	type Sweep = {
+		target: Part,
+		lightPart: Part,
+		beam: Beam,
+		spot: SpotLight,
+		position: Vector3,
+		direction: Vector3,
+		phase: number,
+	}
+	local sweeps: { Sweep } = {}
+	for i, flood in StadiumData.FLOODS do
+		if i > 8 then
+			break
+		end
+		local position = StadiumMap.toWorld(frame, flood.position)
+		local direction = StadiumMap.direction(flood.direction)
+		local originPart = localPart(("SweepOrigin%d"):format(i), Vector3.one, CFrame.new(position), folder)
+		originPart.Transparency = 1
+		local targetPart =
+			localPart(("SweepTarget%d"):format(i), Vector3.one, CFrame.new(position + direction * 70), folder)
+		targetPart.Transparency = 1
+		local beam = Instance.new("Beam")
+		beam.Attachment0 = attach(originPart)
+		beam.Attachment1 = attach(targetPart)
+		beam.Color = ColorSequence.new(color.white)
+		beam.LightEmission = 1
+		beam.FaceCamera = true
+		beam.Width0 = 1.5
+		beam.Width1 = 6
+		beam.Transparency = NumberSequence.new(0.55, 1)
+		beam.Parent = originPart
+		local lightPart = localPart(
+			("SweepLight%d"):format(i),
+			Vector3.one,
+			CFrame.lookAt(position, position + direction * 40),
+			folder
+		)
+		lightPart.Transparency = 1
+		local spot = Instance.new("SpotLight")
+		spot.Face = Enum.NormalId.Front
+		spot.Angle = 22
+		spot.Range = 60
+		spot.Brightness = 0
+		spot.Color = color.white
+		spot.Parent = lightPart
+		table.insert(sweeps, {
+			target = targetPart,
+			lightPart = lightPart,
+			beam = beam,
+			spot = spot,
+			position = position,
+			direction = direction,
+			phase = i * 0.9,
+		})
+	end
+
+	-- 3. Rayons de lumière dans la brume, sous les projecteurs.
+	type MistRay = { target: Part, beam: Beam }
+	local mistRays: { MistRay } = {}
+	for i, flood in StadiumData.FLOODS do
+		if i > 6 then
+			break
+		end
+		local position = StadiumMap.toWorld(frame, flood.position)
+		local aim = reveal + Vector3.new((i - 3.5) * 12 * scale, 0, 40 * scale)
+		local originPart = localPart(("MistOrigin%d"):format(i), Vector3.one, CFrame.new(position), folder)
+		originPart.Transparency = 1
+		local targetPart = localPart(("MistTarget%d"):format(i), Vector3.one, CFrame.new(aim), folder)
+		targetPart.Transparency = 1
+		local beam = Instance.new("Beam")
+		beam.Attachment0 = attach(originPart)
+		beam.Attachment1 = attach(targetPart)
+		beam.Color = ColorSequence.new(Color3.fromRGB(210, 220, 255))
+		beam.LightEmission = 0.7
+		beam.FaceCamera = true
+		beam.Texture = "rbxasset://textures/particles/smoke_main.dds"
+		beam.TextureLength = 8
+		beam.TextureSpeed = 0.4
+		beam.Width0 = 8
+		beam.Width1 = 26
+		beam.Transparency = NumberSequence.new(0.85, 1)
+		beam.Parent = originPart
+		table.insert(mistRays, { target = targetPart, beam = beam })
+	end
+
+	-- 4. Faisceaux du poste : deux projecteurs qui éclairent le code sur la pelouse.
+	local postSpots: { SpotLight } = {}
+	for _, dx in { -6, 6 } do
+		local holder = localPart(
+			"PostLight",
+			Vector3.one,
+			CFrame.lookAt(decalAt + Vector3.new(dx * scale, 16 * scale, 0), decalAt),
+			folder
+		)
+		holder.Transparency = 1
+		local spot = Instance.new("SpotLight")
+		spot.Face = Enum.NormalId.Front
+		spot.Angle = 35
+		spot.Range = 50
+		spot.Brightness = 0
+		spot.Color = accent
+		spot.Parent = holder
+		table.insert(postSpots, spot)
+	end
+
+	-- 5. Éclair Secret : zigzag de pièces Neon au-dessus du rond central (affiché au marqueur Strike).
+	local boltParts: { Part } = {}
+	local strikeAt = toWorld(SECRET_FX.strike.at)
+	local boltHolder = localPart("BoltHolder", Vector3.one, CFrame.new(strikeAt), folder)
+	boltHolder.Transparency = 1
+	local boltLight = Instance.new("PointLight")
+	boltLight.Color = SECRET_FX.gold
+	boltLight.Range = 60
+	boltLight.Brightness = 0
+	boltLight.Parent = boltHolder
+	if secretStory then
+		local rng = Random.new(os.time())
+		local previous = strikeAt + Vector3.new(0, SECRET_FX.strike.height * scale, 0)
+		for i = 1, SECRET_FX.strike.segments do
+			local t = i / SECRET_FX.strike.segments
+			local nextPoint = strikeAt
+				+ Vector3.new(
+					rng:NextNumber(-1, 1) * 3,
+					(1 - t) * SECRET_FX.strike.height * scale,
+					rng:NextNumber(-1, 1) * 3
+				)
+			local mid = (previous + nextPoint) / 2
+			local bolt = localPart(
+				("Bolt%d"):format(i),
+				Vector3.new(0.35, 0.35, math.max(0.1, (nextPoint - previous).Magnitude)),
+				CFrame.lookAt(mid, nextPoint),
+				folder
+			)
+			bolt.Material = Enum.Material.Neon
+			bolt.Color = SECRET_FX.gold
+			bolt.Transparency = 1
+			table.insert(boltParts, bolt)
+			previous = nextPoint
+		end
+	end
+
+	-- 4 bis. Téléphones du public : petites lueurs blanches qui scintillent.
+	local crowdEmitters: { ParticleEmitter } = {}
+	local crowd = map:FindFirstChild(StadiumMap.CROWD_FOLDER)
+	if crowd then
+		local parts: { BasePart } = {}
+		for _, descendant in crowd:GetDescendants() do
+			if descendant:IsA("BasePart") then
+				table.insert(parts, descendant)
+			end
+		end
+		local stride = math.max(1, math.floor(#parts / 10))
+		for i = 1, #parts, stride do
+			local emitter = Instance.new("ParticleEmitter")
+			emitter.Texture = "rbxasset://textures/particles/sparkles_main.dds"
+			emitter.Color = ColorSequence.new(Color3.new(1, 1, 1))
+			emitter.LightEmission = 1
+			emitter.Rate = fx.phones
+			emitter.Lifetime = NumberRange.new(0.4, 1.2)
+			emitter.Speed = NumberRange.new(0, 0.4)
+			emitter.SpreadAngle = Vector2.new(180, 180)
+			emitter.Size = NumberSequence.new(0.18)
+			emitter.Transparency = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, 0.2),
+				NumberSequenceKeypoint.new(1, 1),
+			})
+			emitter.Parent = parts[i]
+			table.insert(crowdEmitters, emitter)
+			if #crowdEmitters >= 10 then
+				break
+			end
+		end
+	end
+
+	-- 6. Étalonnage : appliqué juste après ZoneLighting.override (voir plus bas).
 
 	-- ─── Interface : bandes cinéma, légendes, PASSER, flash ────────────────
 	local gui = Instance.new("ScreenGui")
@@ -367,6 +630,15 @@ function RecruitCinematic.play(playerGui: PlayerGui, playerId: string): (boolean
 	caption.TextStrokeTransparency = 0.2
 	caption.TextStrokeColor3 = color.ink
 	caption.ZIndex = 9
+	local captionBase = caption.Position
+	-- Voile de « coupures » du glitch Secret (images noires aléatoires).
+	local glitchOverlay = Instance.new("Frame")
+	glitchOverlay.BorderSizePixel = 0
+	glitchOverlay.BackgroundColor3 = Color3.new(0, 0, 0)
+	glitchOverlay.BackgroundTransparency = 1
+	glitchOverlay.Size = UDim2.fromScale(1, 1)
+	glitchOverlay.ZIndex = 10
+	glitchOverlay.Parent = gui
 	local skipped = false
 	local skipSlot = Instance.new("Frame")
 	skipSlot.BackgroundTransparency = 1
@@ -403,13 +675,23 @@ function RecruitCinematic.play(playerGui: PlayerGui, playerId: string): (boolean
 	local restoreLighting, grade = ZoneLighting.override(NIGHT :: any)
 	grade.Contrast = 0.25
 	grade.Saturation = -0.2
+	grade.TintColor = accent:Lerp(color.white, 0.82)
+	-- 6. Étalonnage par rareté : Bloom et brume (restaurés par ZoneLighting en fin de cinématique).
+	local atmosphere = Lighting:FindFirstChildOfClass("Atmosphere") :: Atmosphere?
+	if atmosphere then
+		atmosphere.Density = NIGHT.ATMOSPHERE.Density + fx.mist
+	end
+	local bloomEffect = Lighting:FindFirstChildOfClass("BloomEffect") :: BloomEffect?
+	if bloomEffect then
+		bloomEffect.Intensity = NIGHT.BLOOM.Intensity * fx.bloom
+	end
 	local dof = Instance.new("DepthOfFieldEffect")
 	dof.FarIntensity = 0.35
 	dof.NearIntensity = 0
 	dof.InFocusRadius = 12
 	dof.Enabled = false
 	dof.Parent = game:GetService("Lighting")
-	setFloods(0.6, ink)
+	setFloods(0.6, accent)
 
 	-- ─── Lecture ───────────────────────────────────────────────────────────
 	local camera = workspace.CurrentCamera
@@ -420,6 +702,10 @@ function RecruitCinematic.play(playerGui: PlayerGui, playerId: string): (boolean
 	local done: { [string]: boolean } = {}
 	local cardReached = false
 	local started = os.clock()
+	local doorOn = false
+	local doorFrame = markers.Walkout or markers.Club or 0
+	local sweepLevel = 0
+	local shakeUntil = 0
 
 	local function at(name: string, frameNow: number): boolean
 		local f = markers[name]
@@ -428,6 +714,38 @@ function RecruitCinematic.play(playerGui: PlayerGui, playerId: string): (boolean
 		end
 		done[name] = true
 		return true
+	end
+
+	local function setSweeps(level: number)
+		sweepLevel = level
+	end
+
+	local function tintSweeps(tint: Color3)
+		for _, sweep in sweeps do
+			sweep.beam.Color = ColorSequence.new(tint)
+			sweep.spot.Color = tint
+		end
+		for _, ray in mistRays do
+			ray.beam.Color = ColorSequence.new(tint:Lerp(Color3.new(1, 1, 1), 0.4))
+		end
+	end
+
+	-- Change la couleur d'accent de toute la scène (Secret : rouge Mythique → or après l'éclair).
+	local function applyAccent(tint: Color3)
+		accent = tint
+		rim.Color = tint
+		doorPart.Color = tint
+		doorLight.Color = tint
+		doorBeam.Color = ColorSequence.new(tint)
+		decalLabel.TextColor3 = tint
+		for _, emitter in fireworks do
+			emitter.Color = ColorSequence.new(tint, color.white)
+		end
+		for _, spot in postSpots do
+			spot.Color = tint
+		end
+		tintSweeps(tint)
+		grade.TintColor = tint:Lerp(color.white, 0.82)
 	end
 
 	RunService:BindToRenderStep("RecruitCinematic", Enum.RenderPriority.Camera.Value + 3, function()
@@ -440,14 +758,64 @@ function RecruitCinematic.play(playerGui: PlayerGui, playerId: string): (boolean
 		camera.CameraType = Enum.CameraType.Scriptable
 		camera.CFrame = sampleCFrame(a, 1, origin, scale):Lerp(sampleCFrame(b, 1, origin, scale), alpha)
 		camera.FieldOfView = a[8] + (b[8] - a[8]) * alpha
+		-- Secousse (éclair Secret).
+		if os.clock() < shakeUntil then
+			local amp = SECRET_FX.strike.shake
+			camera.CFrame = camera.CFrame
+				* CFrame.new(math.random() * amp * 2 - amp, math.random() * amp * 2 - amp, 0)
+		end
+
+		-- Faisceaux mobiles : pivot lent, intensité selon la rareté et l'instant.
+		local now = os.clock()
+		for _, sweep in sweeps do
+			local angle = math.sin(now * 0.35 + sweep.phase) * 0.22
+			local direction = CFrame.Angles(0, angle, 0):VectorToWorldSpace(sweep.direction)
+			sweep.target.CFrame = CFrame.new(sweep.position + direction * 70)
+			sweep.lightPart.CFrame = CFrame.lookAt(sweep.position, sweep.position + direction * 40)
+			sweep.beam.Transparency = NumberSequence.new(0.55 + (1 - sweepLevel) * 0.45, 1)
+			sweep.spot.Brightness = 3 * fx.sweep * sweepLevel
+		end
+		for _, ray in mistRays do
+			ray.beam.Transparency = NumberSequence.new(0.85 + (1 - math.min(1, sweepLevel)) * 0.14, 1)
+		end
+
+		-- Porte du tunnel : s'allume à la couleur de la rareté juste avant la sortie.
+		if not doorOn and frameNow >= doorFrame - 15 then
+			doorOn = true
+			TweenService:Create(doorPart, TweenInfo.new(0.7), { Transparency = 0.22 }):Play()
+			TweenService:Create(doorLight, TweenInfo.new(0.7), { Brightness = 3 * fx.door }):Play()
+			doorBeam.Enabled = true
+			-- Beam.Transparency (NumberSequence) ne se tweene pas : valeur appliquée directement.
+			doorBeam.Transparency = NumberSequence.new(0.2, 1)
+		end
 
 		if at("Blackout", frameNow) then
 			setFloods(0)
+			setSweeps(0)
 			grade.Brightness = -0.5
+			-- Fin du glitch Secret : on remet l'image et l'étalonnage au propre.
+			glitchOverlay.BackgroundTransparency = 1
+			caption.Position = captionBase
+			caption.Rotation = 0
+			caption.TextTransparency = 0
+			grade.Contrast = 0.25
+			grade.Saturation = -0.2
 		end
 		if at("Ambience", frameNow) then
-			setFloods(0.8, ink)
+			setFloods(0.8, accent)
+			setSweeps(1)
 			grade.Brightness = 0
+		end
+		if at("Country_fake", frameNow) then
+			-- Fausse piste Secret : le stade laisse croire à un Mythique (tout en rouge).
+			setFloods(0.6, SECRET_FX.fakeMythic)
+			tifo.Size = Vector3.new(tifoWidth, 0.1, 0.4)
+			TweenService:Create(
+				tifo,
+				TweenInfo.new(1.2, Enum.EasingStyle.Quad),
+				{ Size = Vector3.new(tifoWidth, tifoHeight, 0.4) }
+			):Play()
+			say(if country then "PAYS · " .. country.displayName else "PAYS")
 		end
 		if at("Country", frameNow) then
 			tifo.Size = Vector3.new(tifoWidth, 0.1, 0.4)
@@ -457,14 +825,21 @@ function RecruitCinematic.play(playerGui: PlayerGui, playerId: string): (boolean
 				{ Size = Vector3.new(tifoWidth, tifoHeight, 0.4) }
 			):Play()
 			say(if country then "PAYS · " .. country.displayName else "PAYS")
+			setSweeps(1)
 		end
 		if at("Position", frameNow) then
-			setFloods(0.15, ink)
+			setFloods(0.15, accent)
+			setSweeps(0.15)
+			for _, spot in postSpots do
+				spot.Brightness = 2.2
+			end
 			decalGui.Enabled = true
 			say("POSTE · " .. (ROLE_CODE[def.role] or ""))
 		end
 		if at("Club", frameNow) then
-			setFloods(0.8, ink)
+			setFloods(0.8, accent)
+			setSweeps(1)
+			tintSweeps(accent)
 			for _, g in screen:GetChildren() do
 				if g:IsA("SurfaceGui") then
 					g.Enabled = true
@@ -485,10 +860,34 @@ function RecruitCinematic.play(playerGui: PlayerGui, playerId: string): (boolean
 		end
 		if at("Impact", frameNow) then
 			flashOnce(0.7)
+			setSweeps(1.6)
+		end
+		if at("Strike", frameNow) then
+			-- Éclair Secret : flash, zigzag Neon sur le rond central, secousse, puis noir et or.
+			flashOnce(0.95)
+			for _, bolt in boltParts do
+				bolt.Transparency = 0
+			end
+			boltLight.Brightness = 8
+			shakeUntil = os.clock() + SECRET_FX.strike.duration
+			applyAccent(SECRET_FX.gold)
+			setFloods(0.6, SECRET_FX.gold)
+			grade.Brightness = 0
+			task.delay(SECRET_FX.strike.duration, function()
+				for _, bolt in boltParts do
+					bolt.Transparency = 1
+				end
+				boltLight.Brightness = 0
+				flashOnce(0.25)
+			end)
 		end
 		if at("Walkout", frameNow) then
 			smoke.Enabled = true
-			setFloods(0.25, ink)
+			setFloods(0.25, accent)
+			setSweeps(0.35)
+			for _, spot in postSpots do
+				spot.Brightness = 0
+			end
 			caption.Text = ""
 		end
 		-- Marche du joueur depuis le début de sa célébration.
@@ -509,6 +908,10 @@ function RecruitCinematic.play(playerGui: PlayerGui, playerId: string): (boolean
 			keyLight.Brightness = 4
 			rim.Brightness = 3
 			setFloods(0.7)
+			setSweeps(0.8)
+			for _, spot in postSpots do
+				spot.Brightness = 0
+			end
 			flashOnce(0.35)
 			say(def.displayName)
 		end
@@ -520,6 +923,33 @@ function RecruitCinematic.play(playerGui: PlayerGui, playerId: string): (boolean
 		if at("Card", frameNow) then
 			cardReached = true
 			dof.Enabled = false
+			for _, emitter in crowdEmitters do
+				emitter.Enabled = false
+			end
+		end
+
+		-- Glitch Secret (frames Glitch → Blackout) : coupures noires, décalages, aberration au ColorCorrection.
+		local glitchStart = markers.Glitch
+		local glitchStop = markers.Blackout
+		if
+			secretStory
+			and glitchStart
+			and glitchStop
+			and frameNow >= glitchStart
+			and frameNow < glitchStop
+		then
+			glitchOverlay.BackgroundTransparency = if math.random() < SECRET_FX.glitch.blackChance
+				then 0
+				else 1
+			local jitter = SECRET_FX.glitch.jitter
+			caption.Position = captionBase
+				+ UDim2.fromOffset(math.random(-jitter, jitter), math.random(-jitter, jitter))
+			caption.Rotation = math.random(-30, 30) / 10
+			caption.TextTransparency = math.random() * 0.5
+			grade.Contrast = 0.25 + math.random() * SECRET_FX.glitch.contrast
+			grade.Saturation = -0.2 + math.random() * SECRET_FX.glitch.saturation
+			grade.Brightness = -0.1 + math.random() * 0.5
+			setFloods(math.random() * 0.9, SECRET_FX.fakeMythic)
 		end
 	end)
 
@@ -535,6 +965,15 @@ function RecruitCinematic.play(playerGui: PlayerGui, playerId: string): (boolean
 		rim.Brightness = 3
 		smoke.Enabled = false
 		decalGui.Enabled = true
+		doorPart.Transparency = 0.22
+		doorLight.Brightness = 3 * fx.door
+		doorBeam.Enabled = true
+		doorBeam.Transparency = NumberSequence.new(0.2, 1)
+		setSweeps(0.8)
+		if secretStory then
+			applyAccent(SECRET_FX.gold) -- passé pendant la fausse piste : on rend directement le noir et or
+		end
+		tintSweeps(accent)
 	end
 
 	local finished = false
@@ -553,6 +992,12 @@ function RecruitCinematic.play(playerGui: PlayerGui, playerId: string): (boolean
 			end
 			for _, h in hidden do
 				h.part.Transparency = h.transparency
+			end
+			-- Les émetteurs du public sont posés sur les tribunes (hors du dossier de scène).
+			for _, emitter in crowdEmitters do
+				if emitter.Parent then
+					emitter:Destroy()
+				end
 			end
 			folder:Destroy()
 			gui:Destroy()

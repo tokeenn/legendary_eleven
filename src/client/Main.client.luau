@@ -26,6 +26,7 @@ local StadiumFX = require(script.Parent:WaitForChild("StadiumFX"))
 local BusTravel = require(script.Parent:WaitForChild("BusTravel"))
 local StationZones = require(script.Parent:WaitForChild("StationZones"))
 local RecruitCinematic = require(script.Parent:WaitForChild("Recruit"):WaitForChild("RecruitCinematic"))
+local RecruitParade = require(script.Parent:WaitForChild("Recruit"):WaitForChild("RecruitParade"))
 local StadiumMap = require(Shared:WaitForChild("Stadium"):WaitForChild("StadiumMap"))
 local AcademyMap = require(Shared:WaitForChild("Academy"):WaitForChild("AcademyMap"))
 local UI = script.Parent:WaitForChild("UI")
@@ -193,7 +194,7 @@ dim.BorderSizePixel = 0
 dim.Visible = false
 dim.Parent = gui
 
-type Panel = { column: Frame, holder: Frame, card: Frame }
+type Panel = { column: Frame, holder: Frame, card: ScrollingFrame }
 
 local function makePanel(): Panel
 	local column = Instance.new("Frame")
@@ -211,9 +212,23 @@ local function makePanel(): Panel
 
 	local holder, card = C.paperCard(column)
 	C.clip(holder)
-	C.padding(card, 18, 22)
-	C.list(card, 8)
-	return { column = column, holder = holder, card = card }
+	-- Contenu défilant : la fiche Coach est plus haute que l'écran sur mobile / 720p.
+	card.AutomaticSize = Enum.AutomaticSize.None
+	card.Size = UDim2.fromOffset(PANEL_WIDTH, 470)
+	local scroll = Instance.new("ScrollingFrame")
+	scroll.Name = "Content"
+	scroll.BackgroundTransparency = 1
+	scroll.BorderSizePixel = 0
+	scroll.Size = UDim2.new(1, 0, 1, 0)
+	scroll.CanvasSize = UDim2.new()
+	scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	scroll.ScrollingDirection = Enum.ScrollingDirection.Y
+	scroll.ScrollBarThickness = 6
+	scroll.ScrollBarImageColor3 = color.goldDeep
+	scroll.Parent = card
+	C.padding(scroll, 18, 22)
+	C.list(scroll, 8)
+	return { column = column, holder = holder, card = scroll }
 end
 
 -- Bouton « X » de fermeture, en haut à droite de la fiche.
@@ -346,6 +361,40 @@ Theme.bindSchool(rollSchoolButton, "@Fill", "primary")
 Theme.bindSchool(rollSurnameButton, "@Fill", "primary")
 local pityNote = note(sheet, font.hand, 17, color.pencil)
 local identityRates = ratesBlock(sheet)
+
+-- ─── Accessibilité : réduire les animations (préférence côté client) ───────
+C.rule(sheet, nextOrder(), color.ink, 2)
+local motionRow = Instance.new("Frame")
+motionRow.BackgroundTransparency = 1
+motionRow.Size = UDim2.new(1, 0, 0, 50 + Theme.BUTTON_DEPTH)
+motionRow.LayoutOrder = nextOrder()
+motionRow.Parent = sheet
+local motionSlot = Instance.new("Frame")
+motionSlot.BackgroundTransparency = 1
+motionSlot.Size = UDim2.new(0.72, 0, 1, 0)
+motionSlot.Parent = motionRow
+local motionButton = C.button(motionSlot, "", color.pencil, 1)
+local function refreshMotionButton()
+	if Theme.reducedMotion then
+		motionButton.Text = "ANIMATIONS : RÉDUITES"
+	else
+		motionButton.Text = "RÉDUIRE LES ANIMATIONS"
+	end
+end
+refreshMotionButton()
+motionButton.Activated:Connect(function()
+	if not motionButton.Active then
+		return
+	end
+	Theme.setReducedMotion(not Theme.reducedMotion)
+	player:SetAttribute("ReducedMotion", Theme.reducedMotion)
+	refreshMotionButton()
+end)
+Theme.onReducedMotion(refreshMotionButton)
+local storedMotion = player:GetAttribute("ReducedMotion")
+if type(storedMotion) == "boolean" then
+	Theme.setReducedMotion(storedMotion)
+end
 
 -- ─── Dossier de tirage d'identité (superposé) ──────────────────────────────
 
@@ -887,7 +936,7 @@ playReveal = function(results: { any })
 	tutorial.setSuspended(true)
 	recruitMenu.setBusy(true)
 	render(profileState)
-	local ok, err = pcall(PackOpening.play, playerGui, results, RecruitCinematic.play)
+	local ok, err = pcall(PackOpening.play, playerGui, results, RecruitCinematic.play, RecruitParade.play)
 	if not ok then
 		warn("[PackOpening]", err)
 	end
