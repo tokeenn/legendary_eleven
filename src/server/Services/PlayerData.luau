@@ -14,6 +14,8 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ProfileStore = require(script.Parent.Parent.Vendor.ProfileStore)
 local MatchFormats =
 	require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"):WaitForChild("MatchFormats"))
+local Formations =
+	require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"):WaitForChild("Formations"))
 
 export type IdentityKind = "school" | "surname"
 
@@ -25,6 +27,9 @@ export type OwnedPlayer = {
 	trained: { [string]: number }, -- points d'entraînement par stat
 	techniqueUses: { [string]: number }, -- utilisations réussies (évolutions)
 	recruitedAt: number,
+	-- Titre équipé (Config/Titles) et son niveau, recopié depuis `titles` pour le calcul des stats.
+	title: string?,
+	titleLevel: number?,
 }
 
 export type Data = {
@@ -35,6 +40,14 @@ export type Data = {
 	packPity: { [string]: number },
 	-- Achats Robux déjà accordés (PurchaseId → true) : un reçu n'est jamais accordé deux fois.
 	receipts: { [string]: boolean },
+	-- Objets d'XP possédés (Config/XpItems : id → quantité).
+	inventory: { [string]: number },
+	-- Jour (os.time() // 86400, UTC) de la dernière « première victoire du jour » (XP ×2).
+	firstWinDay: number,
+	-- Titres (DEV-004) : Insignes (gagnées en jouant), titres possédés (id → niveau 1 à 5), garantie.
+	insignes: number,
+	titles: { [string]: number },
+	titlePity: number,
 	starterGranted: boolean,
 	firstName: string?, -- choisi à la création, définitif (nil = création pas encore faite)
 	storyBeaten: { [string]: boolean }, -- équipes de l'histoire battues (id Config/Teams)
@@ -48,6 +61,8 @@ export type Data = {
 	prestige: number, -- monnaie de jeu : boutique, entraînements, objets
 	-- Compositions par format (Config/MatchFormats) : uid par place, "" = vide.
 	lineups: { quick: { string }, full: { string } },
+	-- Formation choisie par format (Config/Formations, id validé par le serveur ; DATA-001).
+	formations: { quick: string, full: string },
 	tutorialStep: number, -- nombre d'étapes du tutoriel terminées (Config/Tutorial)
 	introSeen: boolean, -- intro de première connexion déjà vue (ou passée)
 }
@@ -64,6 +79,11 @@ local function defaultData(): Data
 		recruitPity = 0,
 		packPity = {},
 		receipts = {},
+		inventory = {},
+		firstWinDay = 0,
+		insignes = 0,
+		titles = {},
+		titlePity = 0,
 		starterGranted = false,
 		firstName = nil,
 		storyBeaten = {},
@@ -80,6 +100,7 @@ local function defaultData(): Data
 			quick = table.create(MatchFormats.size(MatchFormats.BY_ID.quick), ""),
 			full = table.create(MatchFormats.size(MatchFormats.BY_ID.full), ""),
 		},
+		formations = { quick = Formations.DEFAULT.quick, full = Formations.DEFAULT.full },
 		tutorialStep = 0,
 		introSeen = false,
 	}

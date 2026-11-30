@@ -19,24 +19,43 @@ function Progression.xpToNext(level: number): number
 	return math.floor(25 * level ^ 1.55) + 25
 end
 
+-- Niveau maximum d'un joueur selon sa rareté (docs/design/PROGRESSION.md § 1.1).
+function Progression.maxLevel(rarity: Rarities.Rarity): number
+	return math.min(Rarities.INFO[rarity].maxLevel, PlayerStats.MAX_LEVEL)
+end
+
 -- Ajoute de l'XP ; renvoie le nouveau niveau et l'XP restante dans ce niveau.
-function Progression.addXP(level: number, xp: number, gained: number): (number, number)
+-- `cap` = niveau maximum (rareté) ; au plafond, l'XP en trop est perdue.
+function Progression.addXP(level: number, xp: number, gained: number, cap: number?): (number, number)
+	local limit = math.min(cap or PlayerStats.MAX_LEVEL, PlayerStats.MAX_LEVEL)
 	xp += math.max(0, gained)
-	while level < PlayerStats.MAX_LEVEL and xp >= Progression.xpToNext(level) do
+	while level < limit and xp >= Progression.xpToNext(level) do
 		xp -= Progression.xpToNext(level)
 		level += 1
 	end
-	if level >= PlayerStats.MAX_LEVEL then
+	if level >= limit then
+		level = limit
 		xp = 0
 	end
 	return level, xp
+end
+
+-- XP encore nécessaire pour atteindre le plafond `cap` depuis (level, xp).
+function Progression.xpToCap(level: number, xp: number, cap: number): number
+	local total = 0
+	for l = level, cap - 1 do
+		total += Progression.xpToNext(l)
+	end
+	return math.max(0, total - xp)
 end
 
 local function zero(): StatBlock
 	return { kick = 0, body = 0, control = 0, guard = 0, speed = 0, stamina = 0, guts = 0 }
 end
 
--- Stats effectives = base + croissance (niveau × poste × rareté) + entraînement + équipement.
+-- Stats effectives = base + croissance (niveau × poste × rareté) [+ titres, à venir].
+-- `trained` et `equipment` restent acceptés pour compatibilité ; depuis GD-001 (2026-11-29), les points
+-- d'entraînement sont convertis en objets d'XP et l'équipement est remplacé par les titres : ne plus les passer.
 function Progression.computeStats(
 	base: StatBlock,
 	role: Techniques.Role,

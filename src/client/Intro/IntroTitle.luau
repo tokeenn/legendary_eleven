@@ -1,18 +1,32 @@
 --!strict
--- Révélation du titre / logo de l'intro (cahier des charges du créateur) :
--- claquement (échelle 2,3 → 0,92 → 1,035 → 1, rotation −7° → 0°), reflet diagonal (UIGradient),
--- respiration légère, sortie (échelle 1 → 1,6 et fondu en 0,45 s).
--- Logo en image si IntroConfig.LOGO_IMAGE est renseigné, sinon titre en texte (provisoire).
+-- Révélation du logo de l'intro (UI-015, spec assets/blender/PROMPT_Studio_Logo_Intro.md § 3).
+-- Le logo Legends Eleven s'assemble en interface (`UI/LogoAssembly`, rejoue l'animation Blender) : pas de vidéo
+-- possible sur le compte du créateur. API inchangée pour IntroPlayer : slam → play, exit → exit(0,45), hide → destroy,
+-- shine ne fait plus rien (étincelles et respiration du logo). « Réduire les animations » → état final direct.
+-- Dernier recours, si les planches ne sont pas téléversées : titre en texte (IntroConfig.TITLE_TEXT).
 
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
 
 local IntroConfig = require(script.Parent.IntroConfig)
 local UI = script.Parent.Parent:WaitForChild("UI")
 local Theme = require(UI:WaitForChild("Theme"))
 local C = require(UI:WaitForChild("Components"))
+local LogoAssembly = require(UI:WaitForChild("LogoAssembly"))
+local UIImages =
+	require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"):WaitForChild("UIImages"))
 
 local color = Theme.Color
 local font = Theme.Font
+
+-- Placement identique à la vidéo de référence (§ 3.2).
+local LOGO_POSITION = UDim2.fromScale(0.4949, 0.3612)
+local LOGO_WIDTH = 0.634
+-- Boîte maximale : 63,4 % de la largeur en 16:9 (hauteur = largeur ÷ ratio du logo 1,4022) ; plus large que 16:9, le
+-- logo se cale sur cette hauteur. `fromScale(0.634, 0)` (spec) donne une taille nulle : la contrainte de ratio fait
+-- tenir le logo DANS la taille donnée.
+local LOGO_BOX = UDim2.fromScale(LOGO_WIDTH, LOGO_WIDTH * (16 / 9) / 1.4022)
+local EXIT_SECONDS = 0.45
 
 export type Title = {
 	slam: () -> (),
@@ -33,127 +47,90 @@ local function tween(target: Instance, seconds: number, props: { [string]: any }
 	return t
 end
 
-function IntroTitle.create(gui: ScreenGui): Title
+-- Titre texte de secours (planches absentes) : claquement simple, sortie en grossissant.
+local function textTitle(gui: ScreenGui): Title
 	local holder = Instance.new("Frame")
 	holder.Name = "Title"
 	holder.BackgroundTransparency = 1
 	holder.AnchorPoint = Vector2.new(0.5, 0.5)
-	holder.Position = UDim2.fromScale(0.5, 0.42)
-	holder.Size = UDim2.fromScale(0.42, 0.21)
+	holder.Position = LOGO_POSITION
+	holder.Size = UDim2.fromScale(LOGO_WIDTH, 0.21)
 	holder.Visible = false
 	holder.ZIndex = 9
 	holder.Parent = gui
 	local scale = Instance.new("UIScale")
 	scale.Parent = holder
-
-	-- Visuel : image du logo, ou texte provisoire.
-	local visual: GuiObject
-	if IntroConfig.LOGO_IMAGE ~= "" then
-		local image = Instance.new("ImageLabel")
-		image.BackgroundTransparency = 1
-		image.Size = UDim2.fromScale(1, 1)
-		image.Image = IntroConfig.LOGO_IMAGE
-		image.ScaleType = Enum.ScaleType.Fit
-		image.ZIndex = 9
-		image.Parent = holder
-		visual = image
-	else
-		local label = C.text({
-			text = IntroConfig.TITLE_TEXT,
-			font = font.display,
-			size = 84,
-			color = color.white,
-			align = Enum.TextXAlignment.Center,
-			parent = holder,
-		})
-		label.AutomaticSize = Enum.AutomaticSize.None
-		label.Size = UDim2.fromScale(1, 1)
-		label.TextScaled = true
-		label.TextYAlignment = Enum.TextYAlignment.Center
-		label.TextStrokeColor3 = color.ink
-		label.TextStrokeTransparency = 0
-		label.ZIndex = 9
-		visual = label
-	end
-
-	-- Reflet : bande blanche diagonale qui traverse le visuel.
-	local gradient = Instance.new("UIGradient")
-	gradient.Rotation = 25
-	gradient.Color = ColorSequence.new({
-		ColorSequenceKeypoint.new(0, Color3.new(1, 1, 1)),
-		ColorSequenceKeypoint.new(0.45, Color3.new(1, 1, 1)),
-		ColorSequenceKeypoint.new(0.5, Color3.new(1, 1, 0.92)),
-		ColorSequenceKeypoint.new(0.55, Color3.new(1, 1, 1)),
-		ColorSequenceKeypoint.new(1, Color3.new(1, 1, 1)),
+	local label = C.text({
+		text = IntroConfig.TITLE_TEXT,
+		font = font.display,
+		size = 84,
+		color = color.white,
+		align = Enum.TextXAlignment.Center,
+		parent = holder,
 	})
-	gradient.Transparency = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 0),
-		NumberSequenceKeypoint.new(0.46, 0),
-		NumberSequenceKeypoint.new(0.5, 0),
-		NumberSequenceKeypoint.new(0.54, 0),
-		NumberSequenceKeypoint.new(1, 0),
-	})
-	gradient.Offset = Vector2.new(-1, 0)
-	gradient.Parent = visual
+	label.AutomaticSize = Enum.AutomaticSize.None
+	label.Size = UDim2.fromScale(1, 1)
+	label.TextScaled = true
+	label.TextYAlignment = Enum.TextYAlignment.Center
+	label.TextStrokeColor3 = color.ink
+	label.TextStrokeTransparency = 0
+	label.ZIndex = 9
 
-	local breathing: Tween? = nil
-
-	local function setTransparency(value: number)
-		if visual:IsA("ImageLabel") then
-			visual.ImageTransparency = value
-		elseif visual:IsA("TextLabel") then
-			visual.TextTransparency = value
-			visual.TextStrokeTransparency = value
-		end
-	end
-
-	local function slam()
-		holder.Visible = true
-		setTransparency(0)
-		scale.Scale = 2.3
-		holder.Rotation = -7
-		tween(holder, 0.5, { Rotation = 0 }, Enum.EasingStyle.Back)
-		task.spawn(function()
-			tween(scale, 0.18, { Scale = 0.92 }).Completed:Wait()
-			tween(scale, 0.15, { Scale = 1.035 }).Completed:Wait()
-			tween(scale, 0.15, { Scale = 1 }).Completed:Wait()
-			-- Respiration légère tant que le titre est affiché.
-			if holder.Visible then
-				breathing = TweenService:Create(
-					scale,
-					TweenInfo.new(1.2, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
-					{ Scale = 1.02 }
-				)
-				breathing:Play()
+	return {
+		slam = function()
+			holder.Visible = true
+			scale.Scale = if Theme.reducedMotion then 1 else 2.3
+			if not Theme.reducedMotion then
+				tween(scale, 0.3, { Scale = 1 }, Enum.EasingStyle.Back)
 			end
-		end)
+		end,
+		shine = function() end,
+		exit = function()
+			tween(scale, EXIT_SECONDS, { Scale = 1.6 })
+			tween(label, EXIT_SECONDS, { TextTransparency = 1, TextStrokeTransparency = 1 })
+		end,
+		hide = function()
+			holder:Destroy()
+		end,
+	}
+end
+
+function IntroTitle.create(gui: ScreenGui): Title
+	local sheetA = UIImages.get("logo_sheet_a")
+	local sheetB = UIImages.get("logo_sheet_b")
+	local glow = UIImages.get("sprite_glow")
+	if not (sheetA and sheetB and glow) then
+		return textTitle(gui)
 	end
 
-	local function shine()
-		gradient.Offset = Vector2.new(-1, 0)
-		tween(gradient, 0.7, { Offset = Vector2.new(1, 0) }, Enum.EasingStyle.Sine)
-	end
+	local logo = LogoAssembly.create(gui, { sheetA = sheetA, sheetB = sheetB, glow = glow })
+	logo.frame.Position = LOGO_POSITION
+	logo.frame.Size = LOGO_BOX
+	logo.frame.ZIndex = 9
+	logo.frame.Visible = false
 
-	local function exit()
-		if breathing then
-			breathing:Cancel()
-		end
-		tween(scale, 0.45, { Scale = 1.6 })
-		if visual:IsA("ImageLabel") then
-			tween(visual, 0.45, { ImageTransparency = 1 })
-		elseif visual:IsA("TextLabel") then
-			tween(visual, 0.45, { TextTransparency = 1, TextStrokeTransparency = 1 })
-		end
-	end
-
-	local function hide()
-		if breathing then
-			breathing:Cancel()
-		end
-		holder.Visible = false
-	end
-
-	return { slam = slam, shine = shine, exit = exit, hide = hide }
+	local destroyed = false
+	return {
+		slam = function()
+			logo.frame.Visible = true
+			if Theme.reducedMotion then
+				logo.showFinal()
+			else
+				logo.play()
+			end
+		end,
+		-- Le reflet est remplacé par les étincelles et la respiration du logo.
+		shine = function() end,
+		exit = function()
+			logo.exit(EXIT_SECONDS)
+		end,
+		hide = function()
+			if not destroyed then
+				destroyed = true
+				logo.destroy()
+			end
+		end,
+	}
 end
 
 return IntroTitle

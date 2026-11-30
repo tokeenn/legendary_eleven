@@ -7,6 +7,7 @@ local Config = script.Parent.Config
 local PlayerCatalog = require(Config.PlayerCatalog)
 local PlayerStats = require(Config.PlayerStats)
 local MatchFormats = require(Config.MatchFormats)
+local Titles = require(Config.Titles)
 local Progression = require(script.Parent.Progression)
 local Recruitment = require(script.Parent.Recruitment)
 
@@ -15,26 +16,32 @@ export type Owned = {
 	playerId: string,
 	level: number,
 	trained: { [string]: number }?,
+	title: string?, -- titre équipé (Config/Titles)
+	titleLevel: number?,
 }
 
 local Squad = {}
 
 Squad.EMPTY = ""
 
-local function fullTrained(trained: { [string]: number }?): PlayerStats.StatBlock
-	local block = {} :: PlayerStats.StatBlock
-	for _, stat in PlayerStats.ORDER do
-		block[stat] = if trained then trained[stat] or 0 else 0
-	end
-	return block
-end
-
 function Squad.statsOf(owned: Owned): PlayerStats.StatBlock?
 	local def = PlayerCatalog.get(owned.playerId)
 	if not def then
 		return nil
 	end
-	return Progression.computeStats(def.base, def.role, def.rarity, owned.level, fullTrained(owned.trained))
+	-- Les stats ne viennent plus que du niveau (GD-001) : les anciens points d'entraînement sont ignorés.
+	local stats = Progression.computeStats(def.base, def.role, def.rarity, owned.level)
+	-- Titre équipé (DEV-004) : + % sur ses stats, arrondi à l'entier.
+	local bonus = if owned.title then Titles.bonusOf(owned.title, owned.titleLevel) else nil
+	if bonus then
+		for stat, percent in bonus.stats do
+			local value = (stats :: any)[stat]
+			if type(value) == "number" then
+				(stats :: any)[stat] = math.floor(value * (1 + percent) + 0.5)
+			end
+		end
+	end
+	return stats
 end
 
 function Squad.overallOf(owned: Owned): number

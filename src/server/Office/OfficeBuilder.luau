@@ -4,6 +4,12 @@
 -- bureau à liseré doré, table tactique holographique, vitrine à trophées éclairée, fanion et plaque.
 -- Repère local : sol en y = 0 ; le coach est assis derrière le bureau, face à la caméra (−Z) ;
 -- la fenêtre est derrière lui (+Z). API inchangée (OfficeService, OfficeView).
+-- Décor : modèle 3D Arène `ServerStorage.OfficeTemplate` (ART-003) si présent, sinon ancien décor par code (repli).
+-- Textes en DA « Arène » (Montserrat italique, `Config/WorldStyle`).
+
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local WorldStyle =
+	require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"):WaitForChild("WorldStyle"))
 
 local OfficeBuilder = {}
 
@@ -32,7 +38,6 @@ local COLOR = {
 	lampWarm = hex("FFE3B0"),
 	lampStadium = hex("FFF5DC"),
 	turfBlue = hex("2E6FD6"),
-	turfRed = hex("D2413C"),
 }
 
 export type Office = {
@@ -40,7 +45,11 @@ export type Office = {
 	seat: Seat,
 	pennant: BasePart,
 	nameplate: TextLabel,
+	-- Bloc de couleur de l'école à gauche de la plaque (OfficeService.refresh).
+	nameplateAccent: Frame,
 	clubLabel: TextLabel,
+	-- Bandes Neon à la couleur de l'école (bureau 3D uniquement ; vide en repli).
+	schoolNeons: { BasePart },
 }
 
 type PartProps = {
@@ -85,7 +94,7 @@ local function surfaceText(
 	part: BasePart,
 	face: Enum.NormalId,
 	text: string,
-	font: Enum.Font,
+	font: Font,
 	textColor: Color3,
 	background: Color3?
 ): TextLabel
@@ -93,13 +102,13 @@ local function surfaceText(
 	gui.Face = face
 	gui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
 	gui.PixelsPerStud = 40
-	gui.LightInfluence = 0.3
+	gui.LightInfluence = 0 -- écrans et plaques lumineux : lisibles même dans la pénombre
 	gui.Parent = part
 	local label = Instance.new("TextLabel")
 	label.Size = UDim2.fromScale(1, 1)
 	label.BackgroundTransparency = if background then 0 else 1
 	label.BackgroundColor3 = background or Color3.new()
-	label.Font = font
+	label.FontFace = font
 	label.TextScaled = true
 	label.TextColor3 = textColor
 	label.Text = text
@@ -111,6 +120,45 @@ local function surfaceText(
 	padding.PaddingBottom = UDim.new(0.12, 0)
 	padding.Parent = label
 	return label
+end
+
+-- Plaque Arène : bandeau nuit (fond du SurfaceGui), bloc couleur de l'école à gauche, filet cyan, nom 900 italique.
+-- `background` : couleur de fond du SurfaceGui (nil = la pièce porte déjà la couleur nuit).
+local function arenaNameplate(part: BasePart, face: Enum.NormalId, background: Color3?): (TextLabel, Frame)
+	local nameplate = surfaceText(part, face, "COACH", WorldStyle.Font.title, WorldStyle.Color.white)
+	nameplate.Size = UDim2.fromScale(0.86, 1)
+	nameplate.Position = UDim2.fromScale(0.14, 0)
+	nameplate.TextXAlignment = Enum.TextXAlignment.Left
+	nameplate.TextWrapped = false -- une seule ligne, réduite par TextScaled
+	nameplate.ZIndex = 2
+	local gui = nameplate.Parent :: SurfaceGui
+	if background then
+		local fill = Instance.new("Frame")
+		fill.Name = "Fill"
+		fill.BorderSizePixel = 0
+		fill.BackgroundColor3 = background
+		fill.Size = UDim2.fromScale(1, 1)
+		fill.ZIndex = 0
+		fill.Parent = gui
+	end
+	local accent = Instance.new("Frame")
+	accent.Name = "Accent"
+	accent.BorderSizePixel = 0
+	accent.BackgroundColor3 = WorldStyle.Color.cyan
+	accent.Size = UDim2.fromScale(0.09, 1)
+	accent.ZIndex = 1
+	accent.Parent = gui
+	-- Filet cyan en bas du bandeau (en-têtes Arène).
+	local rule = Instance.new("Frame")
+	rule.Name = "Rule"
+	rule.BorderSizePixel = 0
+	rule.BackgroundColor3 = WorldStyle.Color.cyan
+	rule.AnchorPoint = Vector2.new(0, 1)
+	rule.Position = UDim2.fromScale(0, 1)
+	rule.Size = UDim2.fromScale(1, 0.06)
+	rule.ZIndex = 1
+	rule.Parent = gui
+	return nameplate, accent
 end
 
 local function pointLight(parent: Instance, color: Color3, range: number, brightness: number)
@@ -264,7 +312,7 @@ end
 
 -- ─── Mobilier ──────────────────────────────────────────────────────────────
 
-local function buildFurniture(m: Model, o: CFrame): (Seat, TextLabel)
+local function buildFurniture(m: Model, o: CFrame): (Seat, TextLabel, Frame)
 	-- Bureau sombre à liseré doré.
 	build(m, o, {
 		name = "DeskTop",
@@ -296,15 +344,15 @@ local function buildFurniture(m: Model, o: CFrame): (Seat, TextLabel)
 		})
 	end
 
-	-- Plaque nominative en laiton.
+	-- Plaque nominative Arène : bandeau nuit, bloc couleur de l'école à gauche, nom en 900 italique.
 	local plate = build(m, o, {
 		name = "Nameplate",
 		size = Vector3.new(3.8, 0.7, 0.1),
 		cframe = at(0, 2.62, -1.9),
-		color = COLOR.brass,
-		material = Enum.Material.Metal,
+		color = WorldStyle.Color.night,
+		material = Enum.Material.SmoothPlastic,
 	})
-	local nameplate = surfaceText(plate, Enum.NormalId.Front, "COACH", Enum.Font.Merriweather, COLOR.ink)
+	local nameplate, accent = arenaNameplate(plate, Enum.NormalId.Front, nil)
 
 	-- Écran (SurfaceGui + lumière bleutée sur le visage du coach).
 	local monitorCFrame = CFrame.lookAt(Vector3.new(-2.8, 4.9, 0.4), Vector3.new(-7, 4.9, -6))
@@ -320,13 +368,7 @@ local function buildFurniture(m: Model, o: CFrame): (Seat, TextLabel)
 		cframe = monitorCFrame * at(0, 0, -0.15),
 		color = COLOR.screen,
 	})
-	surfaceText(
-		screen,
-		Enum.NormalId.Front,
-		"RECRUTEMENT\nDOSSIERS EN COURS",
-		Enum.Font.SpecialElite,
-		COLOR.cream
-	)
+	-- Écran sans texte (demande du créateur, 2026-11-30).
 	local screenLight = Instance.new("SurfaceLight")
 	screenLight.Face = Enum.NormalId.Front
 	screenLight.Range = 9
@@ -379,7 +421,7 @@ local function buildFurniture(m: Model, o: CFrame): (Seat, TextLabel)
 		material = Enum.Material.Fabric,
 	})
 
-	return seat, nameplate
+	return seat, nameplate, accent
 end
 
 -- Table tactique holographique (pions animés côté client : « TacticPawn* »).
@@ -419,24 +461,7 @@ local function buildTacticsTable(m: Model, o: CFrame)
 		color = COLOR.moulding,
 		material = Enum.Material.Neon,
 	})
-	for i = 1, 4 do
-		local blue = build(m, o, {
-			name = "TacticPawnBlue" .. i,
-			size = Vector3.new(0.5, 0.9, 0.5),
-			cframe = at(base.X - 1.4 + 0.7 * i, 3.7, base.Z - 1.8),
-			color = COLOR.turfBlue,
-			material = Enum.Material.Neon,
-		})
-		blue:SetAttribute("Team", "blue")
-		local red = build(m, o, {
-			name = "TacticPawnRed" .. i,
-			size = Vector3.new(0.5, 0.9, 0.5),
-			cframe = at(base.X - 1.4 + 0.7 * i, 3.7, base.Z + 1.8),
-			color = COLOR.turfRed,
-			material = Enum.Material.Neon,
-		})
-		red:SetAttribute("Team", "red")
-	end
+	-- Pions retirés (ART-004 : « blocs posés comme pions ») ; OfficeView tolère leur absence.
 	local glow = build(m, o, {
 		name = "TacticLight",
 		size = Vector3.new(0.1, 0.1, 0.1),
@@ -502,8 +527,13 @@ local function buildClubMarks(m: Model, o: CFrame): (BasePart, TextLabel)
 		color = COLOR.turfBlue,
 		material = Enum.Material.Fabric,
 	})
-	local clubLabel =
-		surfaceText(pennant, Enum.NormalId.Right, "UNDERDOG FC", Enum.Font.Merriweather, COLOR.cream)
+	local clubLabel = surfaceText(
+		pennant,
+		Enum.NormalId.Right,
+		"UNDERDOG FC",
+		WorldStyle.Font.title,
+		WorldStyle.Color.white
+	)
 
 	-- Écusson encadré, au mur droit près de la caméra.
 	local crest = build(m, o, {
@@ -513,7 +543,7 @@ local function buildClubMarks(m: Model, o: CFrame): (BasePart, TextLabel)
 		color = COLOR.turfBlue,
 		material = Enum.Material.SmoothPlastic,
 	})
-	surfaceText(crest, Enum.NormalId.Left, "◆", Enum.Font.Merriweather, COLOR.moulding)
+	surfaceText(crest, Enum.NormalId.Left, "◆", WorldStyle.Font.title, WorldStyle.Color.white)
 	local spot = build(m, o, {
 		size = Vector3.new(0.2, 0.2, 0.2),
 		cframe = at(12.6, 11.5, -6),
@@ -641,24 +671,202 @@ end
 OfficeBuilder.CAMERA = CFrame.lookAt(Vector3.new(0, 6.2, -10.4), Vector3.new(0, 4.6, 4))
 OfficeBuilder.FIELD_OF_VIEW = 55
 
-function OfficeBuilder.build(origin: CFrame, name: string): Office
-	local model = Instance.new("Model")
-	model.Name = name
-	buildRoom(model, origin)
-	local seat, nameplate = buildFurniture(model, origin)
-	local pennant, clubLabel = buildClubMarks(model, origin)
-	buildTacticsTable(model, origin)
-	buildTrophies(model, origin)
-	buildStadium(model, origin)
-	model:SetAttribute("CameraCFrame", origin * OfficeBuilder.CAMERA)
-	model:SetAttribute("FieldOfView", OfficeBuilder.FIELD_OF_VIEW)
+-- ─── Bureau 3D Arène (ART-003, modèle Blender `ServerStorage.OfficeTemplate`) ─────────────────
+-- Matières, échelle et ancrage sont réglés une fois dans le modèle à l'import ; le code ne pose que ce qui dépend
+-- du joueur (plaque, écran du club, néons couleur d'école), le siège, le moniteur et les lumières.
+
+-- Pièces teintées à la couleur de l'école : aucune dans le bureau v2 (pas de néon décoratif) ; le fanion porte la couleur.
+local SCHOOL_NEON: { string } = {}
+
+type TemplateParts = {
+	seat: Seat,
+	pennant: BasePart,
+	nameplate: TextLabel,
+	nameplateAccent: Frame,
+	clubLabel: TextLabel,
+	schoolNeons: { BasePart },
+}
+
+local function findPart(model: Model, partName: string): BasePart?
+	local found = model:FindFirstChild(partName, true)
+	return if found and found:IsA("BasePart") then found else nil
+end
+
+local function buildFromTemplate(m: Model, o: CFrame): TemplateParts?
+	local ServerStorage = game:GetService("ServerStorage")
+	local template = ServerStorage:FindFirstChild("OfficeTemplate")
+	if not (template and template:IsA("Model")) then
+		return nil
+	end
+	local office = template:Clone()
+	-- Pivot = `WorldPivot` du modèle (origine du sol, sans rotation), réglé à l'import ; pas le repère OfficeMarker_Origin,
+	-- tourné par l'import FBX.
+	office:PivotTo(o)
+	for _, d in office:GetDescendants() do
+		if d:IsA("BasePart") then
+			d.Anchored = true
+			if string.find(d.Name, "^OfficeMarker_") then
+				d.Transparency = 1
+				d.CanCollide = false
+				d.CanQuery = false
+			end
+		end
+	end
+	office.Name = "Decor"
+	office.Parent = m
+
+	local plate = findPart(office, "Office_Nameplate")
+	local clubScreen = findPart(office, "Office_ClubScreen")
+	local monitor = findPart(office, "Office_Monitor")
+	local pennant = findPart(office, "Office_Pennant")
+	if not (plate and clubScreen and monitor and pennant) then
+		warn("[OfficeBuilder] OfficeTemplate incomplet (plaque, écran du club, moniteur ou fanion manquant)")
+		office:Destroy()
+		return nil
+	end
+
+	-- Les pièces importées regardent +Z (rotation de 180°) : face Back = côté caméra, Left = vers l'intérieur (+X).
+	local nameplate, accent = arenaNameplate(plate, Enum.NormalId.Back, WorldStyle.Color.night)
+	local clubLabel = surfaceText(
+		clubScreen,
+		Enum.NormalId.Left,
+		"UNDERDOG FC",
+		WorldStyle.Font.title,
+		WorldStyle.Color.white
+	)
+	-- Moniteur sans texte (demande du créateur, 2026-11-30).
+
+	local schoolNeons = {}
+	for _, partName in SCHOOL_NEON do
+		local neon = findPart(office, partName)
+		if neon then
+			table.insert(schoolNeons, neon)
+		end
+	end
+
+	-- Siège du coach sur son repère (invisible : le fauteuil est dans le modèle).
+	local seatMarker = findPart(office, "OfficeMarker_Seat")
+	local seatPos = if seatMarker then seatMarker.Position else o:PointToWorldSpace(Vector3.new(0, 1.9, 3.4))
+	local seat = Instance.new("Seat")
+	seat.Name = "CoachSeat"
+	seat.Anchored = true
+	seat.CanCollide = false
+	seat.Transparency = 1
+	seat.Size = Vector3.new(2.6, 0.5, 2.6)
+	seat.CFrame = CFrame.lookAt(seatPos, seatPos + o.LookVector)
+	seat.Parent = m
+
+	-- Lumières du bureau v2 (assets/blender/PROMPT_Studio_Bureau_v2.md § 3) : uniquement de vraies sources —
+	-- spots du plafond, lampe de banquier, lampadaire, vitrine, lumière du stade par la baie. Aucune lumière cyan.
+	local warm = Color3.fromRGB(255, 205, 140)
+	local holder = build(m, o, {
+		name = "OfficeLights",
+		size = Vector3.new(0.2, 0.2, 0.2),
+		cframe = at(0, 13.7, 0),
+		color = WorldStyle.Color.white,
+		transparency = 1,
+	})
+	holder.CanCollide = false
+	holder.CanQuery = false
+	for _, x in { -9.75, -3.25, 3.25, 9.75 } do
+		for _, z in { -8.25, -2.75, 2.75, 8.25 } do
+			local attachment = Instance.new("Attachment")
+			attachment.Name = "CeilingSpot"
+			attachment.WorldCFrame = o * CFrame.new(x, 13.7, z) * CFrame.Angles(-math.pi / 2, 0, 0) -- vers le bas
+			attachment.Parent = holder
+			local spot = Instance.new("SpotLight")
+			spot.Face = Enum.NormalId.Front
+			spot.Color = Color3.fromRGB(255, 220, 180)
+			spot.Brightness = 1.2
+			spot.Range = 16
+			spot.Angle = 100
+			spot.Shadows = math.abs(x) < 4 and math.abs(z) < 4 -- ombres sur les 4 spots centraux seulement
+			spot.Parent = attachment
+		end
+	end
+	local function pointAt(position: Vector3, color: Color3, range: number, brightness: number)
+		local attachment = Instance.new("Attachment")
+		attachment.WorldPosition = o:PointToWorldSpace(position)
+		attachment.Parent = holder
+		local light = Instance.new("PointLight")
+		light.Color = color
+		light.Range = range
+		light.Brightness = brightness
+		light.Shadows = false
+		light.Parent = attachment
+	end
+	pointAt(Vector3.new(3.9, 4.8, 0.9), warm, 8, 1.5) -- lampe de banquier
+	pointAt(Vector3.new(6.8, 7.0, 7.4), warm, 12, 1.2) -- lampadaire
+	local led = findPart(office, "Office_TrophyLED_Neon")
+	if led then
+		local glow = Instance.new("SurfaceLight")
+		glow.Face = Enum.NormalId.Bottom -- la bande est en haut de la vitrine : éclaire les trophées vers le bas
+		glow.Range = 8
+		glow.Brightness = 1.2
+		glow.Color = Color3.fromRGB(255, 225, 180)
+		glow.Parent = led
+	end
+	-- Lumière du stade au crépuscule par la baie (face Back = côté pièce : pièces importées tournées de 180°).
+	local window = findPart(office, "Office_Window_Glass")
+	if window then
+		local dusk = Instance.new("SurfaceLight")
+		dusk.Face = Enum.NormalId.Back
+		dusk.Color = Color3.fromRGB(190, 210, 255)
+		dusk.Brightness = 0.8
+		dusk.Range = 18
+		dusk.Angle = 90
+		dusk.Parent = window
+	end
+
 	return {
-		model = model,
 		seat = seat,
 		pennant = pennant,
 		nameplate = nameplate,
+		nameplateAccent = accent,
 		clubLabel = clubLabel,
+		schoolNeons = schoolNeons,
 	}
+end
+
+function OfficeBuilder.build(origin: CFrame, name: string): Office
+	local model = Instance.new("Model")
+	model.Name = name
+	local office: Office
+	local fromTemplate = buildFromTemplate(model, origin)
+	if fromTemplate then
+		office = {
+			model = model,
+			seat = fromTemplate.seat,
+			pennant = fromTemplate.pennant,
+			nameplate = fromTemplate.nameplate,
+			nameplateAccent = fromTemplate.nameplateAccent,
+			clubLabel = fromTemplate.clubLabel,
+			schoolNeons = fromTemplate.schoolNeons,
+		}
+	else
+		-- Repli : ancien décor construit par code (le spawn ne doit jamais casser).
+		warn("[OfficeBuilder] ServerStorage.OfficeTemplate absent : décor de repli")
+		buildRoom(model, origin)
+		local seat, nameplate, nameplateAccent = buildFurniture(model, origin)
+		local pennant, clubLabel = buildClubMarks(model, origin)
+		buildTacticsTable(model, origin)
+		buildTrophies(model, origin)
+		office = {
+			model = model,
+			seat = seat,
+			pennant = pennant,
+			nameplate = nameplate,
+			nameplateAccent = nameplateAccent,
+			clubLabel = clubLabel,
+			schoolNeons = {},
+		}
+		-- Maquette de stade codée : seulement en repli (le bureau v2 montre une vue peinte sur Office_StadiumView ;
+		-- PERF-001 clos).
+		buildStadium(model, origin)
+	end
+	model:SetAttribute("CameraCFrame", origin * OfficeBuilder.CAMERA)
+	model:SetAttribute("FieldOfView", OfficeBuilder.FIELD_OF_VIEW)
+	return office
 end
 
 return OfficeBuilder

@@ -253,33 +253,43 @@ function RecruitParade.play(playerGui: PlayerGui, results: { Result }): () -> ()
 	gui.IgnoreGuiInset = true
 	gui.ResetOnSpawn = false
 	gui.Parent = playerGui
-	for _, top in { true, false } do
-		local bar = Instance.new("Frame")
-		bar.BorderSizePixel = 0
-		bar.BackgroundColor3 = color.abyss
-		bar.AnchorPoint = Vector2.new(0, if top then 0 else 1)
-		bar.Position = UDim2.fromScale(0, if top then 0 else 1)
-		bar.Size = UDim2.fromScale(1, 0.08)
-		bar.Parent = gui
-	end
+	-- Charte Arène (REC-004) : bandeaux penchés + filet, bandeau de recrue en ruban penché couleur de rareté.
+	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	local setBarsTint = C.cinemaBars(gui, color.cyan, 1)
 	local banner = Instance.new("Frame")
+	banner.Name = "Banner"
 	banner.AnchorPoint = Vector2.new(0, 1)
 	banner.Position = UDim2.new(0, 72, 0.86, 0)
-	banner.Size = UDim2.fromOffset(420, 0)
-	banner.AutomaticSize = Enum.AutomaticSize.Y
+	banner.Size = UDim2.fromOffset(520, 104)
 	banner.BackgroundTransparency = 1
 	banner.Visible = false
+	banner.ZIndex = 5
 	banner.Parent = gui
-	C.veil(banner, "left", 0.9)
-	C.list(banner, 4)
-	local bannerName =
-		C.text({ text = "", font = font.title, size = 34, color = color.text, order = 1, parent = banner })
-	local bannerRole =
-		C.text({ text = "", font = font.subtitle, size = 18, color = color.gold, order = 2, parent = banner })
+	local bannerScale = Instance.new("UIScale")
+	bannerScale.Parent = banner
+	local function fitBanner()
+		local area = gui.AbsoluteSize
+		if area.Y > 0 then
+			bannerScale.Scale = math.clamp(area.Y / 720, 0.6, 1.5)
+		end
+	end
+	gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitBanner)
+	fitBanner()
+	local nameRibbon = C.ribbon(banner, Vector2.new(480, 58), color.cyan, 32)
+	nameRibbon.label.TextXAlignment = Enum.TextXAlignment.Left
+	nameRibbon.label.Position = UDim2.fromOffset(34, 0)
+	nameRibbon.label.Size = UDim2.new(1, -44, 1, 0)
+	local bannerRole = C.text({ text = "", font = font.ui, size = 16, color = color.white, parent = banner })
+	bannerRole.AutomaticSize = Enum.AutomaticSize.None
+	bannerRole.Position = UDim2.fromOffset(24, 64)
+	bannerRole.Size = UDim2.fromOffset(300, 22)
+	bannerRole.TextWrapped = false
+	bannerRole.ZIndex = 6
 	local starsSlot = Instance.new("Frame")
 	starsSlot.BackgroundTransparency = 1
-	starsSlot.Size = UDim2.fromOffset(200, 22)
-	starsSlot.LayoutOrder = 3
+	starsSlot.Position = UDim2.fromOffset(330, 64)
+	starsSlot.Size = UDim2.fromOffset(160, 22)
+	starsSlot.ZIndex = 6
 	starsSlot.Parent = banner
 
 	local function showBanner(result: Result)
@@ -287,14 +297,16 @@ function RecruitParade.play(playerGui: PlayerGui, results: { Result }): () -> ()
 		if not def then
 			return
 		end
-		bannerName.Text = def.displayName
-		bannerRole.Text = (Recruitment.ROLE_NAME[def.role] or ROLE_CODE[def.role] or "")
+		local glow = Theme.rarityGlow(def.rarity)
+		nameRibbon.set(def.displayName, glow)
+		setBarsTint(glow)
+		bannerRole.Text = string.upper(Recruitment.ROLE_NAME[def.role] or ROLE_CODE[def.role] or "")
 			.. " · "
-			.. def.origin
+			.. string.upper(def.origin)
 		for _, child in starsSlot:GetChildren() do
 			child:Destroy()
 		end
-		C.stars(starsSlot, Theme.RARITY_STARS[def.rarity] or 1, Theme.rarityGlow(def.rarity), 20)
+		C.stars(starsSlot, Theme.RARITY_STARS[def.rarity] or 1, glow, 20)
 		banner.Visible = true
 		banner.Position = UDim2.new(0, 48, 0.86, 0)
 		Theme.tween(banner, Theme.Tween.open, { Position = UDim2.new(0, 72, 0.86, 0) })
@@ -481,6 +493,7 @@ function RecruitParade.play(playerGui: PlayerGui, results: { Result }): () -> ()
 						setFloods(0)
 					elseif name == "Surge" then
 						setDoor(glow, 1)
+						C.colorSweep(gui, glow, 9) -- bande de la rareté qui balaie l'écran (REC-004)
 					end
 				end, function(f)
 					local surge = RecruitData.SHOTS.Multi_Alert

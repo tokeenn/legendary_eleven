@@ -12,8 +12,10 @@ export type RarityInfo = {
 	standardRate: number,
 	-- Multiplicateur de croissance des stats par niveau.
 	growth: number,
-	-- Points d'entraînement maximum qu'un joueur peut accumuler (toutes stats confondues).
+	-- Ancien plafond de points d'entraînement (retiré par GD-001 : les stats ne viennent plus que du niveau).
 	trainingCap: number,
+	-- Niveau maximum d'un joueur de cette rareté (docs/design/PROGRESSION.md § 1.1).
+	maxLevel: number,
 }
 
 local Rarities = {}
@@ -27,6 +29,7 @@ Rarities.INFO = {
 		standardRate = 70,
 		growth = 1.0,
 		trainingCap = 40,
+		maxLevel = 30,
 	},
 	Rare = {
 		displayName = "Rare",
@@ -34,6 +37,7 @@ Rarities.INFO = {
 		standardRate = 22,
 		growth = 1.12,
 		trainingCap = 60,
+		maxLevel = 40,
 	},
 	Epic = {
 		displayName = "Épique",
@@ -41,6 +45,7 @@ Rarities.INFO = {
 		standardRate = 6.5,
 		growth = 1.25,
 		trainingCap = 80,
+		maxLevel = 55,
 	},
 	Legendary = {
 		displayName = "Légendaire",
@@ -48,6 +53,7 @@ Rarities.INFO = {
 		standardRate = 1.5,
 		growth = 1.4,
 		trainingCap = 100,
+		maxLevel = 70,
 	},
 	Mythic = {
 		displayName = "Mythique",
@@ -55,6 +61,7 @@ Rarities.INFO = {
 		standardRate = 0, -- obtenu uniquement par événements / recrutement ciblé
 		growth = 1.6,
 		trainingCap = 130,
+		maxLevel = 85,
 	},
 	-- 6e rareté : uniquement dans le pack du Tournoi (Config/RecruitPacks). Or sur noir.
 	Secret = {
@@ -63,6 +70,7 @@ Rarities.INFO = {
 		standardRate = 0,
 		growth = 1.8,
 		trainingCap = 160,
+		maxLevel = 99,
 	},
 } :: { [Rarity]: RarityInfo }
 

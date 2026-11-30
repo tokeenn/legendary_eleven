@@ -7,6 +7,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local MatchFormats = require(Shared:WaitForChild("Config"):WaitForChild("MatchFormats"))
+local Formations = require(Shared:WaitForChild("Config"):WaitForChild("Formations"))
 local Squad = require(Shared:WaitForChild("Squad"))
 
 local PlayerData = require(script.Parent.PlayerData)
@@ -38,6 +39,13 @@ function SquadService.refresh(data: PlayerData.Data)
 		Squad.fillEmpty(slots, data.roster)
 		lineups[formatId] = slots
 	end
+	-- Formations : id inconnu ou d'un autre format → formation par défaut (anciens profils, config modifiée).
+	local formations = data.formations :: { [string]: string }
+	for _, formatId in MatchFormats.ORDER do
+		if not Formations.get(formations[formatId], formatId) then
+			formations[formatId] = (Formations.DEFAULT :: { [string]: string })[formatId]
+		end
+	end
 end
 
 function SquadService.start()
@@ -68,6 +76,27 @@ function SquadService.start()
 
 		local lineups = data.lineups :: { [string]: { string } }
 		lineups[format.id] = table.clone(slots :: { string })
+		CoachService.push(player)
+		return { ok = true }
+	end
+
+	-- Choix de formation pour un format : le client envoie seulement (format, id) ; le serveur valide.
+	Remotes.SetFormation.OnServerInvoke = function(player: Player, formatId: unknown, formationId: unknown)
+		local format = MatchFormats.get(formatId)
+		local formation = if format then Formations.get(formationId, format.id) else nil
+		if not format or not formation then
+			return { ok = false, error = "invalid" }
+		end
+		local now = os.clock()
+		if now - (lastAt[player] or 0) < COOLDOWN then
+			return { ok = false, error = "cooldown" }
+		end
+		lastAt[player] = now
+		local data = PlayerData.get(player)
+		if not data then
+			return { ok = false, error = "not_loaded" }
+		end
+		(data.formations :: { [string]: string })[format.id] = formation.id
 		CoachService.push(player)
 		return { ok = true }
 	end

@@ -12,6 +12,7 @@ local QuickMatch = require(Config:WaitForChild("QuickMatch"))
 
 local Theme = require(script.Parent.Theme)
 local C = require(script.Parent.Components)
+local TechniqueCinematic = require(script.Parent.TechniqueCinematic)
 
 local Remotes = ReplicatedStorage:WaitForChild("Remotes")
 local MatchEvent = Remotes:WaitForChild("MatchEvent") :: RemoteEvent
@@ -575,9 +576,20 @@ function MatchScreen.mount(playerGui: PlayerGui): Screen
 				showPlayer(awayInfo, ap)
 			end
 			local homeStrike, awayStrike = event.homeStrike, event.awayStrike
-			local technique = homeStrike.technique or awayStrike.technique
-			if technique then
-				shout(string.upper(technique) .. " !", color.lightning, 1.3)
+			-- Super-technique : cinématique cut-in (Config/TechniqueFX), côté de l'équipe qui la lance.
+			local usedBy = if homeStrike.technique then "home" elseif awayStrike.technique then "away" else nil
+			if usedBy then
+				local s = if usedBy == "home" then homeStrike else awayStrike
+				local team = if usedBy == "home" then home else away
+				local player = if team
+					then team.players[if usedBy == "home" then event.home else event.away]
+					else nil
+				task.spawn(TechniqueCinematic.play, gui, {
+					techniqueId = s.techniqueId,
+					techniqueName = s.technique,
+					playerName = if player then player.name else nil,
+					side = usedBy,
+				})
 			end
 			local won = event.winner == "home"
 			local detail = ("%d contre %d"):format(homeStrike.value, awayStrike.value)

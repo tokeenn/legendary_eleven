@@ -312,7 +312,7 @@ local function openMenu()
 	C.list(header, 6)
 	C.tag(header, "VOYAGE", 1)
 	local title = C.text({
-		text = "Où va l'équipe ?",
+		text = "OÙ VA L'ÉQUIPE ?",
 		font = font.title,
 		size = 44,
 		color = color.text,
@@ -320,7 +320,7 @@ local function openMenu()
 		parent = header,
 	})
 	title.TextWrapped = true
-	C.ornament(header, 3, color.gold, UDim.new(0, 320))
+	-- (filet or Gala retiré : charte Arène)
 
 	-- Colonne des destinations (gauche).
 	local column = Instance.new("Frame")
@@ -345,9 +345,36 @@ local function openMenu()
 	local actionsList = C.list(actions, 12)
 	actionsList.HorizontalAlignment = Enum.HorizontalAlignment.Right
 
-	local primary = C.creamButton(actions, "Partir", 1, Vector2.new(280, 66))
+	-- PARTIR = PressButton cyan (destination en sous-titre), RESTER = bouton secondaire.
+	local partir = C.pressButton(actions, Vector2.new(280, 66), color.cyan, color.cyanDeep, "PARTIR")
+	partir.frame.LayoutOrder = 1
+	local primary = {
+		button = partir.button,
+		setAction = function(text: string)
+			partir.setAction(string.upper(text))
+		end,
+		setCost = function(text: string?, _: boolean?)
+			partir.setCost(if text then string.upper(text) else "")
+		end,
+		setEnabled = partir.setEnabled,
+	}
 	local secondary = C.secondaryButton(actions, "Rester", 2)
 	secondary.Size = UDim2.fromOffset(280, 38)
+
+	-- Échelle § 10 (hauteur / 720, bornée) pour le titre, la colonne et les boutons.
+	local function scaled(target: GuiObject)
+		local uiScale = Instance.new("UIScale")
+		uiScale.Parent = target
+		local function fit()
+			local height = gui.AbsoluteSize.Y
+			uiScale.Scale = if height > 0 then math.clamp(height / 720, 0.6, 1.5) else 1
+		end
+		gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
+		fit()
+	end
+	scaled(header)
+	scaled(column)
+	scaled(actions)
 
 	type Card = { scale: UIScale, stroke: UIStroke, id: Destination, locked: boolean, background: TextButton }
 	local cards: { Card } = {}
@@ -376,7 +403,7 @@ local function openMenu()
 		if not destination then
 			return
 		end
-		local accent = Theme.Accent[destination.accent] or color.gold
+		local accent = Theme.Accent[destination.accent] or color.cyan
 		buildArt(artHolder, destination.image, accent)
 	end
 
@@ -393,8 +420,7 @@ local function openMenu()
 		card.Text = ""
 		card.ZIndex = 7
 		card.Parent = column
-		C.corner(card, Theme.CORNER_SMALL)
-		local stroke = C.stroke(card, color.gold, 1.3)
+		local stroke = C.stroke(card, color.cyan, 1.3)
 		stroke.Transparency = 0.6
 		local scale = Instance.new("UIScale")
 		scale.Parent = card
@@ -413,8 +439,8 @@ local function openMenu()
 		end
 		thumb.ZIndex = 8
 		thumb.Parent = card
-		C.corner(thumb, Theme.CORNER_SMALL - 2)
-		C.stroke(thumb, color.gold, 1).Transparency = 0.5
+		-- (angles droits : charte Arène)
+		C.stroke(thumb, color.cyan, 1).Transparency = 0.5
 
 		local name = C.text({
 			text = destination.label,
@@ -437,7 +463,7 @@ local function openMenu()
 			text = destination.subtitle,
 			font = font.subtitle,
 			size = 13,
-			color = color.gold,
+			color = color.cyan,
 			parent = card,
 		})
 		subtitle.AutomaticSize = Enum.AutomaticSize.None
@@ -537,8 +563,7 @@ startTravel = function(destination: Destination)
 	card.BorderSizePixel = 0
 	card.ZIndex = 2
 	card.Parent = gui
-	C.corner(card, Theme.CORNER)
-	C.stroke(card, color.gold, 1.5).Transparency = 0.2
+	C.stroke(card, color.cyan, 1.5).Transparency = 0.2
 	C.padding(card, 28, 24)
 	C.list(card, 6)
 	if destinationDef then
@@ -563,12 +588,12 @@ startTravel = function(destination: Destination)
 			order = 2,
 			parent = card,
 		})
-		C.ornament(card, 3, color.gold, UDim.new(0, 300))
+		-- (filet Gala retiré)
 		C.text({
 			text = "L'équipe prend la route…",
 			font = font.subtitle,
 			size = 16,
-			color = color.gold,
+			color = color.cyan,
 			order = 4,
 			parent = card,
 		})

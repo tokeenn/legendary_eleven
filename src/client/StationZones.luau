@@ -11,6 +11,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
 local Hub = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"):WaitForChild("Hub"))
+local Theme = require(script.Parent:WaitForChild("UI"):WaitForChild("Theme"))
 
 local player = Players.LocalPlayer
 
@@ -117,7 +118,7 @@ local function makeVisual(part: BasePart, radius: number, tint: Color3): Visual
 	local label = Instance.new("TextLabel")
 	label.BackgroundTransparency = 1
 	label.Size = UDim2.new(1, 0, 0, 26)
-	label.FontFace = Font.new(Font.fromEnum(Enum.Font.Merriweather).Family, Enum.FontWeight.Bold)
+	label.FontFace = Theme.Font.world
 	label.TextScaled = true
 	label.TextColor3 = GOLD
 	label.TextStrokeColor3 = Color3.fromHex("0A0F1C")

@@ -98,8 +98,13 @@ local function snapshot(data: PlayerData.Data)
 			quick = table.clone(data.lineups.quick),
 			full = table.clone(data.lineups.full),
 		},
+		formations = table.clone(data.formations),
 		recruitPity = data.recruitPity,
 		packPity = table.clone(data.packPity),
+		inventory = table.clone(data.inventory),
+		insignes = data.insignes,
+		titles = table.clone(data.titles),
+		titlePity = data.titlePity,
 	}
 end
 

@@ -127,9 +127,20 @@ local function pull(data: PlayerData.Data, pack: RecruitPacks.Pack, count: numbe
 		local def = RarityRoll.pickItem(recruitable, function(d)
 			return d.rarity
 		end, rarity, rng)
+		-- « NOUVEAU » au récapitulatif : aucun exemplaire de ce joueur dans l'effectif avant ce tirage.
+		local isNew = true
+		for _, existing in data.roster do
+			if existing.playerId == def.id then
+				isNew = false
+				break
+			end
+		end
 		local owned = newOwned(def.id)
 		table.insert(data.roster, owned)
-		table.insert(results, { uid = owned.uid, playerId = def.id, rarity = def.rarity })
+		table.insert(
+			results,
+			{ uid = owned.uid, playerId = def.id, rarity = def.rarity, isNew = isNew, level = owned.level }
+		)
 	end
 	return results
 end
@@ -208,6 +219,8 @@ function RecruitService.start()
 				playerId = owned.playerId,
 				level = owned.level,
 				trained = table.clone(owned.trained),
+				title = owned.title,
+				titleLevel = owned.titleLevel,
 			})
 		end
 		return list

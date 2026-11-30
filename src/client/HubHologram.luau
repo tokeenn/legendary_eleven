@@ -12,6 +12,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
 local Hub = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"):WaitForChild("Hub"))
+local Theme = require(script.Parent:WaitForChild("UI"):WaitForChild("Theme"))
 
 local LOOP = 10
 local CULL_DISTANCE = 250
@@ -660,7 +661,7 @@ local function makeMatch(): ((t: number) -> ())?
 	local letters = Instance.new("TextLabel")
 	letters.Size = UDim2.fromScale(1, 1)
 	letters.BackgroundTransparency = 1
-	letters.FontFace = Font.new(Font.fromEnum(Enum.Font.Merriweather).Family, Enum.FontWeight.Bold)
+	letters.FontFace = Theme.Font.world
 	letters.TextScaled = true
 	letters.TextColor3 = VS_GOLD
 	letters.Text = "V S"

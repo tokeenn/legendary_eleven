@@ -10,8 +10,8 @@ local AcademyMap = {}
 AcademyMap.MAP_NAME = "EliteAcademy" -- Workspace.Maps.EliteAcademy
 AcademyMap.LIGHTS_FOLDER = "Lights"
 AcademyMap.MAX_RANGE = 60 -- portée maximale d'une lumière Roblox (studs)
-AcademyMap.ENERGY_PER_BRIGHTNESS = 15000 -- projecteurs : Brightness ≈ énergie Blender / 15000
-AcademyMap.MAX_BRIGHTNESS = 40
+AcademyMap.ENERGY_PER_BRIGHTNESS = 9000 -- projecteurs : Brightness ≈ énergie Blender / 9000 (ART-005 : ×0,6 pour les flaques de lumière)
+AcademyMap.MAX_BRIGHTNESS = 66
 AcademyMap.SPOT_OVERSHOOT = 35 -- un projecteur porte 35 studs au-delà du premier obstacle touché
 AcademyMap.POINT_HEIGHT = 30 -- lumières d'ambiance : hauteur au-dessus de la surface éclairée
 AcademyMap.FLOOD_ANGLE = 40 -- projecteurs larges (rampes, lavages) au-delà de cet angle (degrés)
@@ -20,12 +20,19 @@ AcademyMap.FLOOD_WIDEN = 2 -- élargissement de leur cône (compense la portée 
 -- Matières lumineuses (suffixe des pièces importées) → rendu Roblox.
 export type Glow = { material: Enum.Material, color: Color3, transparency: number?, reflectance: number? }
 AcademyMap.GLOW_PARTS = {
-	Neon = { material = Enum.Material.Neon, color = Color3.fromRGB(31, 209, 255) },
+	-- Blanc froid désaturé (ART-005 : plus de cyan, référence validée = elite/renders/neutral_ArrivalStart.png).
+	Neon = { material = Enum.Material.Neon, color = Color3.fromRGB(185, 205, 215) },
 	NeonRed = { material = Enum.Material.Neon, color = Color3.fromRGB(255, 20, 15) },
 	Warm = { material = Enum.Material.Neon, color = Color3.fromRGB(255, 235, 184) },
 	Glow = { material = Enum.Material.Neon, color = Color3.fromRGB(255, 209, 89) },
 	Glass = { material = Enum.Material.Glass, color = Color3.fromRGB(54, 99, 149), transparency = 0.5 },
-	Floor = { material = Enum.Material.SmoothPlastic, color = Color3.fromRGB(6, 8, 12), reflectance = 0.35 },
+	-- Sol central de l'allée = verre sombre qui laisse voir Avenue_Reflet dessous (effet glace, ART-005).
+	Floor = {
+		material = Enum.Material.Glass,
+		color = Color3.fromRGB(10, 13, 22),
+		transparency = 0.6,
+		reflectance = 0.1,
+	},
 } :: { [string]: Glow }
 
 -- Faisceaux visibles (rayons) pour ces groupes de projecteurs.
@@ -36,23 +43,23 @@ AcademyMap.BEAM_PREFIXES = { "Beam_", "Cross_", "Search_", "Cit_Spire", "Cit_Fan
 AcademyMap.LIGHTING = {
 	ClockTime = 0,
 	Brightness = 0,
-	Ambient = Color3.fromRGB(70, 72, 84),
-	OutdoorAmbient = Color3.fromRGB(46, 50, 62),
-	EnvironmentDiffuseScale = 0.4,
-	EnvironmentSpecularScale = 0.6,
-	ExposureCompensation = 0,
+	Ambient = Color3.fromRGB(84, 92, 108), -- ART-005 : clair-obscur froid (murs moins lilas), le relief vient des lumières locales
+	OutdoorAmbient = Color3.fromRGB(60, 64, 76),
+	EnvironmentDiffuseScale = 0.5,
+	EnvironmentSpecularScale = 1,
+	ExposureCompensation = 0.2,
 	ColorShift_Top = Color3.new(0, 0, 0),
 	ColorShift_Bottom = Color3.new(0, 0, 0),
 }
 AcademyMap.ATMOSPHERE = {
 	Density = 0.3,
 	Haze = 1.2,
-	Color = Color3.fromRGB(120, 130, 155),
-	Decay = Color3.fromRGB(20, 22, 30),
+	Color = Color3.fromRGB(135, 135, 140), -- brume neutre (ART-005, était bleu-gris)
+	Decay = Color3.fromRGB(24, 24, 27),
 	Glare = 0,
 	Offset = 0,
 }
-AcademyMap.BLOOM = { Intensity = 0.8, Size = 30, Threshold = 0.9 }
+AcademyMap.BLOOM = { Intensity = 0.3, Size = 30, Threshold = 0.9 } -- ART-005 : liserés proches sans éblouissement
 
 -- ─── Recalage ───────────────────────────────────────────────────────────────
 

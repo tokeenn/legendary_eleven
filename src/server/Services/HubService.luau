@@ -10,6 +10,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Hub = require(Shared:WaitForChild("Config"):WaitForChild("Hub"))
+local WorldStyle = require(Shared:WaitForChild("Config"):WaitForChild("WorldStyle"))
 local AcademyMap = require(Shared:WaitForChild("Academy"):WaitForChild("AcademyMap"))
 local StadiumMap = require(Shared:WaitForChild("Stadium"):WaitForChild("StadiumMap"))
 
@@ -19,8 +20,6 @@ local Remotes = require(script.Parent.Remotes)
 local COOLDOWN = 1
 local LAMP_COLOR = Color3.fromRGB(255, 233, 176)
 local SPAWN_COLOR = Color3.fromRGB(38, 230, 255)
-local GOLD = Color3.fromHex("D9BE86") -- or Gala (docs/design/ART_DIRECTION.md)
-local NIGHT = Color3.fromHex("0A0F1C")
 
 local HubService = {}
 
@@ -67,11 +66,11 @@ local function addPrompt(part: BasePart, station: Hub.Station, labelOffset: Vect
 	local label = Instance.new("TextLabel")
 	label.Size = UDim2.fromScale(1, 1)
 	label.BackgroundTransparency = 1
-	-- Charte Gala : titres Merriweather, or fin.
-	label.FontFace = Font.new(Font.fromEnum(Enum.Font.Merriweather).Family, Enum.FontWeight.Bold)
+	-- Charte Arène : Montserrat 900 italique (Config/WorldStyle).
+	label.FontFace = WorldStyle.Font.title
 	label.TextScaled = true
-	label.TextColor3 = GOLD
-	label.TextStrokeColor3 = NIGHT
+	label.TextColor3 = WorldStyle.Color.white
+	label.TextStrokeColor3 = WorldStyle.Color.night
 	label.TextStrokeTransparency = 0.2
 	label.Text = if station.soon then station.label .. " · BIENTÔT" else station.label
 	label.Parent = billboard

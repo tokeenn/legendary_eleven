@@ -15,6 +15,7 @@ local Techniques = require(Config:WaitForChild("Techniques"))
 local Styles = require(Config:WaitForChild("Styles"))
 local Schools = require(Config:WaitForChild("Schools"))
 local QuickMatch = require(Config:WaitForChild("QuickMatch"))
+local Formations = require(Config:WaitForChild("Formations"))
 local Tutorial = require(Config:WaitForChild("Tutorial"))
 local Duel = require(Shared:WaitForChild("Match"):WaitForChild("Duel"))
 local Squad = require(Shared:WaitForChild("Squad"))
@@ -46,6 +47,9 @@ type Member = {
 	mp: number,
 	maxMp: number,
 	techniques: { [Kind]: Techniques.Technique },
+	-- Placement tactique (Formations) : la place du joueur dans la formation prime sur son poste au catalogue.
+	slotX: number?,
+	slotY: number?,
 }
 
 type Team = { name: string, members: { Member } } -- members[1] = gardien
@@ -114,27 +118,40 @@ local function member(
 	}
 end
 
-local function homeTeam(data: PlayerData.Data): Team?
+-- Formation choisie pour ce format (défaut si le profil est ancien ou l'id invalide).
+local function formationOf(data: PlayerData.Data, formatId: string): Formations.Formation
+	local chosen = Formations.get(data.formations and (data.formations :: any)[formatId], formatId)
+	return chosen or Formations.BY_ID[Formations.DEFAULT[formatId]]
+end
+
+local function homeTeam(data: PlayerData.Data, formatId: string): Team?
 	local school = Schools.get(data.schoolId)
 	local byUid: { [string]: PlayerData.OwnedPlayer } = {}
 	for _, owned in data.roster do
 		byUid[owned.uid] = owned
 	end
+	local formation = formationOf(data, formatId)
+	local lineups = (data.lineups :: any)[formatId]
 	local members = {}
-	for _, uid in data.lineups.quick do
-		local owned = byUid[uid]
+	-- Place i ↔ lineups[format][i] ; le rôle tactique est celui de la formation.
+	for index, slot in formation.slots do
+		local uid = if type(lineups) == "table" then lineups[index] else nil
+		local owned = if type(uid) == "string" then byUid[uid] else nil
 		local def = if owned then PlayerCatalog.get(owned.playerId) else nil
 		if not owned or not def then
 			return nil -- composition incomplète
 		end
 		local stats = Squad.statsOf(owned :: any) :: PlayerStats.StatBlock
-		table.insert(members, member(def, owned.level, stats, owned.uid))
+		local m = member(def, owned.level, stats, owned.uid)
+		m.role = slot.role
+		m.slotX, m.slotY = slot.x, slot.y
+		table.insert(members, m)
 	end
 	return { name = if school then school.clubName else "Mon équipe", members = members }
 end
 
--- Équipe adverse : un joueur du catalogue par poste (GB, DÉF, MIL, ATT), stats × force.
-local function awayTeam(name: string, level: number, strength: number): Team
+-- Équipe adverse : une formation tirée au hasard pour ce format, un joueur du catalogue par place (stats × force).
+local function awayTeam(name: string, level: number, strength: number, formatId: string): Team
 	local byRole: { [string]: { PlayerCatalog.PlayerDef } } = {}
 	for _, def in PlayerCatalog.LIST do
 		if def.rarity == "Common" or def.rarity == "Rare" then
@@ -142,16 +159,23 @@ local function awayTeam(name: string, level: number, strength: number): Team
 			table.insert(byRole[def.role], def)
 		end
 	end
+	local pool = Formations.forFormat(formatId)
+	local formation = if #pool > 0
+		then pool[rng:NextInteger(1, #pool)]
+		else Formations.BY_ID[Formations.DEFAULT[formatId]]
 	local members = {}
-	for _, role in { "GK", "DF", "MF", "FW" } do
-		local pool = byRole[role] or PlayerCatalog.LIST
-		local def = pool[rng:NextInteger(1, #pool)]
+	for _, slot in formation.slots do
+		local candidates = byRole[slot.role] or PlayerCatalog.LIST
+		local def = candidates[rng:NextInteger(1, #candidates)]
 		local base = Squad.statsOf({ uid = "", playerId = def.id, level = level }) :: PlayerStats.StatBlock
 		local stats = table.clone(base)
 		for stat, value in stats do
 			stats[stat] = math.max(1, math.floor(value * strength))
 		end
-		table.insert(members, member(def, level, stats, nil))
+		local m = member(def, level, stats, nil)
+		m.role = slot.role
+		m.slotX, m.slotY = slot.x, slot.y
+		table.insert(members, m)
 	end
 	return { name = name, members = members }
 end
@@ -177,6 +201,8 @@ local function publicTeam(team: Team)
 			maxFp = m.maxFp,
 			mp = m.mp,
 			maxMp = m.maxMp,
+			x = m.slotX,
+			y = m.slotY,
 		})
 	end
 	return { name = team.name, players = list }
@@ -232,7 +258,7 @@ local function askCoach(session: Session, kind: Kind, homeIndex: number, awayInd
 	return choice
 end
 
-type Strike = { value: number, command: Command, technique: string?, failed: boolean }
+type Strike = { value: number, command: Command, technique: string?, techniqueId: string?, failed: boolean }
 
 local function strike(
 	m: Member,
@@ -263,6 +289,7 @@ local function strike(
 		value = math.floor(value + 0.5),
 		command = command,
 		technique = if technique then technique.displayName else nil,
+		techniqueId = if technique then technique.id else nil, -- rendu : Config/TechniqueFX (cinématique client)
 		failed = failed,
 	}
 end
@@ -400,12 +427,22 @@ local function finish(session: Session)
 	data.prestige += prestige
 	data.notoriety += notoriety
 	data.notorietyLifetime += notoriety
+	-- XP de match (GD-001) : plafonnée à la rareté ; première victoire officielle du jour = XP ×2.
+	local xpGain = reward.xp
+	local today = os.time() // 86400
+	local firstWin = outcome == "win" and not training and data.firstWinDay ~= today
+	if firstWin then
+		data.firstWinDay = today
+		xpGain = math.floor(xpGain * QuickMatch.FIRST_WIN_XP_MULTIPLIER)
+	end
 	local levelUps = 0
 	for _, m in session.home.members do
 		for _, owned in data.roster do
 			if owned.uid == m.uid then
+				local def = PlayerCatalog.get(owned.playerId)
+				local cap = if def then Progression.maxLevel(def.rarity) else nil
 				local before = owned.level
-				owned.level, owned.xp = Progression.addXP(owned.level, owned.xp, reward.xp)
+				owned.level, owned.xp = Progression.addXP(owned.level, owned.xp, xpGain, cap)
 				levelUps += owned.level - before
 			end
 		end
@@ -419,7 +456,13 @@ local function finish(session: Session)
 		type = "end",
 		outcome = outcome,
 		score = table.clone(session.score),
-		rewards = { prestige = prestige, notoriety = notoriety, xp = reward.xp, levelUps = levelUps },
+		rewards = {
+			prestige = prestige,
+			notoriety = notoriety,
+			xp = xpGain,
+			levelUps = levelUps,
+			firstWin = firstWin,
+		},
 	})
 	CoachService.push(player)
 end
@@ -482,7 +525,9 @@ function MatchService.start()
 		if not StationCheck.at(player, station, STATION_MARGIN) then
 			return { ok = false, error = "not_at_station" }
 		end
-		local home = homeTeam(data)
+		-- Le moteur ne joue pour l'instant que le 4v4 : placement selon la formation du format « quick ».
+		local matchFormat = "quick"
+		local home = homeTeam(data, matchFormat)
 		if not home then
 			return { ok = false, error = "lineup_incomplete" }
 		end
@@ -490,16 +535,18 @@ function MatchService.start()
 		local tutorial = mode == "official" and isTutorialMatch(data)
 		local level = averageLevel(home)
 		local away = if tutorial
-			then awayTeam(QuickMatch.TUTORIAL_OPPONENT, level, QuickMatch.TUTORIAL_STRENGTH)
+			then awayTeam(QuickMatch.TUTORIAL_OPPONENT, level, QuickMatch.TUTORIAL_STRENGTH, matchFormat)
 			elseif mode == "training" then awayTeam(
 				QuickMatch.TRAINING.opponent,
 				level,
-				QuickMatch.TRAINING.strength
+				QuickMatch.TRAINING.strength,
+				matchFormat
 			)
 			else awayTeam(
 				QuickMatch.OPPONENTS[rng:NextInteger(1, #QuickMatch.OPPONENTS)],
 				level,
-				rng:NextNumber(QuickMatch.STRENGTH_MIN, QuickMatch.STRENGTH_MAX)
+				rng:NextNumber(QuickMatch.STRENGTH_MIN, QuickMatch.STRENGTH_MAX),
+				matchFormat
 			)
 		local session: Session = {
 			id = HttpService:GenerateGUID(false),

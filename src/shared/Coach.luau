@@ -14,6 +14,9 @@ export type CoachProfile = {
 	incomeMultiplier: number,
 	trainingTimeMultiplier: number,
 	tacticCostMultiplier: number,
+	-- Rendement d'entraînement (PROGRESSION.md § 5) : fraction ajoutée aux objets d'XP produits (0,05 = +5 %).
+	-- Lu par l'entraînement (§ 6) quand il existera.
+	trainingYield: number,
 	styleAffinity: { [Styles.Style]: number }, -- bonus en %
 	roleAffinity: { [Techniques.Role]: number }, -- bonus en %
 	facilityLevel: number,
@@ -37,6 +40,7 @@ local function applyBonus(profile: CoachProfile, bonus: Types.Bonus)
 	profile.incomeMultiplier *= bonus.incomeMultiplier or 1
 	profile.trainingTimeMultiplier *= bonus.trainingTimeMultiplier or 1
 	profile.tacticCostMultiplier *= bonus.tacticCostMultiplier or 1
+	profile.trainingYield += bonus.trainingYield or 0
 	if bonus.styleAffinity then
 		local style = bonus.styleAffinity.style
 		profile.styleAffinity[style] = (profile.styleAffinity[style] or 0) + bonus.styleAffinity.percent
@@ -55,6 +59,7 @@ function Coach.compute(schoolId: string?, surnameId: string?): CoachProfile
 		incomeMultiplier = 1,
 		trainingTimeMultiplier = 1,
 		tacticCostMultiplier = 1,
+		trainingYield = 0,
 		styleAffinity = {},
 		roleAffinity = {},
 		facilityLevel = 1,
@@ -72,9 +77,6 @@ function Coach.compute(schoolId: string?, surnameId: string?): CoachProfile
 	if surname then
 		applyBonus(profile, surname.bonus)
 	end
-
-	-- Le charisme augmente aussi le gain de notoriété : +1 % par point au-dessus de la base.
-	profile.notorietyMultiplier *= 1 + (profile.stats.charisma - base) / 100
 
 	return profile
 end

@@ -48,6 +48,8 @@ local AcademyService = require(Services:WaitForChild("AcademyService"))
 local StadiumService = require(Services:WaitForChild("StadiumService"))
 local MatchService = require(Services:WaitForChild("MatchService"))
 local MonetizationService = require(Services:WaitForChild("MonetizationService"))
+local ProgressionService = require(Services:WaitForChild("ProgressionService"))
+local TitleService = require(Services:WaitForChild("TitleService"))
 
 -- Ordre important : fondateurs ajoutés, puis compositions remplies, avant le premier envoi du profil.
 OfficeService.start()
@@ -59,11 +61,10 @@ SquadService.start()
 CoachService.start()
 MatchService.start()
 MonetizationService.start()
+ProgressionService.start()
+TitleService.start()
 PlayerData.start()
 
 print(
-	("[Legendary Eleven] Config OK — %d techniques, %d équipes (arc 1)"):format(
-		techniqueCount,
-		#Teams.ARC_1
-	)
+	("[Legends Eleven] Config OK — %d techniques, %d équipes (arc 1)"):format(techniqueCount, #Teams.ARC_1)
 )

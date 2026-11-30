@@ -8,8 +8,8 @@ local OfficeLighting = {}
 OfficeLighting.LIGHTING = {
 	ClockTime = 19, -- crépuscule : ciel bleu profond plutôt que noir absolu derrière la baie
 	Brightness = 1.6,
-	Ambient = Color3.fromRGB(58, 50, 46),
-	OutdoorAmbient = Color3.fromRGB(44, 48, 62),
+	Ambient = Color3.fromRGB(95, 85, 75), -- bureau v2 (ART-005) : vrai bureau chaud, sans néons
+	OutdoorAmbient = Color3.fromRGB(80, 80, 90),
 	EnvironmentDiffuseScale = 0.35,
 	EnvironmentSpecularScale = 0.5,
 	ExposureCompensation = 0.1,
@@ -33,7 +33,7 @@ OfficeLighting.COLOR = {
 	Brightness = 0,
 	Contrast = 0.15,
 	Saturation = -0.1,
-	TintColor = Color3.fromRGB(255, 246, 234),
+	TintColor = Color3.fromRGB(255, 255, 255), -- bureau v2 : pas d'étalonnage teinté
 }
 
 return OfficeLighting

@@ -10,6 +10,8 @@ local Theme = require(script.Parent.Theme)
 local Config = ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config")
 local Schools = require(Config:WaitForChild("Schools"))
 local Countries = require(Config:WaitForChild("Countries"))
+local UIImages = require(Config:WaitForChild("UIImages"))
+local Rarities = require(Config:WaitForChild("Rarities"))
 
 local C = {}
 
@@ -107,7 +109,273 @@ local function frame(parent: Instance, props: { [string]: any }): Frame
 	return f
 end
 
--- ─── Ornement : filet or, losange à chaque bout, losange évidé au centre ───
+-- ─── Parallélogramme « Arène » (pente 0,32) ────────────────────────────────
+-- Corps rectangulaire + deux embouts. Si les sprites sont téléversés (Config/UIImages), les embouts sont des
+-- ImageLabel teintés ; sinon un UIGradient à arête nette découpe le triangle (repli sans asset).
+export type Slant = {
+	frame: Frame,
+	body: Frame,
+	setColor: (tint: Color3) -> (),
+	setTransparency: (transparency: number) -> (),
+	setCapTransparency: (left: number, right: number) -> (),
+}
+
+local function makeCap(
+	parent: Frame,
+	side: "left" | "right",
+	width: number,
+	height: number,
+	x: number,
+	tint: Color3,
+	transparency: number
+): GuiObject
+	local id = UIImages.get(if side == "left" then "sprite_slant_left" else "sprite_slant_right")
+	if id then
+		local img = Instance.new("ImageLabel")
+		img.Name = if side == "left" then "CapLeft" else "CapRight"
+		img.BackgroundTransparency = 1
+		img.ScaleType = Enum.ScaleType.Stretch
+		img.Image = id
+		img.ImageColor3 = tint
+		img.ImageTransparency = transparency
+		img.Size = UDim2.fromOffset(width, height)
+		img.Position = UDim2.fromOffset(x, 0)
+		img.ZIndex = 2
+		img.Parent = parent
+		return img
+	end
+	local cap = Instance.new("Frame")
+	cap.Name = if side == "left" then "CapLeft" else "CapRight"
+	cap.BorderSizePixel = 0
+	cap.BackgroundColor3 = tint
+	cap.BackgroundTransparency = transparency
+	cap.Size = UDim2.fromOffset(width, height)
+	cap.Position = UDim2.fromOffset(x, 0)
+	cap.ZIndex = 2
+	local gradient = Instance.new("UIGradient")
+	gradient.Rotation = if side == "left" then 135 else -45
+	gradient.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0),
+		NumberSequenceKeypoint.new(0.49, 0),
+		NumberSequenceKeypoint.new(0.5, 1),
+		NumberSequenceKeypoint.new(1, 1),
+	})
+	gradient.Parent = cap
+	cap.Parent = parent
+	return cap
+end
+
+function C.slant(parent: Instance, size: Vector2, tint: Color3, transparency: number?, order: number?): Slant
+	local t = transparency or 0
+	local s = math.max(1, math.floor(size.Y * Theme.SKEW))
+	local hasSprites = UIImages.get("sprite_slant_left") ~= nil and UIImages.get("sprite_slant_right") ~= nil
+	local root = frame(parent, {
+		Name = "Slant",
+		BackgroundTransparency = 1,
+		Size = UDim2.fromOffset(size.X + (if hasSprites then s else 0), size.Y),
+		LayoutOrder = order or 0,
+	})
+	local body = frame(root, {
+		Name = "Body",
+		Position = UDim2.fromOffset(0, 0),
+		Size = UDim2.fromOffset(size.X, size.Y),
+		BackgroundColor3 = tint,
+		BackgroundTransparency = t,
+		ZIndex = 1,
+	})
+	local caps = {}
+	-- Sans les sprites (ids à 0), on garde un rectangle propre ; avec les sprites, les embouts donnent la pente.
+	if hasSprites then
+		-- `size.X` = largeur du bas ; le haut est décalé de s vers la droite ; total = W + s.
+		body.Position = UDim2.fromOffset(s, 0)
+		body.Size = UDim2.fromOffset(math.max(0, size.X - s), size.Y) -- corps de s à W (sans chevaucher l’embout droit)
+		caps = {
+			makeCap(root, "left", s, size.Y, 0, tint, t),
+			makeCap(root, "right", s, size.Y, size.X, tint, t),
+		}
+	end
+	local function setCapTransparency(left: number, right: number)
+		local values = { left, right }
+		for index, cap in caps do
+			if cap:IsA("ImageLabel") then
+				cap.ImageTransparency = values[index]
+			else
+				(cap :: Frame).BackgroundTransparency = values[index]
+			end
+		end
+	end
+	return {
+		frame = root,
+		body = body,
+		setCapTransparency = setCapTransparency,
+		setColor = function(value: Color3)
+			body.BackgroundColor3 = value
+			for _, cap in caps do
+				if cap:IsA("ImageLabel") then
+					cap.ImageColor3 = value
+				else
+					(cap :: Frame).BackgroundColor3 = value
+				end
+			end
+		end,
+		setTransparency = function(value: number)
+			body.BackgroundTransparency = value
+			for _, cap in caps do
+				if cap:IsA("ImageLabel") then
+					cap.ImageTransparency = value
+				else
+					(cap :: Frame).BackgroundTransparency = value
+				end
+			end
+		end,
+	}
+end
+
+-- ─── En-tête de section Arène : plaque nuit, bloc orange, titre blanc, filet cyan ──
+function C.sectionHeader(parent: Instance, title: string, order: number?): Frame
+	local header = frame(parent, {
+		Name = "SectionHeader",
+		Size = UDim2.new(1, 0, 0, 66),
+		BackgroundColor3 = color.night,
+		BackgroundTransparency = 0.05,
+		LayoutOrder = order or 0,
+	})
+	frame(header, {
+		Name = "IconBlock",
+		Size = UDim2.fromOffset(92, 66),
+		BackgroundColor3 = color.orange,
+	})
+	-- Étoile = sprite `star.png` (Montserrat n'a pas le glyphe « ★ »).
+	local starId = UIImages.get("sprite_star")
+	if starId then
+		local star = Instance.new("ImageLabel")
+		star.Name = "Star"
+		star.BackgroundTransparency = 1
+		star.Image = starId
+		star.ImageColor3 = color.white
+		star.ScaleType = Enum.ScaleType.Fit
+		star.AnchorPoint = Vector2.new(0.5, 0.5)
+		star.Position = UDim2.fromOffset(46, 33)
+		star.Size = UDim2.fromOffset(42, 42)
+		star.Parent = header
+	end
+	local label = C.text({
+		text = title,
+		font = font.title,
+		size = Theme.Size.window,
+		color = color.white,
+		parent = header,
+	})
+	label.AutomaticSize = Enum.AutomaticSize.None
+	label.Position = UDim2.fromOffset(106, 0)
+	label.Size = UDim2.new(1, -116, 1, 0)
+	label.TextYAlignment = Enum.TextYAlignment.Center
+	frame(header, {
+		Name = "CyanRule",
+		AnchorPoint = Vector2.new(0, 1),
+		Position = UDim2.fromScale(0, 1),
+		Size = UDim2.new(1, 0, 0, 3),
+		BackgroundColor3 = color.cyan,
+	})
+	return header
+end
+
+-- ─── Ligne de rareté Arène : bloc plein, étoiles nuit, nom blanc, gros chiffre orange ──
+function C.rarityRow(
+	parent: Instance,
+	rarity: Rarities.Rarity,
+	labelText: string,
+	value: string,
+	order: number?
+): Frame
+	local glow = Theme.rarityGlow(rarity)
+	local row = frame(parent, {
+		Name = "RarityRow",
+		Size = UDim2.new(1, 0, 0, 38),
+		BackgroundTransparency = 1,
+		LayoutOrder = order or 0,
+	})
+	local bg = frame(row, {
+		Name = "Fill",
+		Size = UDim2.fromScale(1, 1),
+		BackgroundColor3 = glow,
+		BackgroundTransparency = 0.15,
+		ZIndex = 1,
+	})
+	local gradient = Instance.new("UIGradient")
+	gradient.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.05),
+		NumberSequenceKeypoint.new(1, 0.75),
+	})
+	gradient.Parent = bg
+	frame(row, {
+		Name = "Block",
+		Size = UDim2.fromOffset(120, 38),
+		BackgroundColor3 = glow,
+		ZIndex = 2,
+	})
+	local stars = C.stars(row, Theme.RARITY_STARS[rarity], color.night, 14, 1)
+	stars.AnchorPoint = Vector2.new(0, 0.5)
+	stars.Position = UDim2.fromOffset(20, 19)
+	stars.ZIndex = 3
+	local nameShadow = C.text({
+		text = labelText,
+		font = font.title,
+		size = 17,
+		color = color.abyss,
+		parent = row,
+	})
+	nameShadow.AutomaticSize = Enum.AutomaticSize.None
+	nameShadow.Position = UDim2.fromOffset(133, 1)
+	nameShadow.Size = UDim2.new(1, -260, 1, 0)
+	nameShadow.TextYAlignment = Enum.TextYAlignment.Center
+	nameShadow.TextTransparency = 0.35
+	nameShadow.ZIndex = 2
+	local name = C.text({
+		text = labelText,
+		font = font.title,
+		size = 17,
+		color = color.white,
+		parent = row,
+	})
+	name.AutomaticSize = Enum.AutomaticSize.None
+	name.Position = UDim2.fromOffset(132, 0)
+	name.Size = UDim2.new(1, -260, 1, 0)
+	name.TextYAlignment = Enum.TextYAlignment.Center
+	name.ZIndex = 3
+	-- Pourcentage blanc avec ombre ; orange réservé à Mythique (maquettes Arene_*).
+	local amountColor = if rarity == "Mythic" then color.orange else color.white
+	local amountShadow = C.text({
+		text = value,
+		font = font.title,
+		size = 26,
+		color = color.abyss,
+		align = Enum.TextXAlignment.Right,
+		parent = row,
+	})
+	amountShadow.AutomaticSize = Enum.AutomaticSize.None
+	amountShadow.AnchorPoint = Vector2.new(1, 0)
+	amountShadow.Position = UDim2.new(1, 1, 0, 1)
+	amountShadow.Size = UDim2.new(0, 110, 1, 0)
+	amountShadow.TextYAlignment = Enum.TextYAlignment.Center
+	amountShadow.TextTransparency = 0.35
+	amountShadow.ZIndex = 2
+	local amount = C.text({
+		text = value,
+		font = font.title,
+		size = 26,
+		color = amountColor,
+		align = Enum.TextXAlignment.Right,
+		parent = row,
+	})
+	amount.AutomaticSize = Enum.AutomaticSize.None
+	amount.AnchorPoint = Vector2.new(1, 0)
+	amount.Position = UDim2.fromScale(1, 0)
+	amount.Size = UDim2.new(0, 110, 1, 0)
+	amount.TextYAlignment = Enum.TextYAlignment.Center
+	amount.ZIndex = 3
+	return row
+end
 
 function C.ornament(parent: Instance, order: number, tint: Color3?, width: UDim?): Frame
 	local ink = tint or color.gold
@@ -196,35 +464,27 @@ function C.paperCard(parent: Instance, fill: Color3?): (Frame, Frame)
 		Size = UDim2.new(1, 0, 0, 0),
 		AutomaticSize = Enum.AutomaticSize.Y,
 	})
-	-- Ombre douce tout autour (nuit 0,5).
-	local shadow = frame(holder, {
+	-- Ombre nette décalée (Arène) : abyss 0,5.
+	frame(holder, {
 		Name = "Shadow",
-		BackgroundColor3 = color.night,
+		BackgroundColor3 = color.abyss,
 		BackgroundTransparency = Theme.SHADOW_TRANSPARENCY,
-		Position = UDim2.fromOffset(-Theme.SHADOW, -Theme.SHADOW + 2),
-		Size = UDim2.new(1, Theme.SHADOW * 2, 1, Theme.SHADOW * 2),
+		Position = UDim2.fromOffset(Theme.SHADOW, Theme.SHADOW),
+		Size = UDim2.new(1, 0, 1, 0),
 		ZIndex = 1,
 	})
-	C.corner(shadow, Theme.CORNER + Theme.SHADOW)
 
 	local card = frame(holder, {
 		Name = "Card",
-		BackgroundColor3 = fill or color.cream,
+		BackgroundColor3 = fill or color.night,
+		BackgroundTransparency = 0.04,
 		Size = UDim2.new(1, 0, 0, 0),
 		AutomaticSize = Enum.AutomaticSize.Y,
 		ZIndex = 2,
 	})
-	C.corner(card)
-	-- Filet intérieur or foncé (inset 6 px).
-	local inner = frame(card, {
-		Name = "Inset",
-		BackgroundTransparency = 1,
-		Position = UDim2.fromOffset(6, 6),
-		Size = UDim2.new(1, -12, 1, -12),
-		ZIndex = 2,
-	})
-	C.corner(inner, Theme.CORNER - 4)
-	C.stroke(inner, color.goldDeep, 1).Transparency = 0.35
+	C.corner(card, Theme.CORNER)
+	-- Contour blanc 35 % (Arène).
+	C.stroke(card, color.white, 2).Transparency = 0.35
 	return holder, card
 end
 
@@ -232,7 +492,7 @@ end
 function C.clip(_holder: Frame) end
 
 -- ─── En-tête de fiche (API historique banner) ──────────────────────────────
--- Étiquette (BuilderSans, or foncé, capitales) → titre Merriweather → ornement aux couleurs de l'école.
+-- Étiquette (Montserrat 800i, capitales) → titre → ornement aux couleurs de l'école.
 
 function C.banner(parent: Instance, order: number): (TextLabel, TextLabel, Frame)
 	local slot = frame(parent, {
@@ -247,7 +507,7 @@ function C.banner(parent: Instance, order: number): (TextLabel, TextLabel, Frame
 		text = "",
 		font = font.uiBold,
 		size = Theme.Size.tag,
-		color = color.goldDeep,
+		color = color.cyan,
 		order = 1,
 		parent = slot,
 	})
@@ -255,7 +515,7 @@ function C.banner(parent: Instance, order: number): (TextLabel, TextLabel, Frame
 		text = "",
 		font = font.title,
 		size = Theme.Size.window,
-		color = color.ink,
+		color = color.white,
 		order = 2,
 		parent = slot,
 	})
@@ -301,7 +561,7 @@ local function pressFeedback(face: GuiButton, scale: UIScale, baseColor: () -> C
 end
 
 function C.button(parent: Instance, label: string, fill: Color3, order: number): TextButton
-	local primary = Theme.luminance(fill) >= 0.6
+	local primary = fill == color.cyan or fill == color.yellow
 	local root = frame(parent, {
 		BackgroundTransparency = 1,
 		Size = UDim2.new(1, 0, 0, 48 + Theme.BUTTON_DEPTH),
@@ -318,41 +578,67 @@ function C.button(parent: Instance, label: string, fill: Color3, order: number):
 	face:SetAttribute("Fill", fill)
 	face:SetAttribute("Primary", primary)
 	face.Parent = root
-	pill(face)
+	C.corner(face, Theme.CORNER_SMALL)
 	local scale = Instance.new("UIScale")
 	scale.Parent = face
 
+	-- Tranche « physique » du bouton Arène (face posée dessus).
+	local tranche = frame(root, {
+		Name = "Tranche",
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.new(0.5, 0, 0.5, Theme.BUTTON_DEPTH / 2),
+		Size = UDim2.new(1, -4, 1, -Theme.BUTTON_DEPTH),
+		BackgroundColor3 = if primary then color.cyanDeep else color.nightLight,
+		BackgroundTransparency = if primary then 0 else 0.2,
+		ZIndex = 1,
+	})
+	C.corner(tranche, Theme.CORNER_SMALL)
+	face.ZIndex = 2
+
 	local stroke: UIStroke
 	if primary then
-		face.BackgroundColor3 = color.cream
+		face.BackgroundColor3 = fill
 		face.FontFace = font.title
-		face.TextSize = 19
-		face.TextColor3 = color.slate
-		-- Filet intérieur crème + ombre nuit tout autour.
+		face.TextSize = 22
+		face.TextColor3 = color.night
+		-- Chevrons Arène à gauche.
+		local chevrons = C.text({
+			text = "››",
+			font = font.title,
+			size = 24,
+			color = color.night,
+			parent = face,
+		})
+		chevrons.AutomaticSize = Enum.AutomaticSize.None
+		chevrons.AnchorPoint = Vector2.new(0, 0.5)
+		chevrons.Position = UDim2.new(0, 12, 0.5, 0)
+		chevrons.Size = UDim2.fromOffset(28, 24)
+		chevrons.TextXAlignment = Enum.TextXAlignment.Left
+		chevrons.ZIndex = 3
 		local inner = frame(
 			face,
 			{ BackgroundTransparency = 1, Position = UDim2.fromOffset(3, 3), Size = UDim2.new(1, -6, 1, -6) }
 		)
-		pill(inner)
-		C.stroke(inner, color.creamLine, 1.2)
-		stroke = C.stroke(face, color.night, 3)
-		stroke.Transparency = 0.5
+		C.corner(inner, Theme.CORNER_SMALL)
+		C.stroke(inner, color.white, 1.2).Transparency = 0.15
+		stroke = C.stroke(face, color.white, 2)
+		stroke.Transparency = 0.1
 	else
-		face.BackgroundColor3 = color.night
-		face.BackgroundTransparency = 0.4
-		face.FontFace = font.ui
-		face.TextSize = 15
-		face.TextColor3 = color.cream
-		stroke = C.stroke(face, color.gold, 1.3)
-		stroke.Transparency = Theme.STROKE_TRANSPARENCY
+		face.BackgroundColor3 = color.abyss
+		face.BackgroundTransparency = 0.15
+		face.FontFace = font.uiBold
+		face.TextSize = 14
+		face.TextColor3 = color.white
+		stroke = C.stroke(face, color.white, 1.5)
+		stroke.Transparency = 0.5
 	end
 	local function baseColor(): Color3
-		return if primary then color.cream else color.night
+		return if primary then fill else color.abyss
 	end
 	pressFeedback(face, scale, baseColor, function(hover)
 		if primary then
-			stroke.Color = if hover then color.gold else color.night
-			stroke.Transparency = if hover then 0.1 else 0.5
+			stroke.Color = color.white
+			stroke.Transparency = if hover then 0 else 0.2
 		else
 			stroke.Transparency = if hover then 0 else Theme.STROKE_TRANSPARENCY
 		end
@@ -379,7 +665,7 @@ function C.setEnabled(face: TextButton, enabled: boolean)
 	local primary = face:GetAttribute("Primary") == true
 	face.BackgroundTransparency = if primary
 		then (if enabled then 0 else 0.5)
-		else (if enabled then 0.4 else 0.7)
+		else (if enabled then 0.15 else 0.6)
 end
 
 -- Bouton principal crème (tirage, « Partir »…) : deux lignes, coût puis action ; badge promo facultatif.
@@ -402,15 +688,38 @@ function C.creamButton(parent: Instance, action: string, order: number, size: Ve
 	face.Text = ""
 	face.LayoutOrder = order
 	face.Parent = parent
-	pill(face)
-	local shadow = C.stroke(face, color.night, 3)
-	shadow.Transparency = 0.5
+	C.corner(face, Theme.CORNER_SMALL)
+	-- Tranche Arène : bande plus foncée sous la face.
+	frame(face, {
+		Name = "Tranche",
+		AnchorPoint = Vector2.new(0, 1),
+		Position = UDim2.fromScale(0, 1),
+		Size = UDim2.new(1, 0, 0, 5),
+		BackgroundColor3 = color.cyanDeep,
+		ZIndex = 1,
+	})
+	local shadow = C.stroke(face, color.white, 2)
+	shadow.Transparency = 0.15
 	local inner = frame(
 		face,
-		{ BackgroundTransparency = 1, Position = UDim2.fromOffset(4, 4), Size = UDim2.new(1, -8, 1, -8) }
+		{ BackgroundTransparency = 1, Position = UDim2.fromOffset(4, 4), Size = UDim2.new(1, -8, 1, -12) }
 	)
-	pill(inner)
-	local innerStroke = C.stroke(inner, color.creamLine, 1.2)
+	C.corner(inner, Theme.CORNER_SMALL)
+	local innerStroke = C.stroke(inner, color.white, 1.2)
+	innerStroke.Transparency = 0.35
+	local chevrons = C.text({
+		text = "››",
+		font = font.title,
+		size = 22,
+		color = color.night,
+		parent = face,
+	})
+	chevrons.AutomaticSize = Enum.AutomaticSize.None
+	chevrons.AnchorPoint = Vector2.new(0, 0.5)
+	chevrons.Position = UDim2.new(0, 12, 0.48, 0)
+	chevrons.Size = UDim2.fromOffset(26, 22)
+	chevrons.TextXAlignment = Enum.TextXAlignment.Left
+	chevrons.ZIndex = 3
 	local scale = Instance.new("UIScale")
 	scale.Parent = face
 
@@ -507,26 +816,25 @@ function C.creamButton(parent: Instance, action: string, order: number, size: Ve
 end
 
 -- Bouton fermer rond (encre sur parchemin, crème sur nuit).
-function C.closeButton(parent: Instance, onDark: boolean?): TextButton
+function C.closeButton(parent: Instance, _onDark: boolean?): TextButton
 	local b = Instance.new("TextButton")
 	b.Name = "Close"
 	b.Size = UDim2.fromOffset(44, 44)
-	b.BackgroundColor3 = if onDark then color.night else color.ink
-	b.BackgroundTransparency = if onDark then 0.4 else 0
+	-- Arène : carré rouge, croix blanche (onDark conservé pour compatibilité).
+	b.BackgroundColor3 = color.red
+	b.BackgroundTransparency = 0
 	b.Text = "✕"
-	b.FontFace = font.uiBold
+	b.FontFace = font.title
 	b.TextSize = 20
-	b.TextColor3 = color.cream
+	b.TextColor3 = color.white
 	b.AutoButtonColor = false
 	b.Parent = parent
-	pill(b)
-	if onDark then
-		C.stroke(b, color.gold, 1.3)
-	end
+	C.corner(b, Theme.CORNER_SMALL)
+	C.stroke(b, color.white, 1.5).Transparency = 0.25
 	local scale = Instance.new("UIScale")
 	scale.Parent = b
 	pressFeedback(b, scale, function()
-		return if onDark then color.night else color.ink
+		return color.red
 	end, function() end)
 	return b
 end
@@ -538,17 +846,17 @@ function C.tag(parent: Instance, text: string, order: number?): TextLabel
 	t.Name = "Tag"
 	t.AutomaticSize = Enum.AutomaticSize.X
 	t.Size = UDim2.fromOffset(0, 26)
-	t.BackgroundColor3 = color.night
-	t.BackgroundTransparency = 0.6
+	-- Arène : étiquette blanche, texte nuit, capitales italiques.
+	t.BackgroundColor3 = color.white
+	t.BackgroundTransparency = 0
 	t.FontFace = font.uiBold
 	t.TextSize = Theme.Size.tag
-	t.TextColor3 = color.gold
+	t.TextColor3 = color.night
 	t.Text = text
 	t.LayoutOrder = order or 0
 	t.Parent = parent
-	pill(t)
-	C.stroke(t, color.gold, 1.2)
-	C.padding(t, 18, 0)
+	C.corner(t, Theme.CORNER_SMALL)
+	C.padding(t, 16, 0)
 	return t
 end
 
@@ -563,62 +871,496 @@ function C.stars(parent: Instance, count: number, tint: Color3, size: number?, o
 		LayoutOrder = order or 0,
 	})
 	C.list(row, 2, true)
+	-- Sprite `star.png` (Montserrat n'a pas le glyphe « ★ » : la police de secours le rendait minuscule).
+	local starId = UIImages.get("sprite_star")
 	for i = 1, count do
-		local star = Instance.new("TextLabel")
+		local star: GuiObject
+		if starId then
+			local image = Instance.new("ImageLabel")
+			image.Image = starId
+			image.ImageColor3 = tint
+			image.ScaleType = Enum.ScaleType.Fit
+			star = image
+		else
+			local text = Instance.new("TextLabel")
+			text.FontFace = font.uiBold
+			text.TextSize = s
+			text.Text = "★"
+			text.TextColor3 = tint
+			star = text
+		end
 		star.BackgroundTransparency = 1
 		star.Size = UDim2.fromOffset(s, s)
-		star.FontFace = font.uiBold
-		star.TextSize = s
-		star.Text = "★"
-		star.TextColor3 = tint
 		star.LayoutOrder = i
 		star.Parent = row
 	end
 	return row
 end
 
+-- ─── Bouton principal « physique » (spec § 2, PressButton) ─────────────────
+-- Tranche foncée décalée de 6 px + face penchée + reflet + chevrons sprite + libellé (+ coût facultatif).
+-- `frame` (posé par l'appelant) contient tout ; taille W + pente, H + 6.
+
+export type PressButton = {
+	frame: Frame,
+	button: TextButton,
+	setAction: (text: string) -> (),
+	setCost: (text: string) -> (),
+	-- Coût en étoile (sprite) : libellé numérique sans le glyphe « ★ ».
+	setStarCost: (text: string) -> (),
+	setEnabled: (enabled: boolean) -> (),
+}
+
+function C.pressButton(
+	parent: Instance,
+	size: Vector2,
+	faceColor: Color3,
+	deepColor: Color3,
+	action: string
+): PressButton
+	local w, h = size.X, size.Y
+	local skew = math.max(1, math.floor(h * Theme.SKEW))
+	local holder = frame(parent, {
+		Name = "PressButton",
+		BackgroundTransparency = 1,
+		Size = UDim2.fromOffset(w + skew, h + 6),
+	})
+	local edge = C.slant(holder, Vector2.new(w, h), deepColor, 0)
+	edge.frame.Position = UDim2.fromOffset(0, 6)
+	edge.frame.ZIndex = 1
+	local face = C.slant(holder, Vector2.new(w, h), faceColor, 0)
+	face.frame.ZIndex = 2
+	local shine = frame(face.body, {
+		Size = UDim2.new(1, 0, 0.45, 0),
+		BackgroundColor3 = color.white,
+		BackgroundTransparency = 0.72,
+		ZIndex = 3,
+	})
+	shine.Name = "Shine"
+	local chevronId = UIImages.get("sprite_chevron")
+	if chevronId then
+		-- Double chevron « » (maquettes Arene_*) : deux sprites de 22 px.
+		for index, x in { 16, 30 } do
+			local chevron = Instance.new("ImageLabel")
+			chevron.Name = "Chevron" .. index
+			chevron.BackgroundTransparency = 1
+			chevron.Image = chevronId
+			chevron.ImageColor3 = color.night
+			chevron.AnchorPoint = Vector2.new(0, 0.5)
+			chevron.Position = UDim2.new(0, x, 0.5, 0)
+			chevron.Size = UDim2.fromOffset(22, 22)
+			chevron.ZIndex = 4
+			chevron.Parent = face.frame
+		end
+	end
+	local actionLabel =
+		C.text({ text = action, font = font.title, size = 22, color = color.night, parent = face.frame })
+	actionLabel.AutomaticSize = Enum.AutomaticSize.None
+	actionLabel.Position = UDim2.fromOffset(46, 0)
+	actionLabel.Size = UDim2.new(1, -58, 1, 0)
+	actionLabel.TextXAlignment = Enum.TextXAlignment.Center
+	actionLabel.TextYAlignment = Enum.TextYAlignment.Center
+	actionLabel.ZIndex = 4
+	-- Coût libre (sous-titre sans étoile, ex. destination du bus).
+	local costLabel =
+		C.text({ text = "", font = font.uiBold, size = 17, color = color.night, parent = face.frame })
+	costLabel.AutomaticSize = Enum.AutomaticSize.None
+	costLabel.Position = UDim2.new(0, 46, 0.62, 0)
+	costLabel.Size = UDim2.new(1, -58, 0, 20)
+	costLabel.TextXAlignment = Enum.TextXAlignment.Center
+	costLabel.ZIndex = 4
+	-- Coût en étoile (sprite `star.png`, jamais le glyphe « ★ ») : étoile + nombre 900i 16, centrés.
+	local starCost = Instance.new("Frame")
+	starCost.Name = "StarCost"
+	starCost.BackgroundTransparency = 1
+	starCost.AnchorPoint = Vector2.new(0.5, 0)
+	starCost.Position = UDim2.fromOffset(w / 2, math.floor(h * 0.62))
+	starCost.Size = UDim2.fromOffset(120, 22)
+	starCost.ZIndex = 4
+	starCost.Visible = false
+	starCost.Parent = face.frame
+	local starList = Instance.new("UIListLayout")
+	starList.FillDirection = Enum.FillDirection.Horizontal
+	starList.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	starList.VerticalAlignment = Enum.VerticalAlignment.Center
+	starList.Padding = UDim.new(0, 5)
+	starList.Parent = starCost
+	local starIcon = Instance.new("ImageLabel")
+	starIcon.Name = "Star"
+	starIcon.BackgroundTransparency = 1
+	starIcon.Image = UIImages.get("sprite_star") or ""
+	starIcon.ImageColor3 = color.night
+	starIcon.ScaleType = Enum.ScaleType.Fit
+	starIcon.Size = UDim2.fromOffset(15, 15)
+	starIcon.ZIndex = 5
+	starIcon.Parent = starCost
+	local starValue =
+		C.text({ text = "", font = font.title, size = 16, color = color.night, parent = starCost })
+	starValue.AutomaticSize = Enum.AutomaticSize.X
+	starValue.Size = UDim2.fromOffset(0, 22)
+	starValue.TextYAlignment = Enum.TextYAlignment.Center
+	starValue.ZIndex = 5
+
+	local button = Instance.new("TextButton")
+	button.Name = "Hit"
+	button.Text = ""
+	button.AutoButtonColor = false
+	button.BackgroundTransparency = 1
+	button.Size = UDim2.fromScale(1, 1)
+	button.ZIndex = 6
+	button.Parent = holder
+	local press = Instance.new("UIScale")
+	press.Parent = face.frame
+	button.MouseEnter:Connect(function()
+		if button.Active then
+			face.setColor(Theme.lighten(faceColor, 0.06))
+		end
+	end)
+	button.MouseLeave:Connect(function()
+		face.setColor(if button.Active then faceColor else color.nightLight)
+		Theme.tween(press, Theme.Tween.pressUp, { Scale = 1 })
+	end)
+	button.MouseButton1Down:Connect(function()
+		if button.Active then
+			Theme.tween(press, Theme.Tween.pressDown, { Scale = 0.97 })
+		end
+	end)
+	button.MouseButton1Up:Connect(function()
+		Theme.tween(press, Theme.Tween.pressUp, { Scale = 1 })
+	end)
+
+	local function layoutLabels()
+		local hasCost = costLabel.Text ~= "" or starCost.Visible
+		actionLabel.Size = if hasCost then UDim2.new(1, -58, 0, 26) else UDim2.new(1, -58, 1, 0)
+		actionLabel.Position = if hasCost then UDim2.new(0, 46, 0.28, -6) else UDim2.fromOffset(46, 0)
+	end
+	return {
+		frame = holder,
+		button = button,
+		setAction = function(text)
+			actionLabel.Text = text
+			-- Libellé long (« ALLER AU TERRAIN ») : 19 au lieu de 22 (spec § 5).
+			actionLabel.TextSize = if (utf8.len(text) or #text) > 14 then 19 else 22
+		end,
+		setCost = function(text)
+			starCost.Visible = false
+			costLabel.Visible = true
+			costLabel.Text = text
+			layoutLabels()
+		end,
+		setStarCost = function(text)
+			costLabel.Visible = false
+			costLabel.Text = ""
+			starCost.Visible = text ~= ""
+			starValue.Text = text
+			layoutLabels()
+		end,
+		setEnabled = function(enabled)
+			button.Active = enabled
+			button.Interactable = enabled
+			face.setColor(if enabled then faceColor else color.nightLight)
+			actionLabel.TextTransparency = if enabled then 0 else 0.5
+			costLabel.TextTransparency = if enabled then 0 else 0.5
+			starValue.TextTransparency = if enabled then 0 else 0.5
+			starIcon.ImageTransparency = if enabled then 0 else 0.5
+		end,
+	}
+end
+
+-- ─── Habillage des cinématiques (REC-004) ──────────────────────────────────
+
+-- Bandes cinéma penchées : bandeaux abyss légèrement inclinés (bord intérieur en diagonale) + filet d'accent.
+-- Renvoie une fonction pour changer la couleur du filet.
+function C.cinemaBars(gui: Instance, accent: Color3, zIndex: number?): (tint: Color3) -> ()
+	local lines: { Frame } = {}
+	for _, top in { true, false } do
+		local bar = frame(gui, {
+			Name = if top then "BarTop" else "BarBottom",
+			BackgroundColor3 = color.abyss,
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromScale(0.5, if top then 0 else 1),
+			Size = UDim2.fromScale(1.3, 0.2),
+			Rotation = -2,
+			ZIndex = zIndex or 1,
+		})
+		local line = frame(bar, {
+			Name = "Filet",
+			BackgroundColor3 = accent,
+			AnchorPoint = Vector2.new(0, if top then 0 else 1),
+			Position = UDim2.fromScale(0, if top then 1 else 0),
+			Size = UDim2.new(1, 0, 0, 3),
+			ZIndex = (zIndex or 1) + 1,
+		})
+		table.insert(lines, line)
+	end
+	return function(tint: Color3)
+		for _, line in lines do
+			line.BackgroundColor3 = tint
+		end
+	end
+end
+
+-- Éclat blanc en diagonale qui traverse l'écran (remplace le flash plein écran). Renvoie flash(force 0..1).
+function C.diagonalFlash(gui: Instance, zIndex: number?): (strength: number) -> ()
+	local wash = frame(gui, {
+		Name = "FlashWash",
+		BackgroundColor3 = color.white,
+		BackgroundTransparency = 1,
+		Size = UDim2.fromScale(1, 1),
+		ZIndex = zIndex or 8,
+	})
+	local streak = frame(gui, {
+		Name = "FlashStreak",
+		BackgroundColor3 = color.white,
+		BackgroundTransparency = 1,
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Size = UDim2.fromScale(0.35, 3),
+		Rotation = 22,
+		ZIndex = (zIndex or 8) + 1,
+	})
+	local gradient = Instance.new("UIGradient")
+	gradient.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 1),
+		NumberSequenceKeypoint.new(0.5, 0),
+		NumberSequenceKeypoint.new(1, 1),
+	})
+	gradient.Parent = streak
+	return function(strength: number)
+		wash.BackgroundTransparency = 1 - strength * 0.45
+		Theme.tween(wash, TweenInfo.new(0.4, Enum.EasingStyle.Quad), { BackgroundTransparency = 1 })
+		streak.BackgroundTransparency = 1 - strength
+		streak.Position = UDim2.fromScale(-0.3, 0.5)
+		Theme.tween(
+			streak,
+			TweenInfo.new(0.35, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+			{ Position = UDim2.fromScale(1.3, 0.5), BackgroundTransparency = 1 }
+		)
+	end
+end
+
+-- Bande de couleur qui balaie l'écran (alerte Légendaire+ du défilé), de gauche à droite.
+function C.colorSweep(gui: Instance, tint: Color3, zIndex: number?)
+	local band = frame(gui, {
+		Name = "Sweep",
+		BackgroundColor3 = tint,
+		BackgroundTransparency = 0.15,
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(-0.4, 0.5),
+		Size = UDim2.fromScale(0.5, 0.3),
+		Rotation = -8,
+		ZIndex = zIndex or 9,
+	})
+	Theme.tween(
+		band,
+		TweenInfo.new(0.55, Enum.EasingStyle.Quart, Enum.EasingDirection.InOut),
+		{ Position = UDim2.fromScale(1.4, 0.5) }
+	)
+	task.delay(0.6, function()
+		band:Destroy()
+	end)
+end
+
+-- Ruban penché de légende (PAYS / POSTE / CLUB, bandeau du défilé) : texte Montserrat 900i sur la couleur donnée.
+export type Ribbon = {
+	frame: Frame,
+	label: TextLabel,
+	set: (text: string, tint: Color3?) -> (),
+	hide: () -> (),
+}
+
+function C.ribbon(parent: Instance, size: Vector2, tint: Color3, textSize: number?): Ribbon
+	local slant = C.slant(parent, size, tint, 0.05)
+	slant.frame.Visible = false
+	local label = C.text({
+		text = "",
+		font = font.title,
+		size = textSize or 30,
+		color = color.white,
+		align = Enum.TextXAlignment.Center,
+		parent = slant.frame,
+	})
+	label.AutomaticSize = Enum.AutomaticSize.None
+	label.Size = UDim2.fromScale(1, 1)
+	label.TextYAlignment = Enum.TextYAlignment.Center
+	label.TextWrapped = false
+	label.TextTruncate = Enum.TextTruncate.AtEnd
+	label.ZIndex = 5
+	return {
+		frame = slant.frame,
+		label = label,
+		set = function(text: string, newTint: Color3?)
+			if newTint then
+				slant.setColor(newTint)
+			end
+			label.Text = string.upper(text)
+			slant.frame.Visible = text ~= ""
+		end,
+		hide = function()
+			slant.frame.Visible = false
+		end,
+	}
+end
+
 -- ─── Capsule de monnaie (en haut à droite) ─────────────────────────────────
 
-export type Currency = { frame: Frame, set: (value: string) -> (), plus: TextButton }
+-- Spec Arène § 9 (UI-008) : barre penchée `night` 150×40, icône 48×48 qui déborde à gauche, nombre Montserrat
+-- 900i 18 blanc aligné à droite à 34 px du bord, bloc « + » orange penché 26×30. Survol : +6 % de clarté.
+-- À chaque gain : le nombre défile vers sa valeur (0,4 s) et l'icône bondit (1,25 → 1). Robux : jamais en capsule.
 
-function C.currency(parent: Instance, icon: string, order: number?): Currency
+export type CurrencyKind = "prestige" | "notoriety"
+
+export type Currency = {
+	frame: Frame,
+	-- Texte déjà formaté (compatibilité) : s'il contient un nombre, il est animé comme `setValue`.
+	set: (value: string) -> (),
+	setValue: (value: number) -> (),
+	plus: TextButton,
+}
+
+-- Taille des capsules de monnaie : calée sur les maquettes Arene_* (deux capsules côte à côte à partir de x 1037).
+local CURRENCY_W, CURRENCY_H = 112, 34
+local CURRENCY_ICON = 36
+
+-- Séparateur de milliers (espace simple : l'espace fine n'est pas garantie dans la police embarquée).
+function C.thousands(n: number): string
+	local s = tostring(math.floor(math.abs(n)))
+	local grouped = s:reverse():gsub("(%d%d%d)", "%1 "):reverse():gsub("^ ", "")
+	return (if n < 0 then "-" else "") .. grouped
+end
+
+-- Format court pour les capsules (la zone du nombre fait 76 px) : jusqu'à 999 999 en entier, puis « 1,2 M »,
+-- « 3,4 Md » (virgule décimale, une décimale, zéro final retiré).
+function C.shortAmount(n: number): string
+	local abs = math.abs(n)
+	if abs < 1e6 then
+		return C.thousands(n)
+	end
+	local value, suffix = abs / 1e6, " M"
+	if abs >= 1e9 then
+		value, suffix = abs / 1e9, " Md"
+	end
+	local text = ("%.1f"):format(math.floor(value * 10) / 10):gsub("%.0$", ""):gsub("%.", ",")
+	return (if n < 0 then "-" else "") .. text .. suffix
+end
+
+-- `kind` : "prestige" / "notoriety" (les anciens glyphes « ◆ » / « ★ » restent acceptés).
+function C.currency(parent: Instance, kind: string, order: number?): Currency
+	local resolved: CurrencyKind = if kind == "notoriety" or kind == "★" then "notoriety" else "prestige"
 	local capsule = frame(parent, {
-		Name = "Currency",
-		BackgroundColor3 = color.night,
-		BackgroundTransparency = 0.38,
-		Size = UDim2.fromOffset(150, 36),
+		Name = if resolved == "notoriety" then "Notoriety" else "Prestige",
+		BackgroundTransparency = 1,
+		Size = UDim2.fromOffset(CURRENCY_W, CURRENCY_H),
 		LayoutOrder = order or 0,
 	})
-	pill(capsule)
-	local s = C.stroke(capsule, color.gold, 1.2)
-	s.Transparency = 0.45
-	local glyph = C.text({ text = icon, font = font.uiBold, size = 18, color = color.gold, parent = capsule })
-	glyph.AutomaticSize = Enum.AutomaticSize.None
-	glyph.Size = UDim2.fromOffset(26, 36)
-	glyph.Position = UDim2.fromOffset(10, 0)
-	glyph.TextYAlignment = Enum.TextYAlignment.Center
-	local value = C.text({ text = "0", font = font.ui, size = 16, color = color.text, parent = capsule })
+
+	local skew = math.max(1, math.floor(CURRENCY_H * Theme.SKEW))
+	local bar = C.slant(capsule, Vector2.new(CURRENCY_W - skew, CURRENCY_H), color.night, 0.08)
+	bar.frame.ZIndex = 1
+
+	-- Icône + ombre légère, qui débordent à gauche (−14, −4).
+	local iconId = UIImages.get("currency_" .. resolved) or ""
+	local shadow = Instance.new("ImageLabel")
+	shadow.Name = "IconShadow"
+	shadow.BackgroundTransparency = 1
+	shadow.Image = iconId
+	shadow.ImageColor3 = color.abyss
+	shadow.ImageTransparency = 0.55
+	shadow.Size = UDim2.fromOffset(CURRENCY_ICON, CURRENCY_ICON)
+	shadow.Position = UDim2.fromOffset(-12 + 2, -1 + 3)
+	shadow.ZIndex = 3
+	shadow.Parent = capsule
+	local icon = Instance.new("ImageLabel")
+	icon.Name = "Icon"
+	icon.BackgroundTransparency = 1
+	icon.Image = iconId
+	icon.Size = UDim2.fromOffset(CURRENCY_ICON, CURRENCY_ICON)
+	icon.Position = UDim2.fromOffset(-12, -1)
+	icon.ZIndex = 4
+	icon.Parent = capsule
+	local iconScale = Instance.new("UIScale")
+	iconScale.Parent = icon
+
+	local value = C.text({ text = "0", font = font.title, size = 15, color = color.white, parent = capsule })
+	value.Name = "Value"
 	value.AutomaticSize = Enum.AutomaticSize.None
-	value.Size = UDim2.new(1, -80, 1, 0)
-	value.Position = UDim2.fromOffset(38, 0)
+	value.Position = UDim2.fromOffset(CURRENCY_ICON - 8, 0)
+	value.Size = UDim2.fromOffset(CURRENCY_W - 34 - (CURRENCY_ICON - 8), CURRENCY_H)
+	value.TextXAlignment = Enum.TextXAlignment.Right
 	value.TextYAlignment = Enum.TextYAlignment.Center
+	value.TextWrapped = false
+	value.TextTruncate = Enum.TextTruncate.None
+	value.ZIndex = 5
+
+	-- Bloc « + » orange penché 24×26, collé à droite.
+	local plusH = 26
+	local plusSkew = math.max(1, math.floor(plusH * Theme.SKEW))
 	local plus = Instance.new("TextButton")
+	plus.Name = "Plus"
 	plus.AnchorPoint = Vector2.new(1, 0.5)
-	plus.Position = UDim2.new(1, -5, 0.5, 0)
-	plus.Size = UDim2.fromOffset(26, 26)
-	plus.BackgroundColor3 = color.gold
-	plus.Text = "+"
-	plus.FontFace = font.uiBold
-	plus.TextSize = 16
-	plus.TextColor3 = color.slate
-	plus.AutoButtonColor = true
+	plus.Position = UDim2.new(1, -4, 0.5, 0)
+	plus.Size = UDim2.fromOffset(24, plusH)
+	plus.BackgroundTransparency = 1
+	plus.Text = ""
+	plus.AutoButtonColor = false
+	plus.ZIndex = 5
 	plus.Parent = capsule
-	pill(plus)
+	local plusBody = C.slant(plus, Vector2.new(24 - plusSkew, plusH), color.orange, 0)
+	plusBody.frame.ZIndex = 5
+	local plusLabel = C.text({ text = "+", font = font.title, size = 16, color = color.night, parent = plus })
+	plusLabel.AutomaticSize = Enum.AutomaticSize.None
+	plusLabel.Size = UDim2.fromScale(1, 1)
+	plusLabel.TextXAlignment = Enum.TextXAlignment.Center
+	plusLabel.TextYAlignment = Enum.TextYAlignment.Center
+	plusLabel.ZIndex = 7
+
+	-- Survol : la capsule s'éclaire de 6 %.
+	local hoverColor = color.night:Lerp(color.white, 0.06)
+	capsule.MouseEnter:Connect(function()
+		bar.setColor(hoverColor)
+	end)
+	capsule.MouseLeave:Connect(function()
+		bar.setColor(color.night)
+	end)
+
+	-- Défilement du nombre.
+	local shown = Instance.new("NumberValue")
+	shown.Name = "Shown"
+	shown.Parent = capsule
+	local current: number? = nil
+	shown.Changed:Connect(function(n: number)
+		value.Text = C.shortAmount(math.floor(n + 0.5))
+	end)
+	local function setValue(n: number)
+		local previous = current
+		current = n
+		if previous == nil or Theme.reducedMotion then
+			shown.Value = n
+			value.Text = C.shortAmount(n)
+			return
+		end
+		if n == previous then
+			return
+		end
+		Theme.tween(shown, Theme.Tween.count, { Value = n })
+		if n > previous then
+			iconScale.Scale = 1.25
+			Theme.tween(iconScale, Theme.Tween.bounce, { Scale = 1 })
+		end
+	end
+
 	return {
 		frame = capsule,
-		set = function(text)
-			value.Text = text
+		set = function(text: string)
+			local digits = text:gsub("[^%d%-]", "")
+			local n = tonumber(digits)
+			if n then
+				setValue(n)
+			else
+				current = nil
+				value.Text = text
+			end
 		end,
+		setValue = setValue,
 		plus = plus,
 	}
 end
@@ -643,18 +1385,20 @@ function C.parchment(parent: Instance, title: string, subtitle: string?, width: 
 		Position = UDim2.fromScale(0.5, 0.5),
 		Size = UDim2.fromOffset(width or 820, 0),
 		AutomaticSize = Enum.AutomaticSize.Y,
-		BackgroundColor3 = color.cream,
+		BackgroundColor3 = color.night,
+		BackgroundTransparency = 0.04,
 		ZIndex = 41,
 	})
 	C.corner(panel, Theme.CORNER)
+	C.stroke(panel, color.white, 1.5).Transparency = 0.35
 	local inset = frame(panel, {
 		BackgroundTransparency = 1,
 		Position = UDim2.fromOffset(10, 10),
 		Size = UDim2.new(1, -20, 1, -20),
 		ZIndex = 41,
 	})
-	C.corner(inset, Theme.CORNER - 6)
-	C.stroke(inset, color.goldDeep, 1.2).Transparency = 0.2
+	C.corner(inset, Theme.CORNER - 2)
+	C.stroke(inset, color.cyan, 1.2).Transparency = 0.5
 	local scale = Instance.new("UIScale")
 	scale.Scale = 0.96
 	scale.Parent = panel
@@ -672,7 +1416,7 @@ function C.parchment(parent: Instance, title: string, subtitle: string?, width: 
 		text = title,
 		font = font.title,
 		size = Theme.Size.window,
-		color = color.ink,
+		color = color.white,
 		order = 1,
 		parent = body,
 	})
@@ -681,12 +1425,12 @@ function C.parchment(parent: Instance, title: string, subtitle: string?, width: 
 			text = subtitle,
 			font = font.subtitle,
 			size = 18,
-			color = color.goldDeep,
+			color = color.cyan,
 			order = 2,
 			parent = body,
 		})
 	end
-	C.ornament(body, 3, color.goldDeep)
+	C.ornament(body, 3, color.cyan)
 
 	local close = C.closeButton(panel)
 	close.AnchorPoint = Vector2.new(1, 0)
@@ -715,27 +1459,30 @@ export type Stamp = {
 function C.stamp(parent: Instance, width: number?): Stamp
 	local root = frame(parent, {
 		Name = "Badge",
-		BackgroundColor3 = color.night,
-		BackgroundTransparency = 0.35,
+		BackgroundColor3 = color.nightLight,
+		BackgroundTransparency = 0,
 		Size = UDim2.fromOffset(width or 132, 28),
 	})
-	pill(root)
-	local stroke = C.stroke(root, color.gold, 1.3)
+	C.corner(root, Theme.CORNER_SMALL)
+	local stroke = C.stroke(root, color.white, 1.5)
+	stroke.Transparency = 0.25
 	local label = Instance.new("TextLabel")
 	label.BackgroundTransparency = 1
 	label.Size = UDim2.fromScale(1, 1)
 	label.FontFace = font.uiBold
 	label.TextSize = 13
-	label.TextColor3 = color.gold
+	label.TextColor3 = color.night
 	label.Text = ""
 	label.Parent = root
 	local scale = Instance.new("UIScale")
 	scale.Parent = root
 
 	local function set(text: string, ink: Color3)
+		-- Arène : bloc plein de la rareté, texte nuit.
+		root.BackgroundColor3 = ink
 		label.Text = text
-		label.TextColor3 = Theme.lighten(ink, 0.25)
-		stroke.Color = ink
+		label.TextColor3 = color.night
+		stroke.Color = color.white
 	end
 	local token = 0
 	local function slam()
@@ -776,7 +1523,7 @@ function C.statRow(parent: Instance, labelText: string, order: number): (value: 
 	for i = 1, SEGMENTS do
 		local seg = frame(
 			bar,
-			{ Size = UDim2.new(1 / SEGMENTS, -2, 1, 0), BackgroundColor3 = color.creamLine, LayoutOrder = i }
+			{ Size = UDim2.new(1 / SEGMENTS, -2, 1, 0), BackgroundColor3 = color.nightLight, LayoutOrder = i }
 		)
 		C.corner(seg, 3)
 		segments[i] = seg
@@ -792,7 +1539,7 @@ function C.statRow(parent: Instance, labelText: string, order: number): (value: 
 		valueLabel.Text = tostring(value)
 		local filled = math.clamp(math.round(value / max * SEGMENTS), 0, SEGMENTS)
 		for i, seg in segments do
-			seg.BackgroundColor3 = if i <= filled then color.goldDeep else color.creamLine
+			seg.BackgroundColor3 = if i <= filled then color.cyan else color.nightLight
 		end
 	end
 end

@@ -9,7 +9,7 @@ export type Surname = {
 	id: string,
 	displayName: string,
 	rarity: Rarities.Rarity,
-	perk: string, -- texte affiché au joueur
+	perk: string, -- texte affiché au joueur (recalculé depuis la rareté, voir RARITY_BONUS)
 	bonus: Types.Bonus,
 }
 
@@ -144,6 +144,30 @@ Surnames.LIST = {
 		},
 	},
 } :: { Surname }
+
+-- PROGRESSION.md § 5 (DEV-005) : le coach n'a que deux bonus, donnés par la rareté de son nom.
+-- Les bonus écrits plus haut (stats, styles, MP…) sont historiques et remplacés ici ; les raretés ne changent pas.
+Surnames.RARITY_BONUS = {
+	Common = { trainingYield = 0.05, notorietyMultiplier = 1.00 },
+	Rare = { trainingYield = 0.10, notorietyMultiplier = 1.05 },
+	Epic = { trainingYield = 0.15, notorietyMultiplier = 1.10 },
+	Legendary = { trainingYield = 0.20, notorietyMultiplier = 1.20 },
+	Mythic = { trainingYield = 0.30, notorietyMultiplier = 1.30 },
+} :: { [Rarities.Rarity]: { trainingYield: number, notorietyMultiplier: number } }
+
+local function perkText(trainingYield: number, notorietyMultiplier: number): string
+	local notoriety = ("%.2f"):format(notorietyMultiplier):gsub("%.", ",")
+	return ("Entraînement +%d %% · Notoriété ×%s"):format(
+		math.floor(trainingYield * 100 + 0.5),
+		notoriety
+	)
+end
+
+for _, surname in Surnames.LIST do
+	local rule = Surnames.RARITY_BONUS[surname.rarity]
+	surname.bonus = { trainingYield = rule.trainingYield, notorietyMultiplier = rule.notorietyMultiplier }
+	surname.perk = perkText(rule.trainingYield, rule.notorietyMultiplier)
+end
 
 Surnames.BY_ID = {} :: { [string]: Surname }
 for _, surname in Surnames.LIST do

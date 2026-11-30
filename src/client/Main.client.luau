@@ -10,6 +10,8 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = Shared:WaitForChild("Config")
 local Rarities = require(Config:WaitForChild("Rarities"))
 local Schools = require(Config:WaitForChild("Schools"))
+local Features = require(Config:WaitForChild("Features"))
+local RecruitPacks = require(Config:WaitForChild("RecruitPacks"))
 local Surnames = require(Config:WaitForChild("Surnames"))
 local Notoriety = require(Config:WaitForChild("Notoriety"))
 local Teams = require(Config:WaitForChild("Teams"))
@@ -290,6 +292,9 @@ local coachClose = closeButton(coachPanel)
 local sheet = coachPanel.card
 
 local clubTitle, schoolSubtitle, banner = C.banner(sheet, nextOrder())
+if not Features.SCHOOLS_VISIBLE then
+	schoolSubtitle.Visible = false -- décision créateur : nom d'école masqué pour le moment
+end
 local CREST_SIZE = 54
 local bannerCrest = C.crest(banner, CREST_SIZE)
 bannerCrest.frame.AnchorPoint = Vector2.new(1, 0.5)
@@ -334,13 +339,15 @@ local firstNameValue, firstNameStamp = fieldRow("PRÉNOM")
 firstNameStamp.frame.Visible = false -- le prénom n'a pas de rareté
 local surnameValue, surnameStamp = fieldRow("NOM")
 local schoolValue, schoolStamp = fieldRow("ÉCOLE")
+if not Features.SCHOOLS_VISIBLE then
+	schoolValue.Parent.Visible = false -- ligne « ÉCOLE » masquée, données conservées
+end
 
 C.rule(sheet, nextOrder(), color.ink, 2)
 C.text({ text = "APTITUDES", font = font.display, size = 16, order = nextOrder(), parent = sheet })
-local statTactics = C.statRow(sheet, "TACTIQUE", nextOrder())
-local statTraining = C.statRow(sheet, "ENTRAÎNEMENT", nextOrder())
-local statScouting = C.statRow(sheet, "RECRUTEMENT", nextOrder())
-local statCharisma = C.statRow(sheet, "CHARISME", nextOrder())
+-- Bonus du nom de coach (PROGRESSION.md § 5) : rendement d'entraînement et gain de notoriété, en %.
+local statTrainingYield = C.statRow(sheet, "ENTRAÎNEMENT (+%)", nextOrder())
+local statNotoriety = C.statRow(sheet, "NOTORIÉTÉ (+%)", nextOrder())
 local perkNote = note(sheet, font.hand, 18, color.ink)
 Theme.bindSchool(perkNote, "TextColor3", "primary")
 
@@ -359,6 +366,13 @@ local rollSurnameButton = halfButton(identityRow, "", Theme.School.primary, 1)
 local rollSchoolButton = halfButton(identityRow, "", Theme.School.primary, 2)
 Theme.bindSchool(rollSchoolButton, "@Fill", "primary")
 Theme.bindSchool(rollSurnameButton, "@Fill", "primary")
+if not Features.SCHOOLS_VISIBLE then
+	-- Tirage d'école masqué : le tirage de nom occupe toute la rangée.
+	local schoolSlot = rollSchoolButton.Parent :: GuiObject
+	local surnameSlot = rollSurnameButton.Parent :: GuiObject
+	schoolSlot.Visible = false
+	surnameSlot.Size = UDim2.new(1, 0, 1, 0)
+end
 local pityNote = note(sheet, font.hand, 17, color.pencil)
 local identityRates = ratesBlock(sheet)
 
@@ -785,11 +799,9 @@ local function render(profile: any)
 		)
 		else ""
 
-	local s = coach.stats
-	statTactics(s.tactics, STAT_BAR_MAX)
-	statTraining(s.training, STAT_BAR_MAX)
-	statScouting(s.scouting, STAT_BAR_MAX)
-	statCharisma(s.charisma, STAT_BAR_MAX)
+	-- Deux bonus seulement (le maximum, Mythique, vaut +30 % sur chaque barre).
+	statTrainingYield(math.floor(coach.trainingYield * 100 + 0.5), STAT_BAR_MAX)
+	statNotoriety(math.floor((coach.notorietyMultiplier - 1) * 100 + 0.5), STAT_BAR_MAX)
 	perkNote.Text = if surname then ("« %s »"):format(surname.detail) else ""
 
 	-- Réputation
@@ -825,15 +837,17 @@ local function render(profile: any)
 	recruitMenu.setProfile(profile)
 	BusTravel.setProfile(profile) -- palier de Notoriété pour les destinations du bus
 
-	-- Tirages d'identité
-	local schoolUnlocked = profile.schoolRerollUnlocked == true
+	-- Tirages d'identité (école masquée pour le moment : seule la lignée est proposée)
+	local schoolUnlocked = Features.SCHOOLS_VISIBLE and profile.schoolRerollUnlocked == true
 	rollSurnameButton.Text = ("NOM ×%d"):format(profile.spins.surname)
 	rollSchoolButton.Text = if schoolUnlocked
 		then ("ÉCOLE ×%d"):format(profile.spins.school)
 		else "ÉCOLE · VERROU"
 	C.setEnabled(rollSurnameButton, profile.spins.surname > 0)
 	C.setEnabled(rollSchoolButton, schoolUnlocked and profile.spins.school > 0)
-	if schoolUnlocked then
+	if not Features.SCHOOLS_VISIBLE then
+		pityNote.Text = ("Légendaire garanti dans %d"):format(Surnames.PITY.threshold - profile.pity.surname)
+	elseif schoolUnlocked then
 		pityNote.Text = ("Légendaire garanti dans %d · Épique (école) dans %d"):format(
 			Surnames.PITY.threshold - profile.pity.surname,
 			Schools.PITY.threshold - profile.pity.school
@@ -845,13 +859,12 @@ local function render(profile: any)
 			if unlockTeam then unlockTeam.displayName else "?"
 		)
 	end
-	identityRates.Text = ("Nom — %s\nÉcole — %s"):format(
-		formatRates(Surnames.RATES),
-		formatRates(Schools.RATES)
-	)
+	identityRates.Text = if Features.SCHOOLS_VISIBLE
+		then ("Nom — %s\nÉcole — %s"):format(formatRates(Surnames.RATES), formatRates(Schools.RATES))
+		else ("Nom — %s"):format(formatRates(Surnames.RATES))
 
-	-- Dossier d'identité en attente (persiste même après une déconnexion)
-	local pendingSchool = profile.pending.school
+	-- Dossier d'identité en attente (persiste même après une déconnexion ; école masquée = ignorée).
+	local pendingSchool = if Features.SCHOOLS_VISIBLE then profile.pending.school else nil
 	local pendingSurname = profile.pending.surname
 	if pendingSchool then
 		openFolder("school", pendingSchool, profile.schoolId)
@@ -924,9 +937,10 @@ end
 -- Une révélation déjà en cours met la suivante en file (achat Robux qui aboutit pendant l'animation).
 local revealing = false
 local pendingGrant: { any }? = nil
-local playReveal: (results: { any }) -> ()
+local playReveal: (results: { any }, packId: string?) -> ()
+local recruit: (packId: string, count: number) -> ()
 
-playReveal = function(results: { any })
+playReveal = function(results: { any }, packId: string?)
 	if revealing then
 		pendingGrant = results
 		return
@@ -936,9 +950,26 @@ playReveal = function(results: { any })
 	tutorial.setSuspended(true)
 	recruitMenu.setBusy(true)
 	render(profileState)
-	local ok, err = pcall(PackOpening.play, playerGui, results, RecruitCinematic.play, RecruitParade.play)
+	-- « RECRUTER ×5 » du récapitulatif : grisé si le solde ne suffit pas (le serveur revérifie de toute façon).
+	local againPack = if packId then RecruitPacks.BY_ID[packId] else nil
+	local balance = if profileState and type(profileState.notoriety) == "number"
+		then profileState.notoriety
+		else 0
+	local againCount = if #results > 1 then RecruitPacks.MULTI_COUNT else 1
+	local againCost = if againPack
+		then (if againCount > 1 then againPack.cost.multi else againPack.cost.single)
+		else math.huge
+	local canAgain = againPack ~= nil and not againPack.soon and balance >= againCost
+	local ok, again = pcall(
+		PackOpening.play,
+		playerGui,
+		results,
+		RecruitCinematic.play,
+		RecruitParade.play,
+		{ packId = packId, canAgain = canAgain }
+	)
 	if not ok then
-		warn("[PackOpening]", err)
+		warn("[PackOpening]", again)
 	end
 	packOpen = false
 	recruitMenu.setBusy(false)
@@ -953,11 +984,13 @@ playReveal = function(results: { any })
 	pendingGrant = nil
 	if nextResults then
 		task.spawn(playReveal, nextResults)
+	elseif ok and again == true and packId then
+		task.spawn(recruit, packId, if #results > 1 then RecruitPacks.MULTI_COUNT else 1)
 	end
 end
 
 -- Tirage d'un pack (payé en Notoriété) : le serveur valide coût, palier et présence au pôle.
-local function recruit(packId: string, count: number)
+recruit = function(packId: string, count: number)
 	if busy or packOpen then
 		return
 	end
@@ -966,7 +999,7 @@ local function recruit(packId: string, count: number)
 		return
 	end
 	recruitMenu.close()
-	playReveal(result.results)
+	playReveal(result.results, packId)
 end
 
 -- Lance un match (l'écran s'ouvre à l'événement « start » envoyé par le serveur).
@@ -1058,6 +1091,20 @@ hud.onPressed(function(id)
 		goTo("Field")
 	elseif id == "office" then
 		goTo("Office")
+	elseif id == "training" then
+		if player:GetAttribute("Location") == "Field" then
+			hud.toast("Rejoins le pôle Entraînement sur le terrain.")
+		else
+			goTo("Field")
+		end
+	elseif id == "recruit" then
+		if player:GetAttribute("Location") == "Field" then
+			hud.toast("Rejoins le pôle Invocation sur le terrain.")
+		else
+			goTo("Field")
+		end
+	elseif id == "shop" then
+		hud.toast("La boutique arrive bientôt.")
 	end
 end)
 
@@ -1119,6 +1166,12 @@ matchScreen.onFinished(function(outcome)
 	if outcome == "win" then
 		tutorial.notify("matchWon")
 	end
+end)
+
+-- UI-016 : « ENTRAÎNER » de l'écran Effectif lance le match d'entraînement (le serveur vérifie la station).
+squad.onTrain(function()
+	squad.close()
+	startMatch("training")
 end)
 
 rollSchoolButton.Activated:Connect(function()

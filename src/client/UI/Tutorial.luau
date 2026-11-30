@@ -5,6 +5,8 @@
 -- • Bouton à toucher : anneau qui pulse + flèche, bulle de Lina à côté.
 -- • Station du terrain : repère flottant au-dessus de la station (nom, distance, flèche).
 -- • Étape de lecture (accueil, victoire) : bulle avec SUIVANT.
+-- Charte Arène (UI-012) : bulle nuit penchée + bandeau du guide, Titillium 600 18, SUIVANT = PressButton cyan,
+-- flèche = sprite chevron.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -12,6 +14,8 @@ local RunService = game:GetService("RunService")
 
 local TutorialConfig =
 	require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"):WaitForChild("Tutorial"))
+local UIImages =
+	require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"):WaitForChild("UIImages"))
 
 local Theme = require(script.Parent.Theme)
 local C = require(script.Parent.Components)
@@ -62,37 +66,100 @@ function Tutorial.mount(playerGui: PlayerGui, options: Options): Controller
 	column.ZIndex = 4
 	column.Parent = gui
 
-	local holder, card = C.paperCard(column)
-	C.padding(card, 16, 12)
-	C.list(card, 8)
-	local nameTag = Instance.new("Frame")
-	nameTag.BackgroundColor3 = color.signal
-	nameTag.BorderSizePixel = 0
-	nameTag.AnchorPoint = Vector2.new(0, 1)
-	nameTag.Position = UDim2.fromOffset(14, 6)
-	nameTag.Size = UDim2.fromOffset(210, 24)
-	nameTag.ZIndex = 3
-	nameTag.Parent = holder
-	C.corner(nameTag, 12)
+	-- Échelle § 10 (hauteur / 720, bornée) : la bulle garde la même taille relative sur tous les écrans.
+	local bubbleScale = Instance.new("UIScale")
+	bubbleScale.Parent = column
+	local function fitBubble()
+		local height = gui.AbsoluteSize.Y
+		bubbleScale.Scale = if height > 0 then math.clamp(height / 720, 0.6, 1.5) else 1
+	end
+	gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitBubble)
+	fitBubble()
+
+	-- Bulle Arène : panneau `night` penché (embouts redimensionnés à la hauteur du texte) + bandeau du guide.
+	local holder = Instance.new("Frame")
+	holder.Name = "Bubble"
+	holder.BackgroundTransparency = 1
+	holder.Size = UDim2.new(1, 0, 0, 0)
+	holder.AutomaticSize = Enum.AutomaticSize.Y
+	holder.Parent = column
+	local card = Instance.new("Frame")
+	card.Name = "Card"
+	card.BorderSizePixel = 0
+	card.BackgroundColor3 = color.night
+	card.BackgroundTransparency = 0.05
+	card.Position = UDim2.fromOffset(0, 14)
+	card.Size = UDim2.new(1, 0, 0, 0)
+	card.AutomaticSize = Enum.AutomaticSize.Y
+	card.ZIndex = 2
+	card.Parent = holder
+	local capIds = { UIImages.get("sprite_slant_left"), UIImages.get("sprite_slant_right") }
+	local caps: { ImageLabel } = {}
+	for side, id in capIds do
+		if id then
+			local cap = Instance.new("ImageLabel")
+			cap.BackgroundTransparency = 1
+			cap.ScaleType = Enum.ScaleType.Stretch
+			cap.Image = id
+			cap.ImageColor3 = color.night
+			cap.ImageTransparency = 0.05
+			cap.ZIndex = 2
+			cap:SetAttribute("Side", side)
+			cap.Parent = holder
+			table.insert(caps, cap)
+		end
+	end
+	local function fitCaps()
+		local h = card.AbsoluteSize.Y / math.max(bubbleScale.Scale, 0.01)
+		local skew = math.floor(h * Theme.SKEW * 0.35) -- pente adoucie : la bulle est haute
+		for _, cap in caps do
+			local left = cap:GetAttribute("Side") == 1
+			cap.Size = UDim2.fromOffset(skew, h)
+			cap.Position = if left then UDim2.fromOffset(-skew, 14) else UDim2.new(1, 0, 0, 14)
+		end
+	end
+	card:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitCaps)
+	C.padding(card, 18, 14)
+	C.list(card, 10)
+	local accentLine = Instance.new("Frame")
+	accentLine.BorderSizePixel = 0
+	accentLine.BackgroundColor3 = color.cyan
+	accentLine.AnchorPoint = Vector2.new(0, 1)
+	accentLine.Position = UDim2.new(0, 0, 1, 14)
+	accentLine.Size = UDim2.new(1, 0, 0, 3)
+	accentLine.ZIndex = 3
+	accentLine.Parent = holder
+
+	local nameTag = C.slant(holder, Vector2.new(230, 28), color.orange, 0)
+	nameTag.frame.Position = UDim2.fromOffset(10, 0)
+	nameTag.frame.ZIndex = 4
 	local nameLabel = C.text({
-		text = ("%s · %s"):format(TutorialConfig.SPEAKER, string.upper(TutorialConfig.SPEAKER_ROLE)),
-		font = font.label,
+		text = string.upper(("%s · %s"):format(TutorialConfig.SPEAKER, TutorialConfig.SPEAKER_ROLE)),
+		font = font.title,
 		size = 13,
 		color = color.white,
 		align = Enum.TextXAlignment.Center,
-		parent = nameTag,
+		parent = nameTag.frame,
 	})
 	nameLabel.AutomaticSize = Enum.AutomaticSize.None
 	nameLabel.Size = UDim2.fromScale(1, 1)
 	nameLabel.TextYAlignment = Enum.TextYAlignment.Center
+	nameLabel.ZIndex = 5
 
-	local message = C.text({ text = "", font = font.hand, size = 19, order = 1, parent = card })
+	local spacer = Instance.new("Frame")
+	spacer.BackgroundTransparency = 1
+	spacer.Size = UDim2.fromOffset(1, 8)
+	spacer.LayoutOrder = 0
+	spacer.Parent = card
+	local message =
+		C.text({ text = "", font = font.body, size = 18, color = color.white, order = 1, parent = card })
 	local nextSlot = Instance.new("Frame")
 	nextSlot.BackgroundTransparency = 1
-	nextSlot.Size = UDim2.fromOffset(160, 46 + Theme.BUTTON_DEPTH)
+	nextSlot.Size = UDim2.fromOffset(180, 54)
 	nextSlot.LayoutOrder = 2
 	nextSlot.Parent = card
-	local nextButton = C.button(nextSlot, "SUIVANT", color.pitch, 1)
+	local nextPress = C.pressButton(nextSlot, Vector2.new(160, 46), color.cyan, color.cyanDeep, "SUIVANT")
+	local nextButton = nextPress.button
 
 	-- ─── Anneau et flèche (purement visuels : ne captent aucun clic) ───────
 	local ring = Instance.new("Frame")
@@ -102,18 +169,16 @@ function Tutorial.mount(playerGui: PlayerGui, options: Options): Controller
 	ring.ZIndex = 5
 	ring.Parent = gui
 	C.corner(ring, Theme.CORNER)
-	local ringStroke = C.stroke(ring, color.lightning, 4)
+	local ringStroke = C.stroke(ring, color.cyan, 4)
 
-	local arrow = Instance.new("TextLabel")
+	-- Flèche de pointage = sprite `chevron` (pointe vers la droite) tourné vers la cible, animé par le rebond.
+	local arrow = Instance.new("ImageLabel")
 	arrow.BackgroundTransparency = 1
 	arrow.Active = false
-	arrow.Size = UDim2.fromOffset(48, 48)
+	arrow.Size = UDim2.fromOffset(52, 52)
 	arrow.AnchorPoint = Vector2.new(0.5, 0.5)
-	arrow.FontFace = font.display
-	arrow.TextSize = 46
-	arrow.TextColor3 = color.lightning
-	arrow.TextStrokeColor3 = color.ink
-	arrow.TextStrokeTransparency = 0
+	arrow.Image = UIImages.get("sprite_chevron") or ""
+	arrow.ImageColor3 = color.cyan
 	arrow.Visible = false
 	arrow.ZIndex = 6
 	arrow.Parent = gui
@@ -146,7 +211,7 @@ function Tutorial.mount(playerGui: PlayerGui, options: Options): Controller
 		end
 		message.Text = text
 		nextSlot.Visible = step.advance == "next"
-		nextButton.Text = if done + 1 == #TutorialConfig.STEPS then "TERMINER" else "SUIVANT"
+		nextPress.setAction(if done + 1 == #TutorialConfig.STEPS then "TERMINER" else "SUIVANT")
 		if shownStepId ~= step.id then
 			shownStepId = step.id
 			C.popIn(holder)
@@ -284,14 +349,14 @@ function Tutorial.mount(playerGui: PlayerGui, options: Options): Controller
 			local bounce = pulse * 6
 			if pos.X + size.X / 2 < screen.X * 0.35 then
 				-- Bouton à gauche (menu) : flèche puis bulle à sa droite.
-				arrow.Text = "◀"
+				arrow.Rotation = 180 -- vers la gauche (cible à gauche de la flèche)
 				arrow.Position = UDim2.fromOffset(pos.X + size.X + 30 + bounce, pos.Y + size.Y / 2)
 				local y =
 					math.clamp(pos.Y + size.Y / 2 - bubble.Y / 2, 12, math.max(12, screen.Y - bubble.Y - 12))
 				column.Position = UDim2.fromOffset(pos.X + size.X + 64, y)
 			else
 				-- Bouton dans une fiche : flèche au-dessus, bulle au-dessus de la flèche.
-				arrow.Text = "▼"
+				arrow.Rotation = 90 -- vers le bas
 				arrow.Position = UDim2.fromOffset(pos.X + size.X / 2, pos.Y - 28 + bounce)
 				local x =
 					math.clamp(pos.X + size.X / 2 - bubble.X / 2, 12, math.max(12, screen.X - bubble.X - 12))

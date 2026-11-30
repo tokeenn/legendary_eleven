@@ -32,6 +32,13 @@ local function prepareParts(map: Model)
 			part.CastShadow = glow.material ~= Enum.Material.Neon
 			part:SetAttribute("GlowKind", suffix)
 		end
+		-- Reflet de l'allée sous le sol en verre (effet glace, ART-005) : purement visuel.
+		if string.find(part.Name, "^Avenue_Reflet") then
+			part.CanCollide = false
+			part.CanTouch = false
+			part.CanQuery = false
+			part.CastShadow = false
+		end
 		if AcademyData.MARKERS[part.Name] then
 			part.Transparency = 1
 			part.CanCollide = false

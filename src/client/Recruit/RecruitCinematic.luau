@@ -606,31 +606,33 @@ function RecruitCinematic.play(playerGui: PlayerGui, playerId: string): (boolean
 	gui.IgnoreGuiInset = true
 	gui.ResetOnSpawn = false
 	gui.Parent = playerGui
-	for _, top in { true, false } do
-		local bar = Instance.new("Frame")
-		bar.BorderSizePixel = 0
-		bar.BackgroundColor3 = Color3.new(0, 0, 0)
-		bar.AnchorPoint = Vector2.new(0, if top then 0 else 1)
-		bar.Position = UDim2.fromScale(0, if top then 0 else 1)
-		bar.Size = UDim2.fromScale(1, 0.08)
-		bar.Parent = gui
+	-- Charte Arène (REC-004) : bandeaux penchés + filet de la rareté, éclat blanc en diagonale, légendes en ruban.
+	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	C.cinemaBars(gui, accent, 1)
+	local flashSweep = C.diagonalFlash(gui, 8)
+	local captionHolder = Instance.new("Frame")
+	captionHolder.Name = "Caption"
+	captionHolder.BackgroundTransparency = 1
+	captionHolder.AnchorPoint = Vector2.new(0.5, 1)
+	captionHolder.Position = UDim2.new(0.5, 0, 0.88, 0)
+	captionHolder.Size = UDim2.fromOffset(660, 60)
+	captionHolder.ZIndex = 9
+	captionHolder.Parent = gui
+	local captionScale = Instance.new("UIScale")
+	captionScale.Parent = captionHolder
+	local function fitCaption()
+		local area = gui.AbsoluteSize
+		if area.Y > 0 then
+			captionScale.Scale = math.min(math.clamp(area.Y / 720, 0.6, 1.5), area.X * 0.9 / 680)
+		end
 	end
-	local flash = Instance.new("Frame")
-	flash.BorderSizePixel = 0
-	flash.BackgroundColor3 = color.white
-	flash.BackgroundTransparency = 1
-	flash.Size = UDim2.fromScale(1, 1)
-	flash.ZIndex = 8
-	flash.Parent = gui
-	local caption = C.text({ text = "", font = font.display, size = 34, color = color.white, parent = gui })
-	caption.AnchorPoint = Vector2.new(0.5, 1)
-	caption.Position = UDim2.new(0.5, 0, 0.9, 0)
-	caption.Size = UDim2.new(0.8, 0, 0, 0)
-	caption.TextXAlignment = Enum.TextXAlignment.Center
-	caption.TextStrokeTransparency = 0.2
-	caption.TextStrokeColor3 = color.ink
-	caption.ZIndex = 9
-	local captionBase = caption.Position
+	gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitCaption)
+	fitCaption()
+	local captionRibbon = C.ribbon(captionHolder, Vector2.new(640, 60), accent, 34)
+	local caption = captionRibbon.label
+	local captionFrame = captionRibbon.frame
+	captionFrame.Position = UDim2.fromOffset(0, 0)
+	local captionBase = captionHolder.Position
 	-- Voile de « coupures » du glitch Secret (images noires aléatoires).
 	local glitchOverlay = Instance.new("Frame")
 	glitchOverlay.BorderSizePixel = 0
@@ -648,20 +650,21 @@ function RecruitCinematic.play(playerGui: PlayerGui, playerId: string): (boolean
 	skipSlot.AutomaticSize = Enum.AutomaticSize.Y
 	skipSlot.ZIndex = 12
 	skipSlot.Parent = gui
-	local skipButton = C.button(skipSlot, "PASSER", color.ink, 1)
+	local skipButton = C.secondaryButton(skipSlot, "PASSER", 1)
 	skipButton.ZIndex = 13
 	skipButton.Activated:Connect(function()
 		skipped = true
 	end)
 	local function flashOnce(strength: number)
-		flash.BackgroundTransparency = 1 - strength
-		TweenService:Create(flash, TweenInfo.new(0.4, Enum.EasingStyle.Quad), { BackgroundTransparency = 1 })
-			:Play()
+		flashSweep(strength)
 	end
 	local function say(text: string)
-		caption.Text = text
+		captionRibbon.set(text)
 		caption.TextTransparency = 1
 		TweenService:Create(caption, TweenInfo.new(0.25), { TextTransparency = 0 }):Play()
+		-- Le ruban glisse depuis la gauche.
+		captionFrame.Position = UDim2.fromOffset(-30, 0)
+		Theme.tween(captionFrame, Theme.Tween.open, { Position = UDim2.fromOffset(0, 0) })
 	end
 
 	setCoreGui(false)
@@ -795,8 +798,8 @@ function RecruitCinematic.play(playerGui: PlayerGui, playerId: string): (boolean
 			grade.Brightness = -0.5
 			-- Fin du glitch Secret : on remet l'image et l'étalonnage au propre.
 			glitchOverlay.BackgroundTransparency = 1
-			caption.Position = captionBase
-			caption.Rotation = 0
+			captionHolder.Position = captionBase
+			captionHolder.Rotation = 0
 			caption.TextTransparency = 0
 			grade.Contrast = 0.25
 			grade.Saturation = -0.2
@@ -888,7 +891,7 @@ function RecruitCinematic.play(playerGui: PlayerGui, playerId: string): (boolean
 			for _, spot in postSpots do
 				spot.Brightness = 0
 			end
-			caption.Text = ""
+			captionRibbon.set("")
 		end
 		-- Marche du joueur depuis le début de sa célébration.
 		local walkFrame = frameNow - shot.celebrate
@@ -942,9 +945,9 @@ function RecruitCinematic.play(playerGui: PlayerGui, playerId: string): (boolean
 				then 0
 				else 1
 			local jitter = SECRET_FX.glitch.jitter
-			caption.Position = captionBase
+			captionHolder.Position = captionBase
 				+ UDim2.fromOffset(math.random(-jitter, jitter), math.random(-jitter, jitter))
-			caption.Rotation = math.random(-30, 30) / 10
+			captionHolder.Rotation = math.random(-30, 30) / 10
 			caption.TextTransparency = math.random() * 0.5
 			grade.Contrast = 0.25 + math.random() * SECRET_FX.glitch.contrast
 			grade.Saturation = -0.2 + math.random() * SECRET_FX.glitch.saturation
@@ -957,7 +960,7 @@ function RecruitCinematic.play(playerGui: PlayerGui, playerId: string): (boolean
 		task.wait()
 	end
 	skipSlot.Visible = false
-	caption.Text = ""
+	captionRibbon.set("")
 	if skipped then
 		-- Passé : on saute directement au plan final (joueur en place, lumière sur lui).
 		started = os.clock() - (markers.Card or shot.frames) / fps

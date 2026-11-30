@@ -68,9 +68,13 @@ QuickMatch.TRAINING = {
 
 -- Récompenses par résultat ; Prestige × bonus de revenus du coach, Notoriété × bonus de notoriété.
 QuickMatch.REWARDS = {
-	win = { prestige = 300, notoriety = 40, xp = 120 },
-	draw = { prestige = 150, notoriety = 20, xp = 80 },
-	loss = { prestige = 75, notoriety = 10, xp = 50 },
+	-- XP par joueur aligné (docs/design/PROGRESSION.md § 1.2, validé le 2026-11-29).
+	win = { prestige = 300, notoriety = 40, xp = 350 },
+	draw = { prestige = 150, notoriety = 20, xp = 220 },
+	loss = { prestige = 75, notoriety = 10, xp = 120 },
 } :: { [Outcome]: { prestige: number, notoriety: number, xp: number } }
+
+-- Première victoire du jour (match officiel) : XP multipliée (levier de retour quotidien).
+QuickMatch.FIRST_WIN_XP_MULTIPLIER = 2
 
 return QuickMatch

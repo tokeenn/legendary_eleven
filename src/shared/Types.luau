@@ -24,6 +24,7 @@ export type Bonus = {
 	incomeMultiplier: number?, -- ×revenus du club
 	trainingTimeMultiplier: number?, -- ×durée des entraînements (<1 = plus rapide)
 	tacticCostMultiplier: number?, -- ×coût en MP des super tactiques
+	trainingYield: number?, -- +rendement d'entraînement (fraction : 0,05 = +5 % d'objets d'XP produits)
 	styleAffinity: { style: Styles.Style, percent: number }?,
 	roleAffinity: { role: Techniques.Role, percent: number }?,
 }

@@ -72,13 +72,16 @@ function OfficeService.refresh(player: Player)
 		return
 	end
 	local surname = Surnames.get(data.surnameId)
-	office.nameplate.Text = ("COACH %s %s"):format(
-		data.firstName or "",
-		if surname then surname.displayName else ""
+	office.nameplate.Text = string.upper(
+		("COACH %s %s"):format(data.firstName or "", if surname then surname.displayName else "")
 	)
 	local school = Schools.get(data.schoolId)
 	if school then
 		office.pennant.Color = school.palette.primary
+		office.nameplateAccent.BackgroundColor3 = school.palette.primary
+		for _, neon in office.schoolNeons do
+			neon.Color = school.palette.primary
+		end
 		office.clubLabel.Text = string.upper(school.clubName)
 		office.clubLabel.TextColor3 = school.palette.secondary
 	end

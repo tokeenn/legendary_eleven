@@ -1,8 +1,8 @@
 --!strict
--- Direction artistique « Gala » (v3, docs/design/ART_DIRECTION.md) : plein écran illustré, voiles nuit,
--- filets dorés fins, boutons crème, fenêtres « parchemin », mouvements doux.
+-- Direction artistique « Arène » (v4, docs/design/ART_DIRECTION.md) : jeu de foot anime — diagonales,
+-- typo grasse italique, rubans, gros chiffres orange, boutons cyan/jaune, cartes de rareté.
 -- Seule source de couleurs, polices, formes et animations de l'UI.
--- Les anciennes clés (paper, ink, board…) sont conservées comme alias vers la palette Gala, pour que tous les
+-- Les anciennes clés (paper, ink, board, cream, gold…) sont conservées comme alias vers Arène, pour que tous les
 -- écrans existants suivent sans changer leur code.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -14,60 +14,65 @@ local Rarities =
 local Theme = {}
 
 -- ─── Palette (section 2 de la charte) ──────────────────────────────────────
-local night = Color3.fromHex("0A0F1C")
-local abyss = Color3.fromHex("05080F")
-local gold = Color3.fromHex("D9BE86")
-local goldDeep = Color3.fromHex("A88B57")
-local cream = Color3.fromHex("EFE7D8")
-local creamLine = Color3.fromHex("D8CCB4")
-local creamRow = Color3.fromHex("E3D9C6")
-local ink = Color3.fromHex("4A3F33")
-local slate = Color3.fromHex("3B4255")
-local text = Color3.fromHex("FFFFFF")
+local night = Color3.fromHex("0B1430")
+local abyss = Color3.fromHex("0A1024")
+local nightLight = Color3.fromHex("14245A")
+local cyan = Color3.fromHex("2EE6FF")
+local cyanDeep = Color3.fromHex("0A9EC4")
+local yellow = Color3.fromHex("FFD23F")
+local yellowDeep = Color3.fromHex("C98A00")
+local orange = Color3.fromHex("FF8A1F")
+local red = Color3.fromHex("E8333A")
+local white = Color3.fromHex("FFFFFF")
 local dim = Color3.fromHex("C9CFDA")
-local ember = Color3.fromHex("C8463B")
-local muted = Color3.fromHex("8A7D6B") -- texte secondaire sur crème (ink adouci)
 
 Theme.Color = {
-	-- Gala
-	night = night, -- fonds, voiles (0,35 à 0,95), capsules à 0,6
-	abyss = abyss, -- derrière une fenêtre (0,72)
-	gold = gold, -- filets, étiquettes, onglet choisi
-	goldDeep = goldDeep, -- or sur crème, ornements des parchemins
-	cream = cream, -- bouton principal, parchemin
-	creamLine = creamLine, -- filet intérieur des boutons crème
-	creamRow = creamRow, -- lignes alternées des tableaux
-	ink = ink, -- texte sur crème
-	slate = slate, -- texte des boutons crème
-	text = text, -- texte sur nuit
-	dim = dim, -- texte secondaire sur nuit
-	ember = ember, -- alertes, promo
-	muted = muted, -- texte secondaire sur crème
+	-- Arène
+	night = night, -- panneaux 0,85–0,96, bandeau bas
+	abyss = abyss, -- ombres, voiles
+	nightLight = nightLight, -- lignes alternées, cartes
+	cyan = cyan, -- action principale, jauges, filets d'en-tête
+	cyanDeep = cyanDeep, -- tranche du bouton cyan
+	yellow = yellow, -- offre multiple, Notoriété
+	yellowDeep = yellowDeep,
+	orange = orange, -- gros chiffres, blocs d'icône
+	red = red, -- alerte, promo, fermer
+	white = white,
+	text = white,
+	dim = dim,
+	ember = red,
 
-	-- Alias des clés historiques → Gala (tous les écrans suivent la nouvelle charte).
-	board = night, -- voile derrière les fiches
-	paper = cream, -- fond des fiches = parchemin
-	paperShade = creamRow, -- zones secondaires, cases vides
-	kraft = gold, -- pastilles, onglets
-	schoolBlue = goldDeep, -- jauges, boutons secondaires
-	lightning = gold, -- flèche du tutoriel, éclats, énergie
-	signal = cream, -- action principale (bouton crème)
-	pitch = cream, -- valider, jouer (bouton crème)
-	stampRed = ember, -- refuser, erreurs
-	pencil = muted, -- texte secondaire
-	rule = creamLine, -- séparateurs, jauges vides
-	white = text,
-	clip = gold,
-	sakura = creamRow,
+	-- Alias historiques → Arène (tous les écrans suivent la nouvelle charte).
+	board = abyss,
+	paper = night,
+	paperShade = nightLight,
+	kraft = orange,
+	schoolBlue = cyanDeep,
+	lightning = yellow,
+	signal = cyan,
+	pitch = cyan,
+	stampRed = red,
+	pencil = dim,
+	rule = nightLight,
+	clip = orange,
+	sakura = nightLight,
+	gold = cyan, -- filets, étiquettes
+	goldDeep = cyanDeep,
+	cream = cyan, -- bouton principal
+	creamLine = white, -- filet intérieur
+	creamRow = nightLight, -- lignes alternées
+	ink = white, -- texte sur panneau nuit
+	slate = night, -- texte sur cyan/jaune
+	muted = dim,
 }
 
--- Raretés sur fond sombre (versions lumineuses ; Config/Rarities garde ses couleurs pour les fonds clairs).
+-- Raretés (blocs pleins, étoiles en nuit dessus).
 Theme.RarityGlow = {
-	Common = Color3.fromHex("9AA3B0"),
-	Rare = Color3.fromHex("4F8EF0"),
-	Epic = Color3.fromHex("A77BE0"),
-	Legendary = Color3.fromHex("E6B54A"),
-	Mythic = Color3.fromHex("E5554C"),
+	Common = Color3.fromHex("8C96A6"),
+	Rare = Color3.fromHex("2F7BFF"),
+	Epic = Color3.fromHex("9B5CF0"),
+	Legendary = Color3.fromHex("F5B82E"),
+	Mythic = Color3.fromHex("F0453A"),
 	Secret = Color3.fromHex("FFC72C"),
 } :: { [string]: Color3 }
 Theme.SECRET_BACKGROUND = Color3.fromHex("0B0B10")
@@ -76,36 +81,36 @@ Theme.SECRET_BACKGROUND = Color3.fromHex("0B0B10")
 Theme.RARITY_STARS =
 	{ Common = 1, Rare = 2, Epic = 3, Legendary = 4, Mythic = 5, Secret = 6 } :: { [string]: number }
 
--- Accents de contexte (un seul par écran, en plus de l'or).
+-- Accents de contexte (un seul par écran, en plus du cyan).
 Theme.Accent = {
-	tilleuls = Color3.fromHex("7CC6DA"),
-	elite = Color3.fromHex("E2BE72"),
-	tournoi = Color3.fromHex("F0C35C"),
-	stadium = Color3.fromHex("F0C35C"),
+	tilleuls = Color3.fromHex("3FB8FF"),
+	elite = Color3.fromHex("E9B949"),
+	tournoi = Color3.fromHex("FF5A36"),
+	cible = Color3.fromHex("3FD6A8"),
+	stadium = Color3.fromHex("FF5A36"),
 	office = Color3.fromHex("FFE3B0"),
 } :: { [string]: Color3 }
 
 -- ─── Formes ────────────────────────────────────────────────────────────────
-Theme.CORNER = 16 -- fenêtres parchemin
-Theme.CORNER_SMALL = 6 -- vignettes, onglets
-Theme.CORNER_CARD = 10 -- cartes de recrue
-Theme.STROKE = 1.5 -- filets or
-Theme.STROKE_TRANSPARENCY = 0.25
-Theme.SHADOW = 3
+Theme.SKEW = 0.32 -- pente de toutes les diagonales (haut décalé de 32 % de la hauteur)
+Theme.CORNER = 4 -- panneaux Arène : angles nets (les diagonales viennent des sprites/rotations)
+Theme.CORNER_SMALL = 3
+Theme.CORNER_CARD = 6
+Theme.STROKE = 2
+Theme.STROKE_TRANSPARENCY = 0
+Theme.SHADOW = 4
 Theme.SHADOW_TRANSPARENCY = 0.5
-Theme.BUTTON_DEPTH = 4 -- marge sous les boutons (ombre douce)
-Theme.VEIL = 0.35 -- voile général
-Theme.WINDOW_VEIL = 0.72 -- voile abyss derrière une fenêtre
+Theme.BUTTON_DEPTH = 6 -- tranche du bouton « physique »
+Theme.VEIL = 0.3
+Theme.WINDOW_VEIL = 0.72
 
 -- ─── Couleurs de l'école du coach ──────────────────────────────────────────
 -- L'école change l'écusson et l'accent de l'UI ; on lie une propriété à une couleur avec `bindSchool`.
--- Préfixe « @ » = attribut (ex. "@Fill" pour les boutons de Components).
-
 export type SchoolColorKey = "primary" | "secondary"
 
 Theme.School = {
-	primary = goldDeep,
-	secondary = gold,
+	primary = cyan,
+	secondary = yellow,
 } :: { [SchoolColorKey]: Color3 }
 
 type Binding = { property: string, key: SchoolColorKey }
@@ -132,7 +137,6 @@ function Theme.bindSchool(instance: Instance, property: string, key: SchoolColor
 	write(instance, property, Theme.School[key])
 end
 
--- Renvoie true si les couleurs ont changé.
 function Theme.applySchool(primary: Color3, secondary: Color3): boolean
 	if Theme.School.primary == primary and Theme.School.secondary == secondary then
 		return false
@@ -147,55 +151,67 @@ function Theme.applySchool(primary: Color3, secondary: Color3): boolean
 	return true
 end
 
--- ─── Typographie (section 3) ───────────────────────────────────────────────
-local function family(font: Enum.Font): string
-	return Font.fromEnum(font).Family
-end
-local serif = family(Enum.Font.Merriweather)
-local sans = family(Enum.Font.BuilderSans)
+-- ─── Typographie (spec Arène § 8, UI-007) ──────────────────────────────────
+-- Familles installées avec Studio. BuilderSans n'est plus utilisé dans l'interface.
+local MONTSERRAT = "rbxasset://fonts/families/Montserrat.json"
+local TITILLIUM = "rbxasset://fonts/families/TitilliumWeb.json"
+-- Affichage : titres, gros chiffres, boutons principaux, onglets, monnaies (900 italique, capitales).
+local heavy = Font.new(MONTSERRAT, Enum.FontWeight.Heavy, Enum.FontStyle.Italic)
+-- Interface : libellés, boutons secondaires, pastilles, étiquettes, noms sur cartes (800 italique, capitales).
+local interface = Font.new(MONTSERRAT, Enum.FontWeight.ExtraBold, Enum.FontStyle.Italic)
+-- Texte courant : descriptions, aide, taux détaillés, tutoriel (600 droit, casse normale).
+local body = Font.new(TITILLIUM, Enum.FontWeight.SemiBold)
 
 Theme.Font = {
-	-- Titres, noms, boutons de tirage.
-	title = Font.new(serif, Enum.FontWeight.Bold),
-	-- Sous-titres (en or).
-	subtitle = Font.new(serif, Enum.FontWeight.Bold, Enum.FontStyle.Italic),
-	-- Chiffres, étiquettes, boutons secondaires, onglets.
-	ui = Font.new(sans, Enum.FontWeight.SemiBold),
-	uiBold = Font.new(sans, Enum.FontWeight.Bold),
-	-- Texte courant, légendes, taux.
-	body = Font.new(sans, Enum.FontWeight.Regular),
+	title = heavy,
+	subtitle = heavy,
+	ui = interface,
+	uiBold = interface,
+	body = body,
+	-- Notes (600 italique).
+	note = Font.new(TITILLIUM, Enum.FontWeight.SemiBold, Enum.FontStyle.Italic),
 	-- Super-techniques en match uniquement.
 	impact = Font.fromEnum(Enum.Font.Bangers),
+	-- Textes posés dans le monde 3D (hologrammes, zones, panneaux).
+	world = heavy,
 
-	-- Alias des clés historiques.
-	display = Font.new(serif, Enum.FontWeight.Bold),
-	label = Font.new(sans, Enum.FontWeight.Bold),
-	hand = Font.new(sans, Enum.FontWeight.Medium),
-	typewriter = Font.new(sans, Enum.FontWeight.Regular),
+	-- Alias historiques.
+	display = heavy,
+	label = interface,
+	hand = body,
+	typewriter = body,
+}
+
+-- Planchers de taille réelle après échelle (§ 8, mobile) : à passer à Layout `L.textSize(ref, floor)`.
+Theme.FontFloor = {
+	body = 13,
+	ui = 12,
+	button = 16,
 }
 
 -- Tailles de référence (1280×720, adaptées par UIScale).
 Theme.Size = {
-	title = 58,
-	subtitle = 36,
+	title = 60,
+	subtitle = 30,
 	window = 32,
-	pull = 21,
+	pull = 22,
 	body = 15,
 	caption = 13,
-	tag = 12,
+	tag = 13,
 }
 
 -- ─── Animations (section 5) ────────────────────────────────────────────────
 Theme.Tween = {
-	open = TweenInfo.new(0.25, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
+	open = TweenInfo.new(0.28, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
 	close = TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
-	banner = TweenInfo.new(0.35, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut),
-	featured = TweenInfo.new(0.4, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
-	pressDown = TweenInfo.new(0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
-	pressUp = TweenInfo.new(0.18, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
-	flashIn = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+	slide = TweenInfo.new(0.28, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
+	banner = TweenInfo.new(0.3, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut),
+	featured = TweenInfo.new(0.3, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
+	pressDown = TweenInfo.new(0.06, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+	pressUp = TweenInfo.new(0.14, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
+	flashIn = TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
 	flashOut = TweenInfo.new(0.35, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
-	reveal = TweenInfo.new(0.35, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
+	reveal = TweenInfo.new(0.3, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
 	window = TweenInfo.new(0.2, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
 	shine = TweenInfo.new(0.6, Enum.EasingStyle.Linear),
 	breathe = TweenInfo.new(2.5, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
@@ -206,8 +222,11 @@ Theme.Tween = {
 	slam = TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
 	settle = TweenInfo.new(0.2, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
 	fade = TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+	-- Monnaies (§ 9) : défilement du nombre et bond de l'icône à chaque gain.
+	count = TweenInfo.new(0.4, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+	bounce = TweenInfo.new(0.2, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
 }
-Theme.CASCADE = 0.04 -- écart entre éléments d'une cascade (s)
+Theme.CASCADE = 0.05 -- écart entre éléments d'une cascade (s)
 
 -- Option « Réduire les animations » : les tweens sont alors appliqués instantanément et les boucles coupées.
 Theme.reducedMotion = false
@@ -224,7 +243,6 @@ function Theme.onReducedMotion(listener: (boolean) -> ())
 	table.insert(motionListeners, listener)
 end
 
--- Tween qui respecte « Réduire les animations » (boucles coupées, transitions instantanées).
 function Theme.tween(instance: Instance, info: TweenInfo, goals: { [string]: any }): Tween?
 	if Theme.reducedMotion then
 		if info.RepeatCount ~= 0 then
@@ -241,7 +259,6 @@ function Theme.tween(instance: Instance, info: TweenInfo, goals: { [string]: any
 end
 
 -- ─── Libellés ──────────────────────────────────────────────────────────────
--- Majuscules accentuées écrites à la main : string.upper ne gère pas l'UTF-8.
 Theme.RARITY_STAMP = {
 	Common = "COMMUN",
 	Rare = "RARE",
@@ -276,7 +293,6 @@ Theme.STYLE_LABEL = {
 	Mind = "MENTAL",
 } :: { [string]: string }
 
--- Couleur d'une rareté sur fond clair (Config) ou sombre (version lumineuse).
 function Theme.rarityInk(rarity: Rarities.Rarity): Color3
 	return Rarities.INFO[rarity].color
 end
@@ -285,12 +301,10 @@ function Theme.rarityGlow(rarity: Rarities.Rarity): Color3
 	return Theme.RarityGlow[rarity] or Rarities.INFO[rarity].color
 end
 
--- Couleur plus claire (survol) : mélange vers le blanc.
 function Theme.lighten(c: Color3, amount: number): Color3
 	return c:Lerp(Color3.new(1, 1, 1), amount)
 end
 
--- Clarté perçue (0 à 1) : sert à choisir le style d'un bouton à partir de sa couleur.
 function Theme.luminance(c: Color3): number
 	return 0.2126 * c.R + 0.7152 * c.G + 0.0722 * c.B
 end
