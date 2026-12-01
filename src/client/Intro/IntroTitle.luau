@@ -29,7 +29,8 @@ local LOGO_BOX = UDim2.fromScale(LOGO_WIDTH, LOGO_WIDTH * (16 / 9) / 1.4022)
 local EXIT_SECONDS = 0.45
 
 export type Title = {
-	slam: () -> (),
+	slam: (distance: number?) -> (), -- distance (studs) à laquelle le logo est suspendu devant la caméra
+
 	shine: () -> (),
 	exit: () -> (),
 	hide: () -> (),
@@ -77,7 +78,7 @@ local function textTitle(gui: ScreenGui): Title
 	label.ZIndex = 9
 
 	return {
-		slam = function()
+		slam = function(_distance: number?)
 			holder.Visible = true
 			scale.Scale = if Theme.reducedMotion then 1 else 2.3
 			if not Theme.reducedMotion then
@@ -98,21 +99,57 @@ end
 function IntroTitle.create(gui: ScreenGui): Title
 	local sheetA = UIImages.get("logo_sheet_a")
 	local sheetB = UIImages.get("logo_sheet_b")
+	local sheetC = UIImages.get("logo_sheet_c")
 	local glow = UIImages.get("sprite_glow")
-	if not (sheetA and sheetB and glow) then
+	if not (sheetA and sheetB and sheetC and glow) then
 		return textTitle(gui)
 	end
 
-	local logo = LogoAssembly.create(gui, { sheetA = sheetA, sheetB = sheetB, glow = glow })
+	-- Le logo est un panneau suspendu dans le décor (choix du créateur) : au claquement, il est posé dans le monde
+	-- exactement là où il apparaît à l'écran, puis la caméra continue vers la porte et passe à travers.
+	-- Panneau = coupe du cône de vue à `distance` studs ; toile de la SurfaceGui = taille de l'écran, donc le logo
+	-- garde sa place et sa taille de la spec au moment où il apparaît.
+	local panel = Instance.new("Part")
+	panel.Name = "IntroLogoPanel"
+	panel.Anchored = true
+	panel.CanCollide = false
+	panel.CanQuery = false
+	panel.CanTouch = false
+	panel.CastShadow = false
+	panel.Transparency = 1
+	panel.Size = Vector3.new(1, 1, 0.05)
+	local surface = Instance.new("SurfaceGui")
+	surface.Name = "IntroLogo"
+	surface.Face = Enum.NormalId.Back -- face +Z, tournée vers la caméra qui regarde vers −Z
+	surface.SizingMode = Enum.SurfaceGuiSizingMode.FixedSize
+	surface.LightInfluence = 0
+	surface.AlwaysOnTop = false
+	surface.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	surface.Adornee = panel
+	surface.Enabled = false
+	surface.Parent = gui.Parent -- PlayerGui, à côté de l'écran de l'intro
+
+	local logo = LogoAssembly.create(surface, {
+		sheets = { LogoSheet_A = sheetA, LogoSheet_B = sheetB, LogoSheet_C = sheetC },
+		glow = glow,
+	})
 	logo.frame.Position = LOGO_POSITION
 	logo.frame.Size = LOGO_BOX
 	logo.frame.ZIndex = 9
-	logo.frame.Visible = false
 
 	local destroyed = false
 	return {
-		slam = function()
-			logo.frame.Visible = true
+		slam = function(distance: number?)
+			local camera = workspace.CurrentCamera
+			local d = distance or 14
+			local viewport = camera.ViewportSize
+			local height = 2 * d * math.tan(math.rad(camera.FieldOfView) / 2)
+			local width = height * viewport.X / math.max(viewport.Y, 1)
+			panel.Size = Vector3.new(width, height, 0.05)
+			panel.CFrame = camera.CFrame * CFrame.new(0, 0, -d)
+			surface.CanvasSize = viewport
+			panel.Parent = workspace
+			surface.Enabled = true
 			if Theme.reducedMotion then
 				logo.showFinal()
 			else
@@ -121,13 +158,15 @@ function IntroTitle.create(gui: ScreenGui): Title
 		end,
 		-- Le reflet est remplacé par les étincelles et la respiration du logo.
 		shine = function() end,
-		exit = function()
-			logo.exit(EXIT_SECONDS)
-		end,
+		-- Choix du créateur : pas de fondu, le logo reste où il est apparu (la caméra file vers la porte) ;
+		-- il est détruit par `hide` à la fin de l'intro.
+		exit = function() end,
 		hide = function()
 			if not destroyed then
 				destroyed = true
 				logo.destroy()
+				surface:Destroy()
+				panel:Destroy()
 			end
 		end,
 	}

@@ -3,8 +3,24 @@
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
-local folder = Instance.new("Folder")
-folder.Name = "Remotes"
+-- Un seul dossier « Remotes » : s'il a été enregistré dans la place (Play sauvegardé), on le réutilise et on le
+-- vide, sinon on le crée. Sans ça, le client peut s'attacher à l'ancien dossier et le serveur à un nouveau : les
+-- RemoteFunctions n'ont alors plus de gestionnaire et les appels restent suspendus (chargement à 0 %).
+local existing = ReplicatedStorage:FindFirstChild("Remotes")
+local folder: Folder
+if existing and existing:IsA("Folder") then
+	folder = existing
+	folder:ClearAllChildren()
+else
+	folder = Instance.new("Folder")
+	folder.Name = "Remotes"
+	folder.Parent = ReplicatedStorage
+end
+for _, child in ReplicatedStorage:GetChildren() do
+	if child ~= folder and child.Name == "Remotes" then
+		child:Destroy()
+	end
+end
 
 local function remoteFunction(name: string): RemoteFunction
 	local remote = Instance.new("RemoteFunction")
@@ -25,6 +41,8 @@ local Remotes = {
 	RollIdentity = remoteFunction("RollIdentity"),
 	DecideRoll = remoteFunction("DecideRoll"),
 	SetFirstName = remoteFunction("SetFirstName"),
+	SetClubIdentity = remoteFunction("SetClubIdentity"), -- (name, crestId) : nom + écusson du club (une fois)
+	SuggestClubName = remoteFunction("SuggestClubName"), -- renvoie une suggestion de nom de club
 	Recruit = remoteFunction("Recruit"), -- (packId, count) payé en Notoriété
 	RecruitRobux = remoteFunction("RecruitRobux"), -- (packId, count) : ouvre l'achat Robux (produit du pack)
 	RecruitGranted = remoteEvent("RecruitGranted"),
@@ -34,13 +52,22 @@ local Remotes = {
 	GetRoster = remoteFunction("GetRoster"),
 	SetLineup = remoteFunction("SetLineup"),
 	SetFormation = remoteFunction("SetFormation"), -- (formatId, formationId) : formation choisie (Config/Formations)
+	SetKit = remoteFunction("SetKit"), -- (kitId) : maillot porté (Config/Kits ; club seulement pour l'instant)
 	AdvanceTutorial = remoteFunction("AdvanceTutorial"),
 	StartMatch = remoteFunction("StartMatch"),
 	MatchChoice = remoteEvent("MatchChoice"),
 	MatchEvent = remoteEvent("MatchEvent"),
+	MatchDecision = remoteEvent("MatchDecision"), -- v2 : décision au ralenti (serveur → client, réponse client → serveur)
 	IntroSeen = remoteEvent("IntroSeen"),
 	GoTo = remoteFunction("GoTo"),
 	ProfileUpdated = remoteEvent("ProfileUpdated"),
+	PromptPurchase = remoteFunction("PromptPurchase"), -- (kind : "pass" | "product", key) : boutique Robux
+	MarkStarterSeen = remoteEvent("MarkStarterSeen"), -- le pack de démarrage a été proposé (une fois)
+	-- LIVE-001 : récompenses accordées par le serveur.
+	ClaimDaily = remoteFunction("ClaimDaily"), -- récompense de connexion du jour
+	ClaimQuest = remoteFunction("ClaimQuest"), -- (questId) : récompense d'une quête terminée
+	RedeemCode = remoteFunction("RedeemCode"), -- (code) : code de récompense, une fois par joueur
+	ClaimGroupBonus = remoteFunction("ClaimGroupBonus"), -- bonus unique en rejoignant le groupe
 }
 
 folder.Parent = ReplicatedStorage

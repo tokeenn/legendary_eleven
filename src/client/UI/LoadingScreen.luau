@@ -33,10 +33,11 @@ local BAR_COLOR = Color3.fromHex("0B1430")
 local ASTUCE_COLOR = Color3.fromHex("0A1024")
 
 -- Placement du logo par fond (spec § 4.2) : centre et largeur en fractions de l'écran.
+-- Fonds HD : 3 × 2 tuiles par fond (`loading_<fond>_r<r>c<c>`, spec § 7).
 local BACKGROUNDS = {
-	{ key = "loading_sakura", position = Vector2.new(0.4641, 0.3415), width = 0.5921 },
-	{ key = "loading_energie", position = Vector2.new(0.7308, 0.3701), width = 0.4500 },
-	{ key = "loading_stade", position = Vector2.new(0.4951, 0.3531), width = 0.6158 },
+	{ key = "sakura", position = Vector2.new(0.4641, 0.3415), width = 0.5921 },
+	{ key = "energie", position = Vector2.new(0.7308, 0.3701), width = 0.4500 },
+	{ key = "stade", position = Vector2.new(0.4951, 0.3531), width = 0.6158 },
 }
 
 local TIPS = {
@@ -68,9 +69,13 @@ local LoadingScreen = {}
 local function makeLogo(parent: Instance): Logo
 	local sheetA = UIImages.get("logo_sheet_a")
 	local sheetB = UIImages.get("logo_sheet_b")
+	local sheetC = UIImages.get("logo_sheet_c")
 	local glow = UIImages.get("sprite_glow")
-	if sheetA and sheetB and glow then
-		local assembly = LogoAssembly.create(parent, { sheetA = sheetA, sheetB = sheetB, glow = glow })
+	if sheetA and sheetB and sheetC and glow then
+		local assembly = LogoAssembly.create(parent, {
+			sheets = { LogoSheet_A = sheetA, LogoSheet_B = sheetB, LogoSheet_C = sheetC },
+			glow = glow,
+		})
 		assembly.frame.ZIndex = 5
 		return {
 			frame = assembly.frame,
@@ -131,14 +136,35 @@ function LoadingScreen.mount(playerGui: PlayerGui): Loading
 	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 	gui.Parent = playerGui
 
-	-- ─── Fond plein écran (l'un des 3) ──────────────────────────────────────
-	local art = Instance.new("ImageLabel")
-	art.Name = "Art"
-	art.BackgroundTransparency = 1
-	art.Size = UDim2.fromScale(1, 1)
-	art.ScaleType = Enum.ScaleType.Crop
-	art.ZIndex = 1
-	art.Parent = gui
+	-- ─── Fond plein écran en 3 × 2 tuiles HD (§ 7) ─────────────────────────
+	-- Cadre 16:9 plus grand que l'écran (couverture), 6 ImageLabel Stretch avec un léger chevauchement
+	-- (0,001) pour éviter les filets entre les tuiles.
+	local cover = Instance.new("Frame")
+	cover.Name = "Cover"
+	cover.BackgroundColor3 = color.abyss
+	cover.BorderSizePixel = 0
+	cover.AnchorPoint = Vector2.new(0.5, 0.5)
+	cover.Position = UDim2.fromScale(0.5, 0.5)
+	cover.Size = UDim2.fromOffset(1280, 720)
+	cover.ZIndex = 1
+	cover.Parent = gui
+	local coverScale = Instance.new("UIScale")
+	coverScale.Parent = cover
+	local tiles: { { ImageLabel } } = {}
+	for r = 0, 1 do
+		tiles[r] = {}
+		for c = 0, 2 do
+			local tile = Instance.new("ImageLabel")
+			tile.Name = ("Tile_r%dc%d"):format(r, c)
+			tile.BackgroundTransparency = 1
+			tile.Size = UDim2.fromScale(1 / 3 + 0.001, 0.5 + 0.001)
+			tile.Position = UDim2.fromScale(c / 3, r / 2)
+			tile.ScaleType = Enum.ScaleType.Stretch
+			tile.ZIndex = 1
+			tile.Parent = cover
+			tiles[r][c] = tile
+		end
+	end
 
 	-- ─── Logo (position et taille réglées à chaque ouverture) ───────────────
 	local logo = makeLogo(gui)
@@ -291,7 +317,10 @@ function LoadingScreen.mount(playerGui: PlayerGui): Loading
 
 	local function updateScale()
 		local camera = Workspace.CurrentCamera
-		local height = if camera then camera.ViewportSize.Y else 720
+		local viewport = if camera then camera.ViewportSize else Vector2.new(1280, 720)
+		local height = viewport.Y
+		-- Couverture 16:9 : on prend le plus grand des deux rapports (déborde sur l'autre axe).
+		coverScale.Scale = math.max(viewport.X / 1280, viewport.Y / 720)
 		local s = math.clamp(height / 720, 0.6, 1.5)
 		barScale.Scale = s
 		barFill.Size = UDim2.new(1, 0, 0, BAR_H * s)
@@ -413,7 +442,11 @@ function LoadingScreen.mount(playerGui: PlayerGui): Loading
 		gui.Enabled = true
 		fade.BackgroundTransparency = 1
 		local background = BACKGROUNDS[math.random(1, #BACKGROUNDS)]
-		art.Image = UIImages.get(background.key) or ""
+		for r = 0, 1 do
+			for c = 0, 2 do
+				tiles[r][c].Image = UIImages.get(("loading_%s_r%dc%d"):format(background.key, r, c)) or ""
+			end
+		end
 		logo.frame.Position = UDim2.fromScale(background.position.X, background.position.Y)
 		-- Boîte au ratio 1,4022 en pixels réels quel que soit le format (16:9 → même formule que la spec).
 		local aspect = if gui.AbsoluteSize.Y > 0 then gui.AbsoluteSize.X / gui.AbsoluteSize.Y else 16 / 9

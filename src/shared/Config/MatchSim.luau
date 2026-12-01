@@ -1,0 +1,107 @@
+--!strict
+-- Réglages du moteur de match v2 (MATCH-003, docs/design/LOGIQUE_DU_JEU.md § 7). Seule source de vérité des chiffres :
+-- les valeurs par défaut sont les propositions de Claude Opus (§ 12, questions ouvertes) — à ajuster après validation.
+
+local MatchSim = {}
+
+-- Ralenti de décision : durée réelle pour choisir, vitesse de lecture pendant le ralenti (rapport de recherche).
+MatchSim.DECISION_SECONDS = 4
+MatchSim.SLOW_MOTION = 0.12
+
+-- Passage en force automatique : au-delà de ce rapport de puissance, pas de choix, le plus fort passe à travers.
+MatchSim.OVERWHELM_RATIO = 1.6
+
+-- Le coach choisit aussi quand son défenseur est attaqué.
+MatchSim.DEFENDER_CHOOSES = true
+
+-- Hasard : ne départage que des joueurs proches (±10 %).
+MatchSim.VARIANCE = 0.1
+
+-- Options d'interaction et stats décisives (stat principale, stat secondaire × 0,5).
+export type OptionId =
+	"dodge"
+	| "force"
+	| "pass"
+	| "tackle"
+	| "block"
+	| "shot_placed"
+	| "shot_power"
+	| "dive"
+	| "rush"
+	| "punch"
+export type Option = {
+	id: OptionId,
+	displayName: string,
+	primary: string,
+	secondary: string,
+	side: "attack" | "defense",
+}
+
+MatchSim.OPTIONS = {
+	dodge = {
+		id = "dodge",
+		displayName = "ESQUIVE",
+		primary = "control",
+		secondary = "speed",
+		side = "attack",
+	},
+	force = { id = "force", displayName = "EN FORCE", primary = "body", secondary = "guts", side = "attack" },
+	pass = { id = "pass", displayName = "PASSE", primary = "kick", secondary = "control", side = "attack" },
+	tackle = {
+		id = "tackle",
+		displayName = "TACLE",
+		primary = "guard",
+		secondary = "speed",
+		side = "defense",
+	},
+	block = { id = "block", displayName = "BLOQUER", primary = "guard", secondary = "body", side = "defense" },
+	shot_placed = {
+		id = "shot_placed",
+		displayName = "TIR PLACÉ",
+		primary = "kick",
+		secondary = "control",
+		side = "attack",
+	},
+	shot_power = {
+		id = "shot_power",
+		displayName = "FRAPPE EN FORCE",
+		primary = "kick",
+		secondary = "guts",
+		side = "attack",
+	},
+	dive = { id = "dive", displayName = "PLONGEON", primary = "guard", secondary = "speed", side = "defense" },
+	rush = { id = "rush", displayName = "SORTIE", primary = "guard", secondary = "body", side = "defense" },
+	punch = { id = "punch", displayName = "POING", primary = "guard", secondary = "guts", side = "defense" },
+} :: { [OptionId]: Option }
+
+-- Options proposées par interaction.
+MatchSim.DUEL_ATTACK = { "dodge", "force", "pass" } :: { OptionId }
+-- Gestes de duel du porteur (sans la passe) : servent au passage en force automatique et à l'IA de passes.
+MatchSim.DUEL_MOVES = { "dodge", "force" } :: { OptionId }
+MatchSim.DUEL_DEFENSE = { "tackle", "block" } :: { OptionId }
+MatchSim.SHOT_ATTACK = { "shot_placed", "shot_power" } :: { OptionId }
+MatchSim.SHOT_DEFENSE = { "dive", "rush", "punch" } :: { OptionId }
+
+-- Contres (pierre-feuille-ciseaux léger) : bonus de puissance quand l'option répond bien à celle d'en face.
+MatchSim.COUNTER_BONUS = 0.08 -- entre joueurs égaux : bon contre ≈ 80 %, mauvais ≈ 20 % ; écart ×1,3 = victoire quasi sûre (simulation 2026-12-01)
+MatchSim.COUNTERS = {
+	dodge = "tackle", -- l'esquive punit le tacle engagé
+	force = "block", -- le passage en force bouscule celui qui se place
+	tackle = "force", -- le tacle coupe la course en force
+	block = "dodge", -- bien placé, on lit la feinte
+	shot_placed = "rush", -- le tir placé lobe la sortie
+	shot_power = "punch", -- la frappe en force traverse le poing
+	dive = "shot_placed",
+	rush = "shot_power",
+	punch = "shot_placed",
+} :: { [string]: string }
+
+-- IA de passes : poids du score d'un receveur (plus haut = meilleur choix).
+MatchSim.PASS_WEIGHTS = {
+	space = 1.0, -- distance au défenseur le plus proche du receveur
+	progress = 0.6, -- gain de terrain vers le but adverse
+	nextDuel = 1.2, -- avantage du receveur dans le duel qui l'attend (sa puissance / celle du défenseur proche)
+	risk = 1.4, -- risque d'interception sur la trajectoire (pénalité)
+}
+
+return MatchSim

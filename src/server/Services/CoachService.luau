@@ -14,7 +14,11 @@ local Schools = require(Config:WaitForChild("Schools"))
 local Surnames = require(Config:WaitForChild("Surnames"))
 local RarityRoll = require(Shared:WaitForChild("Util"):WaitForChild("RarityRoll"))
 local CoachName = require(Shared:WaitForChild("CoachName"))
+local ClubName = require(Shared:WaitForChild("ClubName"))
+local Crests = require(Config:WaitForChild("Crests"))
+local ClubNames = require(Config:WaitForChild("ClubNames"))
 local Tutorial = require(Config:WaitForChild("Tutorial"))
+local StoryMatch = require(Config:WaitForChild("StoryMatch"))
 
 local PlayerData = require(script.Parent.PlayerData)
 local Remotes = require(script.Parent.Remotes)
@@ -25,6 +29,7 @@ type IdentityKind = PlayerData.IdentityKind
 
 local ROLL_COOLDOWN = 0.4
 local NAME_COOLDOWN = 2 -- le filtre de texte Roblox est limité en débit
+local CLUB_COOLDOWN = 1
 
 type Pool = {
 	rates: RarityRoll.RateTable,
@@ -63,6 +68,7 @@ end, Surnames.RATES, "Noms de famille")
 local rng = Random.new()
 local lastRollAt: { [Player]: number } = {}
 local lastNameAt: { [Player]: number } = {}
+local lastClubAt: { [Player]: number } = {}
 
 local CoachService = {}
 
@@ -77,8 +83,11 @@ end
 
 -- Copie des données envoyée au client (lecture seule : il ne peut rien modifier côté serveur).
 local function snapshot(data: PlayerData.Data)
+	local nextStory = StoryMatch.nextTeam(data.storyBeaten)
 	return {
 		firstName = data.firstName,
+		clubName = data.clubName,
+		crestId = data.crestId,
 		schoolId = data.schoolId,
 		surnameId = data.surnameId,
 		schoolRerollUnlocked = schoolRerollUnlocked(data),
@@ -89,6 +98,17 @@ local function snapshot(data: PlayerData.Data)
 		notorietyLifetime = data.notorietyLifetime,
 		prestige = data.prestige,
 		rosterCount = #data.roster,
+		starterSeen = data.starterSeen,
+		-- LIVE-001 : données lues par l'UI (calendrier, quêtes, groupe).
+		loginStreak = data.loginStreak,
+		lastDailyDay = data.lastDailyDay,
+		today = os.time() // 86400,
+		quests = {
+			day = data.quests.day,
+			progress = table.clone(data.quests.progress),
+			claimed = table.clone(data.quests.claimed),
+		},
+		groupRewardClaimed = data.groupRewardClaimed,
 		tutorialStep = data.tutorialStep,
 		-- Intro seulement pour un nouveau joueur, une seule fois (les coachs déjà nommés ne la voient jamais).
 		-- Test en Studio : attribut « DevForceIntro » coché sur Workspace = intro à chaque Play.
@@ -99,6 +119,10 @@ local function snapshot(data: PlayerData.Data)
 			full = table.clone(data.lineups.full),
 		},
 		formations = table.clone(data.formations),
+		kit = data.kit,
+		-- Histoire (STORY-001) : équipes battues et prochaine équipe à affronter.
+		storyBeaten = table.clone(data.storyBeaten),
+		nextStoryTeam = if nextStory then nextStory.id else nil,
 		recruitPity = data.recruitPity,
 		packPity = table.clone(data.packPity),
 		inventory = table.clone(data.inventory),
@@ -306,9 +330,66 @@ function CoachService.start()
 		return { ok = true, firstName = validName }
 	end
 
+	-- Nom + écusson du club : une seule fois hors Studio (ONBOARD-001). Même filtre Roblox que le prénom.
+	Remotes.SetClubIdentity.OnServerInvoke = function(player: Player, rawName: unknown, rawCrest: unknown)
+		if type(rawName) ~= "string" or type(rawCrest) ~= "string" then
+			return { ok = false, error = "invalid" }
+		end
+		local now = os.clock()
+		if now - (lastClubAt[player] or 0) < CLUB_COOLDOWN then
+			return { ok = false, error = "cooldown" }
+		end
+		lastClubAt[player] = now
+
+		local data = PlayerData.get(player)
+		if not data then
+			return { ok = false, error = "not_loaded" }
+		end
+		if data.clubName ~= nil and not RunService:IsStudio() then
+			return { ok = false, error = "club_locked" }
+		end
+		local crest = Crests.get(rawCrest)
+		if not crest then
+			return { ok = false, error = "crest_invalid" }
+		end
+		local name, reason = ClubName.normalize(rawName)
+		if name == nil then
+			return { ok = false, error = reason or "invalid" }
+		end
+		local validName = name :: string
+
+		local filterOk, filtered = pcall(function()
+			local result =
+				TextService:FilterStringAsync(validName, player.UserId, Enum.TextFilterContext.PublicChat)
+			return result:GetNonChatStringForBroadcastAsync()
+		end)
+		if not filterOk then
+			return { ok = false, error = "filter_unavailable" }
+		end
+		if filtered ~= validName then
+			return { ok = false, error = "name_filtered" }
+		end
+
+		-- Revérifie après l'attente du filtre (deux requêtes envoyées en même temps).
+		if data.clubName ~= nil and not RunService:IsStudio() then
+			return { ok = false, error = "club_locked" }
+		end
+		data.clubName = validName
+		data.crestId = crest.id
+		push(player, data)
+		return { ok = true, clubName = validName, crestId = crest.id }
+	end
+
+	-- Suggestion de nom de club (bouton « Suggérer ») : tirage côté serveur, jamais deux fois le nom actuel.
+	Remotes.SuggestClubName.OnServerInvoke = function(player: Player): string
+		local data = PlayerData.get(player)
+		return ClubNames.getRandom(if data then data.clubName else nil)
+	end
+
 	Players.PlayerRemoving:Connect(function(player)
 		lastRollAt[player] = nil
 		lastNameAt[player] = nil
+		lastClubAt[player] = nil
 	end)
 end
 

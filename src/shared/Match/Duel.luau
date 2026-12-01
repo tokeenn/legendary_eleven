@@ -1,5 +1,8 @@
 --!strict
--- Résolution d'un duel (modèle DS) : stats + style + super-technique + soutien + Forme + aléa.
+-- Résolution d'un duel (modèle DS) : (stats + niveau) × super-technique × style × soutien × Forme × aléa.
+-- Règle du créateur (2026-12-01) : la puissance (niveau + stats) prime ; une super-technique est un bonus en %
+-- de la puissance du joueur, pas un ajout fixe : entre joueurs proches elle fait la différence, mais un écart de
+-- puissance d'environ ×1,6 l'emporte même contre une super-technique (« je passe le défenseur malgré sa technique »).
 -- Logique pure : aucun accès aux services, testable hors Studio. Exécutée côté serveur.
 
 local Config = script.Parent.Parent.Config
@@ -16,6 +19,7 @@ export type Combatant = {
 	fp: number,
 	maxFp: number,
 	technique: Techniques.Technique?, -- nil = action normale
+	level: number?, -- niveau du joueur : compte dans la puissance en plus des stats
 	supporters: number?, -- coéquipiers impliqués dans l'action (0–2)
 	bonusPercent: number?, -- affinités coach + super tactique active
 }
@@ -37,21 +41,24 @@ local STATS: { [Kind]: { primary: PlayerStats.StatId, secondary: PlayerStats.Sta
 local SUPPORT_BONUS = 0.15 -- +15 % par coéquipier impliqué
 local MAX_SUPPORTERS = 2
 local VARIANCE = 0.1 -- ±10 %
-local TECHNIQUE_POWER_SCALE = 2
+local LEVEL_WEIGHT = 0.5 -- puissance par niveau, ajoutée aux stats
+local TECHNIQUE_BOOST = 0.015 -- +1,5 % de puissance par point de puissance de la technique (40 → +60 %)
 
 local Duel = {}
 
 function Duel.power(c: Combatant, kind: Kind, opponentStyle: Styles.Style, rng: Random): number
 	local statKeys = STATS[kind]
-	local value = c.stats[statKeys.primary] + c.stats[statKeys.secondary] * 0.25
+	local value = c.stats[statKeys.primary]
+		+ c.stats[statKeys.secondary] * 0.25
+		+ (c.level or 0) * LEVEL_WEIGHT
 
 	local technique = c.technique
 	if technique then
-		local techPower = technique.power * TECHNIQUE_POWER_SCALE
+		local boost = technique.power * TECHNIQUE_BOOST
 		if technique.style == c.style then
-			techPower *= 1 + Techniques.SAME_STYLE_BONUS
+			boost *= 1 + Techniques.SAME_STYLE_BONUS
 		end
-		value += techPower
+		value *= 1 + boost
 	end
 
 	value *= Styles.getMultiplier(c.style, opponentStyle)

@@ -1,10 +1,20 @@
 --!strict
 -- Tutoriel de première session : la manager du club guide le coach, une étape à la fois.
--- Déroulé : bureau (accueil, fiche du coach) → terrain (invocation, effectif, premier match) → victoire.
+-- Déroulé : bureau (accueil, fiche du coach) → terrain (invocation, effectif) → visite des pôles et du bus.
+-- (Premier match retiré tant que le système de match n'est pas prêt — décision du créateur, 2026-12-01.)
 -- `target` = ce que la flèche (bouton du HUD) ou le repère flottant (station du terrain) désigne ;
 -- `advance` = ce qui termine l'étape. Personnage original (archétype générique de la manager d'équipe).
 
-export type Target = "coach" | "squad" | "field" | "office" | "station:invocation" | "station:match"
+export type Target =
+	"coach"
+	| "squad"
+	| "field"
+	| "office"
+	| "station:invocation"
+	| "station:match"
+	| "station:training"
+	| "station:tactics"
+	| "station:bus"
 export type Advance = "next" | "coachOpened" | "squadOpened" | "fieldReached" | "recruited" | "matchWon"
 
 export type Step = {
@@ -49,16 +59,36 @@ Tutorial.STEPS = {
 		target = "squad",
 		advance = "squadOpened",
 	},
+	-- Visite des lieux (décision du créateur, 2026-12-01) : tant que le système de match n'est pas prêt, le tutoriel
+	-- présente seulement les fonctionnalités et les lieux, sans faire jouer de match. Pour remettre le premier match :
+	-- une étape d'id "match" (le serveur la reconnaît : adversaire faible) avec advance = "matchWon".
 	{
-		-- Le serveur reconnaît cette étape (id "match") : adversaire faible, victoire quasi assurée.
-		id = "match",
-		text = "C'est l'heure de ton premier match, coach %s ! Rends-toi au pôle MATCH AMICAL, suis la flèche jaune.",
+		id = "tour_match",
+		text = "Le pôle MATCH : c'est ici que tu joueras tes matchs et l'histoire du tournoi régional. Ils arrivent très bientôt !",
 		target = "station:match",
-		advance = "matchWon",
+		advance = "next",
 	},
 	{
-		id = "victory",
-		text = "PREMIÈRE VICTOIRE ! Le Prestige sert à la boutique et aux entraînements ; la Notoriété sert à recruter et fait grandir ta réputation. Le terrain est à toi !",
+		id = "tour_training",
+		text = "Le pôle ENTRAÎNEMENT : tes joueurs y progressent entre deux matchs.",
+		target = "station:training",
+		advance = "next",
+	},
+	{
+		id = "tour_tactics",
+		text = "Le pôle TACTIQUES : formations et super-tactiques pour ton équipe.",
+		target = "station:tactics",
+		advance = "next",
+	},
+	{
+		id = "tour_bus",
+		text = "Le BUS du club t'emmène à l'Académie d'élite et au Grand Stade national. Monte quand tu veux !",
+		target = "station:bus",
+		advance = "next",
+	},
+	{
+		id = "tour_end",
+		text = "Voilà, coach %s, le club est à toi ! Le Prestige sert à la boutique et aux entraînements ; la Notoriété sert à recruter. Prépare ton équipe : les matchs arrivent.",
 		advance = "next",
 	},
 } :: { Step }

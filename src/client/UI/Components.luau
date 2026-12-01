@@ -823,7 +823,7 @@ function C.closeButton(parent: Instance, _onDark: boolean?): TextButton
 	-- Arène : carré rouge, croix blanche (onDark conservé pour compatibilité).
 	b.BackgroundColor3 = color.red
 	b.BackgroundTransparency = 0
-	b.Text = "✕"
+	b.Text = "×" -- « × » (U+00D7) existe dans Montserrat ; « ✕ » n'a pas de glyphe et s'affichait en carré.
 	b.FontFace = font.title
 	b.TextSize = 20
 	b.TextColor3 = color.white
@@ -988,7 +988,7 @@ function C.pressButton(
 	local starIcon = Instance.new("ImageLabel")
 	starIcon.Name = "Star"
 	starIcon.BackgroundTransparency = 1
-	starIcon.Image = UIImages.get("sprite_star") or ""
+	starIcon.Image = UIImages.get("currency_notoriety") or UIImages.get("sprite_star") or ""
 	starIcon.ImageColor3 = color.night
 	starIcon.ScaleType = Enum.ScaleType.Fit
 	starIcon.Size = UDim2.fromOffset(15, 15)

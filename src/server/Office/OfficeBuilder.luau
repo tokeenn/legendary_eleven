@@ -101,7 +101,8 @@ local function surfaceText(
 	local gui = Instance.new("SurfaceGui")
 	gui.Face = face
 	gui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
-	gui.PixelsPerStud = 40
+	-- 40 px/stud rendait la plaque du coach floue au premier plan (texte 900 italique) : 120 px/stud.
+	gui.PixelsPerStud = 120
 	gui.LightInfluence = 0 -- écrans et plaques lumineux : lisibles même dans la pénombre
 	gui.Parent = part
 	local label = Instance.new("TextLabel")
@@ -777,10 +778,12 @@ local function buildFromTemplate(m: Model, o: CFrame): TemplateParts?
 			local spot = Instance.new("SpotLight")
 			spot.Face = Enum.NormalId.Front
 			spot.Color = Color3.fromRGB(255, 220, 180)
-			spot.Brightness = 1.2
-			spot.Range = 16
+			local central = math.abs(x) < 4 and math.abs(z) < 4
+			-- Spots centraux plus forts : le plateau en noyer reste brun (retour de Claude Desktop).
+			spot.Brightness = if central then 2 else 1.2
+			spot.Range = if central then 18 else 16
 			spot.Angle = 100
-			spot.Shadows = math.abs(x) < 4 and math.abs(z) < 4 -- ombres sur les 4 spots centraux seulement
+			spot.Shadows = central -- ombres sur les 4 spots centraux seulement
 			spot.Parent = attachment
 		end
 	end
@@ -806,16 +809,11 @@ local function buildFromTemplate(m: Model, o: CFrame): TemplateParts?
 		glow.Color = Color3.fromRGB(255, 225, 180)
 		glow.Parent = led
 	end
-	-- Lumière du stade au crépuscule par la baie (face Back = côté pièce : pièces importées tournées de 180°).
-	local window = findPart(office, "Office_Window_Glass")
-	if window then
-		local dusk = Instance.new("SurfaceLight")
-		dusk.Face = Enum.NormalId.Back
-		dusk.Color = Color3.fromRGB(190, 210, 255)
-		dusk.Brightness = 0.8
-		dusk.Range = 18
-		dusk.Angle = 90
-		dusk.Parent = window
+	-- Le bureau est dans le collège (ART-005 § 5) : la baie montre la vraie carte des Tilleuls, en plein jour.
+	-- Plus de vue peinte du stade ni de lumière de crépuscule.
+	local stadiumView = findPart(office, "Office_StadiumView")
+	if stadiumView then
+		stadiumView:Destroy()
 	end
 
 	return {

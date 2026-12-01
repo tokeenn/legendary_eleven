@@ -47,13 +47,17 @@ local function cframeOf(values: { number }, first: number): CFrame
 end
 
 -- Transparence de base : cœur plein, lueur légère, voiles (onde, halo, rayons) translucides.
+-- Les rayons des portes étaient une grande nappe Neon à 0,25 : on les rend très légers pour que la lumière
+-- sorte progressivement de la porte sans former un mur bleu devant le terrain.
 local function baseTransparencyOf(name: string): number
 	if string.find(name, "__Glow", 1, true) then
 		return 0.35
 	elseif string.find(name, "__Core", 1, true) then
 		return 0
-	elseif name == "Door_Rays" or name == "Halo_Card" then
-		return 0.25
+	elseif name == "Door_Rays" then
+		return 0.82
+	elseif name == "Halo_Card" then
+		return 0.55
 	end
 	return 0.1
 end

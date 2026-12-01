@@ -10,7 +10,6 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local AcademyMap = require(Shared:WaitForChild("Academy"):WaitForChild("AcademyMap"))
 local StadiumMap = require(Shared:WaitForChild("Stadium"):WaitForChild("StadiumMap"))
-local OfficeLighting = require(Shared:WaitForChild("Office"):WaitForChild("OfficeLighting"))
 
 export type Profile = {
 	LIGHTING: { [string]: any },
@@ -23,7 +22,7 @@ export type Profile = {
 local PROFILES: { [string]: Profile } = {
 	Academy = AcademyMap :: any,
 	Stadium = StadiumMap :: any,
-	Office = OfficeLighting :: any,
+	-- Office : plus de profil propre — le bureau est dans le collège, il garde le jour des Tilleuls (ART-005 § 5).
 }
 
 local player = Players.LocalPlayer

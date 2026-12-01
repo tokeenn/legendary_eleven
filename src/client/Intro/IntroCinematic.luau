@@ -93,6 +93,10 @@ type DoorTrack = {
 	offset: CFrame,
 	byIndex: { [number]: CFrame },
 	initial: CFrame,
+	-- Vitre de la porte (« <porte>__Glass ») : opaque pendant l'intro, aucune lumière ne passe avant l'ouverture.
+	glass: BasePart?,
+	glassOffset: CFrame,
+	glassSaved: { transparency: number, material: Enum.Material, color: Color3 }?,
 }
 
 local function prepareDoors(map: Instance, cal: Calibration): { DoorTrack }
@@ -105,9 +109,25 @@ local function prepareDoors(map: Instance, cal: Calibration): { DoorTrack }
 			for _, row in data.moving do
 				byIndex[row[1]] = toWorld(cal, row, 2)
 			end
+			local glass = map:FindFirstChild(name .. "__Glass")
+			local glassPart: BasePart? = if glass and glass:IsA("BasePart") then glass else nil
+			local glassSaved = nil
+			if glassPart then
+				glassSaved = {
+					transparency = glassPart.Transparency,
+					material = glassPart.Material,
+					color = glassPart.Color,
+				}
+				glassPart.Transparency = 0
+				glassPart.Material = Enum.Material.SmoothPlastic
+				glassPart.Color = Color3.fromRGB(22, 28, 40)
+			end
 			table.insert(tracks, {
 				part = part,
 				original = part.CFrame,
+				glass = glassPart,
+				glassOffset = if glassPart then part.CFrame:Inverse() * glassPart.CFrame else CFrame.identity,
+				glassSaved = glassSaved,
 				-- Décalage entre le repère Blender de la porte et la pièce importée (pivot différent).
 				offset = initial:Inverse() * part.CFrame,
 				byIndex = byIndex,
@@ -120,19 +140,38 @@ end
 
 -- Le hub des joueurs (place, hologrammes, stations) n'apparaît pas dans l'intro : retiré localement
 -- pendant le vol de caméra, remis en place à la fin.
+-- Tout ce qui compose le hub, dans la carte ou dans Workspace (y compris ce qui est créé pendant l'intro :
+-- bus de l'équipe cloné par le serveur, effets des stations créés par HubHologram).
+local HUB_NAMES = { Hub = true, HubHolo = true, HubStationFX = true, TeamBus = true }
+
 local function hideHub(map: Instance): () -> ()
 	local removed: { { instance: Instance, parent: Instance } } = {}
-	for _, item in
-		{ map:FindFirstChild("Hub"), map:FindFirstChild("HubHolo"), workspace:FindFirstChild("Hub") }
-	do
-		if item and item.Parent then
-			table.insert(removed, { instance = item, parent = item.Parent })
-			item.Parent = nil
+	local function hide(item: Instance)
+		if HUB_NAMES[item.Name] and item.Parent then
+			local parent = item.Parent :: Instance
+			table.insert(removed, { instance = item, parent = parent })
+			task.defer(function()
+				if item.Parent == parent then
+					item.Parent = nil
+				end
+			end)
 		end
 	end
+	local connections = {}
+	for _, root in { map, workspace } :: { Instance } do
+		for _, child in root:GetChildren() do
+			hide(child)
+		end
+		table.insert(connections, root.ChildAdded:Connect(hide))
+	end
 	return function()
+		for _, connection in connections do
+			connection:Disconnect()
+		end
 		for _, entry in removed do
-			entry.instance.Parent = entry.parent
+			if entry.parent.Parent then
+				entry.instance.Parent = entry.parent
+			end
 		end
 	end
 end
@@ -400,12 +439,19 @@ local function playFlight(playerGui: PlayerGui): (boolean, (() -> ())?)
 		for _, door in doors do
 			local target = door.byIndex[index] or door.initial
 			door.part.CFrame = target * door.offset
+			if door.glass then
+				door.glass.CFrame = door.part.CFrame * door.glassOffset
+			end
 		end
 
 		-- Impact (18,5 s) : flash blanc 0,15 → 1 en 0,5 s et claquement du titre.
 		if not titleShown and frame >= TITLE_IN_FRAME then
 			titleShown = true
-			title.slam()
+			-- Logo suspendu entre la caméra et la porte, assez loin pour qu'on ait le temps de le lire avant que la
+			-- caméra le traverse en filant vers elle (créateur, 2026-12-01 : « fais-le reculer un peu »).
+			local door = doors[1]
+			local toDoor = if door then (door.part.Position - camera.CFrame.Position).Magnitude else 60
+			title.slam(math.clamp(toDoor * 0.7, 6, 70))
 			flash.BackgroundTransparency = 0.15
 			TweenService:Create(flash, TweenInfo.new(0.5), { BackgroundTransparency = 1 }):Play()
 		elseif titleShown and not titleHidden and frame >= TITLE_OUT_FRAME then
@@ -434,6 +480,13 @@ local function playFlight(playerGui: PlayerGui): (boolean, (() -> ())?)
 	fadeOut.Completed:Wait()
 	for _, door in doors do
 		door.part.CFrame = door.original
+		local glass, saved = door.glass, door.glassSaved
+		if glass and saved then
+			glass.CFrame = door.original * door.glassOffset
+			glass.Transparency = saved.transparency
+			glass.Material = saved.material
+			glass.Color = saved.color
+		end
 	end
 	if fx then
 		fx.stop()

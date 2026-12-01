@@ -1,0 +1,254 @@
+--!strict
+-- Moteur de match v2 (MATCH-003) — boucle de possession, logique pure et pas à pas (aucun service) :
+-- le porteur avance, les blocs suivent, un défenseur vient au contact → interaction (ou passe de l'IA), tir en zone,
+-- gardien. Le serveur fournit `decide` (choix du coach, au ralenti ; IA pour l'adversaire) et relaie les événements
+-- à la vue 3D. Repère : chaque équipe joue de y = 0 (son but) vers y = 100 (but adverse) ; x de 0 à 100.
+
+local Config = script.Parent.Parent.Config
+local MatchSim = require(Config.MatchSim)
+local Interaction = require(script.Parent.Interaction)
+
+export type Side = "home" | "away"
+export type Player = Interaction.Actor & { id: string, homeX: number, homeY: number, isKeeper: boolean }
+export type Team = { side: Side, players: { Player } } -- players[1] = gardien
+
+-- Une décision à prendre : `kind` = "duel" (porteur contre défenseur) ou "shot" (tireur contre gardien).
+export type Decision = {
+	kind: "duel" | "shot",
+	attacker: Player,
+	attackerSide: Side,
+	defender: Player,
+	attackOptions: { MatchSim.OptionId },
+	defenseOptions: { MatchSim.OptionId },
+}
+-- Renvoie le choix de chaque camp (le serveur demande au coach pour son camp, l'IA décide pour l'autre).
+export type Decide = (decision: Decision) -> (MatchSim.OptionId, MatchSim.OptionId)
+export type Emit = (event: { [string]: any }) -> ()
+
+export type State = {
+	home: Team,
+	away: Team,
+	carrier: Player,
+	carrierSide: Side,
+	score: { home: number, away: number },
+	rng: Random,
+}
+
+local ENGAGE = 7 -- distance de contact (unités du repère 0-100) qui déclenche une interaction
+-- Simulation Studio (2026-12-01, 300 pas, 2 équipes égales de niveau 30) : CARRIER_STEP 6 / SHOT_ZONE 78 donnait
+-- 1,4 but en moyenne ; 12 / 74 → 2,4 ; 14 / 72 → 2,8 ; 16 / 70 → 3,3 (cible 2-6). Favori ×1,3 : 80/80 victoires.
+local CARRIER_STEP = 16 -- avancée du porteur par pas (avant bonus de vitesse)
+local SHOT_ZONE = 70 -- y à partir duquel le porteur tire
+local BLOCK_SHIFT = 0.35 -- part de l'avancée du ballon suivie par les blocs
+
+local Possession = {}
+
+local function other(side: Side): Side
+	return if side == "home" then "away" else "home"
+end
+
+-- Position d'un joueur adverse exprimée dans le repère de `side` (le terrain est retourné).
+local function mirrored(p: Player): (number, number)
+	return 100 - p.x, 100 - p.y
+end
+
+-- Vue d'une équipe adverse dans le repère du camp `side` (copies légères pour l'IA).
+local function opponentsSeenBy(state: State, side: Side): { Interaction.Actor }
+	local list = {}
+	for _, p in state[other(side)].players do
+		local x, y = mirrored(p)
+		local copy = table.clone(p) :: any
+		copy.x, copy.y = x, y
+		table.insert(list, copy)
+	end
+	return list
+end
+
+local function nearestOpponent(state: State, side: Side, x: number, y: number): (Player?, number)
+	local best, bestDistance = nil, math.huge
+	for _, p in state[other(side)].players do
+		if not p.isKeeper then
+			local ox, oy = mirrored(p)
+			local d = math.sqrt((ox - x) ^ 2 + (oy - y) ^ 2)
+			if d < bestDistance then
+				best, bestDistance = p, d
+			end
+		end
+	end
+	return best, bestDistance
+end
+
+-- Les deux blocs glissent avec le ballon (l'équipe qui attaque monte, l'autre recule), autour de leurs places.
+local function shiftBlocks(state: State)
+	local ballY = state.carrier.y
+	for _, side in { "home", "away" } :: { Side } do
+		local attacking = side == state.carrierSide
+		local push = if attacking then (ballY - 50) * BLOCK_SHIFT else -((ballY - 50) * BLOCK_SHIFT)
+		for _, p in state[side].players do
+			if p ~= state.carrier and not p.isKeeper then
+				p.y = math.clamp(p.homeY + push, 4, 96)
+				p.x = p.homeX
+			end
+		end
+	end
+	-- Le défenseur le plus proche du porteur vient au contact.
+	local defender = nearestOpponent(state, state.carrierSide, state.carrier.x, state.carrier.y)
+	if defender then
+		local tx, ty = 100 - state.carrier.x, 100 - (state.carrier.y + 4)
+		defender.x += (tx - defender.x) * 0.5
+		defender.y += (ty - defender.y) * 0.5
+	end
+end
+
+local function givePossession(state: State, side: Side, player: Player)
+	state.carrier, state.carrierSide = player, side
+end
+
+-- Remise en jeu après un but ou un arrêt : le gardien relance vers son meilleur partenaire.
+local function restartFromKeeper(state: State, side: Side)
+	local team = state[side]
+	for _, p in team.players do
+		p.x, p.y = p.homeX, p.homeY
+	end
+	for _, p in state[other(side)].players do
+		p.x, p.y = p.homeX, p.homeY
+	end
+	local keeper = team.players[1]
+	local index = Interaction.bestPass(keeper, team.players, opponentsSeenBy(state, side))
+	givePossession(state, side, team.players[index or 2] or keeper)
+end
+
+-- Un pas de jeu. Renvoie true si un but a été marqué pendant ce pas.
+function Possession.step(state: State, decide: Decide, emit: Emit): boolean
+	local side = state.carrierSide
+	local carrier = state.carrier
+	local mates = state[side].players
+
+	-- 1. Zone de tir : interaction de tir contre le gardien adverse.
+	if carrier.y >= SHOT_ZONE then
+		local keeper = state[other(side)].players[1]
+		local decision: Decision = {
+			kind = "shot",
+			attacker = carrier,
+			attackerSide = side,
+			defender = keeper,
+			attackOptions = MatchSim.SHOT_ATTACK,
+			defenseOptions = MatchSim.SHOT_DEFENSE,
+		}
+		local a, d = decide(decision)
+		local result = Interaction.resolve(carrier, a, keeper, d, state.rng)
+		emit({
+			type = "shot",
+			side = side,
+			shooter = carrier.id,
+			keeper = keeper.id,
+			attack = a,
+			defense = d,
+			goal = result.attackerWins,
+		})
+		if result.attackerWins then
+			state.score[side] += 1
+			emit({ type = "goal", side = side, score = table.clone(state.score) })
+			restartFromKeeper(state, other(side))
+			return true
+		end
+		restartFromKeeper(state, other(side)) -- arrêt : le gardien relance
+		return false
+	end
+
+	-- 2. Un défenseur au contact ?
+	local defender, gap = nearestOpponent(state, side, carrier.x, carrier.y)
+	if defender and gap <= ENGAGE then
+		local opponents = opponentsSeenBy(state, side)
+		-- Passage en force automatique (écart énorme) : pas de ralenti, pas de choix.
+		local crushing = Interaction.overwhelm(carrier, MatchSim.DUEL_MOVES, defender, MatchSim.DUEL_DEFENSE)
+		if crushing == "attack" then
+			emit({ type = "breakthrough", side = side, attacker = carrier.id, defender = defender.id })
+			carrier.y = math.min(100, carrier.y + CARRIER_STEP)
+		elseif crushing == "defense" then
+			emit({
+				type = "breakthrough",
+				side = other(side),
+				attacker = defender.id,
+				defender = carrier.id,
+				steal = true,
+			})
+			givePossession(state, other(side), defender)
+		else
+			local decision: Decision = {
+				kind = "duel",
+				attacker = carrier,
+				attackerSide = side,
+				defender = defender,
+				attackOptions = MatchSim.DUEL_ATTACK,
+				defenseOptions = MatchSim.DUEL_DEFENSE,
+			}
+			local a, d = decide(decision)
+			if a == "pass" then
+				-- Passe choisie : l'IA de passes désigne le receveur ; interception possible par le défenseur.
+				local index = Interaction.bestPass(carrier, mates, opponents)
+				local receiver = if index then mates[index] else nil
+				local result = Interaction.resolve(carrier, "pass", defender, "tackle", state.rng)
+				if receiver and result.attackerWins then
+					emit({ type = "pass", side = side, from = carrier.id, to = receiver.id })
+					givePossession(state, side, receiver)
+				else
+					emit({ type = "interception", side = other(side), by = defender.id, from = carrier.id })
+					givePossession(state, other(side), defender)
+				end
+			else
+				local result = Interaction.resolve(carrier, a, defender, d, state.rng)
+				emit({
+					type = "duel",
+					side = side,
+					attacker = carrier.id,
+					defender = defender.id,
+					attack = a,
+					defense = d,
+					attackerWins = result.attackerWins,
+				})
+				if result.attackerWins then
+					carrier.y = math.min(100, carrier.y + CARRIER_STEP)
+				else
+					givePossession(state, other(side), defender)
+				end
+			end
+		end
+	else
+		-- 3. Circulation : avancer, ou passer si un partenaire est bien mieux placé (IA de passes, sans ralenti).
+		local index, score = Interaction.bestPass(carrier, mates, opponentsSeenBy(state, side))
+		if index and score > 1.2 and mates[index].y > carrier.y + 8 then
+			emit({ type = "pass", side = side, from = carrier.id, to = mates[index].id })
+			givePossession(state, side, mates[index])
+		else
+			local speed = (carrier.stats :: any).speed or 50
+			carrier.y = math.min(100, carrier.y + CARRIER_STEP * (0.6 + speed / 150))
+		end
+	end
+	shiftBlocks(state)
+	emit({ type = "tick", carrier = state.carrier.id, side = state.carrierSide })
+	return false
+end
+
+-- Nouvel état : coup d'envoi pour `kickoff`, joueurs à leurs places.
+function Possession.new(home: Team, away: Team, kickoff: Side, rng: Random): State
+	local state: State = {
+		home = home,
+		away = away,
+		carrier = (if kickoff == "home" then home else away).players[2],
+		carrierSide = kickoff,
+		score = { home = 0, away = 0 },
+		rng = rng,
+	}
+	restartFromKeeper(state, kickoff)
+	return state
+end
+
+-- Décision automatique (IA des deux camps) : utile pour l'adversaire et pour simuler des matchs entiers.
+function Possession.autoDecide(decision: Decision): (MatchSim.OptionId, MatchSim.OptionId)
+	local a = Interaction.aiChoice(decision.attacker, decision.attackOptions, decision.defender.style)
+	local d = Interaction.aiChoice(decision.defender, decision.defenseOptions, decision.attacker.style)
+	return a, d
+end
+
+return Possession

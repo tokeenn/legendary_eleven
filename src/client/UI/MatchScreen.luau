@@ -9,6 +9,7 @@ local TweenService = game:GetService("TweenService")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = Shared:WaitForChild("Config")
 local QuickMatch = require(Config:WaitForChild("QuickMatch"))
+local Features = require(Config:WaitForChild("Features"))
 
 local Theme = require(script.Parent.Theme)
 local C = require(script.Parent.Components)
@@ -24,9 +25,12 @@ local font = Theme.Font
 local DESIGN_W, DESIGN_H = 940, 560
 local PITCH_Y, PITCH_H = 74, 280
 local TOKEN = 38
+local TOKEN_PACKED = 28 -- 11 pions sur le terrain
+local MAX_PLAYERS = 11
 
--- Positions des 4 joueurs (gardien, puis 3 joueurs de champ) en coordonnées du terrain, équipe à gauche.
-local HOME_SPOTS =
+-- Repli quand le serveur n'envoie pas x / y (repli à 4 joueurs) : positions écran, équipe à gauche.
+-- x = ligne (but à but), y = largeur du terrain.
+local FALLBACK_SPOTS =
 	{ Vector2.new(0.06, 0.5), Vector2.new(0.28, 0.25), Vector2.new(0.36, 0.5), Vector2.new(0.28, 0.75) }
 
 local ROLE_SHORT = { GK = "GB", DF = "DÉF", MF = "MIL", FW = "ATT" }
@@ -57,6 +61,9 @@ local function round(target: GuiObject)
 end
 
 function MatchScreen.mount(playerGui: PlayerGui): Screen
+	-- Vue 3D du match (MATCH-001) : l'écran 2D devient un HUD (pas de tableau ni de pions 2D).
+	local threeD = Features.MATCH_3D
+		or (RunService:IsStudio() and workspace:GetAttribute("DevMatch3D") == true)
 	local gui = Instance.new("ScreenGui")
 	gui.Name = "Match"
 	gui.DisplayOrder = 15
@@ -66,7 +73,12 @@ function MatchScreen.mount(playerGui: PlayerGui): Screen
 	gui.Enabled = false
 	gui.Parent = playerGui
 
-	frame(gui, { Size = UDim2.fromScale(1, 1), BackgroundColor3 = color.board, Active = true })
+	frame(gui, {
+		Size = UDim2.fromScale(1, 1),
+		BackgroundColor3 = color.board,
+		BackgroundTransparency = if threeD then 1 else 0,
+		Active = true,
+	})
 
 	local stage = frame(gui, {
 		AnchorPoint = Vector2.new(0.5, 0.5),
@@ -116,6 +128,7 @@ function MatchScreen.mount(playerGui: PlayerGui): Screen
 		BackgroundColor3 = color.pitch,
 		Position = UDim2.fromOffset(20, PITCH_Y),
 		Size = UDim2.fromOffset(DESIGN_W - 40, PITCH_H),
+		Visible = not threeD,
 	})
 	C.stroke(pitch)
 	local function chalk(props: { [string]: any })
@@ -153,10 +166,10 @@ function MatchScreen.mount(playerGui: PlayerGui): Screen
 	C.stroke(centerCircle, color.paper, 3).Transparency = 0.35
 
 	type Token = { frame: Frame, label: TextLabel, stroke: UIStroke }
-	local function makeToken(home: boolean): Token
+	local function makeToken(home: boolean, size: number, textSize: number): Token
 		local f = frame(pitch, {
 			AnchorPoint = Vector2.new(0.5, 0.5),
-			Size = UDim2.fromOffset(TOKEN, TOKEN),
+			Size = UDim2.fromOffset(size, size),
 			BackgroundColor3 = if home then Theme.School.primary else color.ink,
 			ZIndex = 3,
 		})
@@ -165,7 +178,7 @@ function MatchScreen.mount(playerGui: PlayerGui): Screen
 		local label = C.text({
 			text = "",
 			font = font.display,
-			size = 13,
+			size = textSize,
 			color = if home then Theme.School.secondary else color.paper,
 			align = Enum.TextXAlignment.Center,
 			parent = f,
@@ -178,10 +191,38 @@ function MatchScreen.mount(playerGui: PlayerGui): Screen
 	end
 	local homeTokens: { Token } = {}
 	local awayTokens: { Token } = {}
-	for i = 1, 4 do
-		homeTokens[i] = makeToken(true)
-		awayTokens[i] = makeToken(false)
+	local tokenCount = #FALLBACK_SPOTS
+	-- Positions écran de chaque pion (x = ligne, y = largeur), remplies depuis le `start` du serveur.
+	local homeSpots: { Vector2 } = table.clone(FALLBACK_SPOTS)
+	local awaySpots: { Vector2 } = {}
+	for index, spot in FALLBACK_SPOTS do
+		awaySpots[index] = Vector2.new(1 - spot.X, spot.Y)
 	end
+	local function ensureTokens(count: number)
+		tokenCount = math.clamp(count, 1, MAX_PLAYERS)
+		local size = if tokenCount > 6 then TOKEN_PACKED else TOKEN
+		local textSize = if tokenCount > 6 then 10 else 13
+		for index = 1, tokenCount do
+			if not homeTokens[index] then
+				homeTokens[index] = makeToken(true, size, textSize)
+			end
+			if not awayTokens[index] then
+				awayTokens[index] = makeToken(false, size, textSize)
+			end
+			-- Taille revue à chaque match : les pions créés pour un 4v4 rétrécissent en 11v11 (et inversement).
+			homeTokens[index].frame.Size = UDim2.fromOffset(size, size)
+			homeTokens[index].label.TextSize = textSize
+			awayTokens[index].frame.Size = UDim2.fromOffset(size, size)
+			awayTokens[index].label.TextSize = textSize
+			homeTokens[index].frame.Visible = true
+			awayTokens[index].frame.Visible = true
+		end
+		for index = tokenCount + 1, #homeTokens do
+			homeTokens[index].frame.Visible = false
+			awayTokens[index].frame.Visible = false
+		end
+	end
+	ensureTokens(#FALLBACK_SPOTS)
 	local ball = frame(pitch, {
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Size = UDim2.fromOffset(16, 16),
@@ -192,9 +233,9 @@ function MatchScreen.mount(playerGui: PlayerGui): Screen
 	C.stroke(ball, color.ink, 2)
 
 	local function spot(home: boolean, index: number): UDim2
-		local p = HOME_SPOTS[index]
-		local x = if home then p.X else 1 - p.X
-		return UDim2.fromScale(x, p.Y)
+		local spots = if home then homeSpots else awaySpots
+		local p = spots[index] or FALLBACK_SPOTS[((index - 1) % #FALLBACK_SPOTS) + 1]
+		return UDim2.fromScale(p.X, p.Y)
 	end
 	local function moveTo(target: GuiObject, position: UDim2, time: number?)
 		TweenService:Create(
@@ -204,11 +245,11 @@ function MatchScreen.mount(playerGui: PlayerGui): Screen
 		):Play()
 	end
 	local function resetFormation()
-		for i = 1, 4 do
-			moveTo(homeTokens[i].frame, spot(true, i))
-			moveTo(awayTokens[i].frame, spot(false, i))
-			homeTokens[i].stroke.Color = color.paper
-			awayTokens[i].stroke.Color = color.paper
+		for index = 1, tokenCount do
+			moveTo(homeTokens[index].frame, spot(true, index))
+			moveTo(awayTokens[index].frame, spot(false, index))
+			homeTokens[index].stroke.Color = color.paper
+			awayTokens[index].stroke.Color = color.paper
 		end
 		moveTo(ball, UDim2.fromScale(0.5, 0.5))
 	end
@@ -370,12 +411,22 @@ function MatchScreen.mount(playerGui: PlayerGui): Screen
 	local endStamp = C.stamp(stampSlot, 230)
 	endStamp.frame.AnchorPoint = Vector2.new(0.5, 0.5)
 	endStamp.frame.Position = UDim2.fromScale(0.5, 0.5)
+	-- Bandeau « ÉQUIPE BATTUE ! » (matchs d'histoire) : affiché seulement à la première victoire.
+	local storySlot = frame(endCard, {
+		BackgroundTransparency = 1,
+		Size = UDim2.fromOffset(300, 36),
+		LayoutOrder = 2,
+		Visible = false,
+	})
+	local storyRibbon = C.ribbon(storySlot, Vector2.new(300, 36), color.yellow, 22)
+	storyRibbon.frame.AnchorPoint = Vector2.new(0.5, 0)
+	storyRibbon.frame.Position = UDim2.fromScale(0.5, 0)
 	local endScore = C.text({
 		text = "",
 		font = font.display,
 		size = 26,
 		align = Enum.TextXAlignment.Center,
-		order = 2,
+		order = 3,
 		parent = endCard,
 	})
 	local endRewards = C.text({
@@ -383,12 +434,12 @@ function MatchScreen.mount(playerGui: PlayerGui): Screen
 		font = font.hand,
 		size = 22,
 		align = Enum.TextXAlignment.Center,
-		order = 3,
+		order = 4,
 		parent = endCard,
 	})
 	local backSlot = frame(
 		endCard,
-		{ BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 50 + Theme.BUTTON_DEPTH), LayoutOrder = 4 }
+		{ BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 50 + Theme.BUTTON_DEPTH), LayoutOrder = 5 }
 	)
 	local backButton = C.button(backSlot, "RETOUR AU BUREAU", color.signal, 1)
 
@@ -401,6 +452,9 @@ function MatchScreen.mount(playerGui: PlayerGui): Screen
 		maxFp: number,
 		mp: number,
 		maxMp: number,
+		-- Placement de la formation (0-100) : x = gauche → droite, y = but défendu → but adverse.
+		x: number?,
+		y: number?,
 	}
 	local matchId: string? = nil
 	local home: { name: string, players: { PublicPlayer } }? = nil
@@ -414,6 +468,17 @@ function MatchScreen.mount(playerGui: PlayerGui): Screen
 	local tipsShown: { [string]: boolean } = {}
 	local finishedCallbacks: { (Outcome) -> () } = {}
 	local lastOutcome: Outcome = "loss"
+
+	-- Le serveur envoie la formation en coordonnées 0-100 (x latéral, y du but défendu vers le but adverse).
+	-- Le terrain 2D est horizontal : la ligne de l'écran suit y, la largeur suit x (miroir côté adverse).
+	local function screenSpot(p: PublicPlayer, home_: boolean): Vector2
+		local lateral = (tonumber(p.x) or 50) / 100
+		local forward = (tonumber(p.y) or 50) / 100
+		if home_ then
+			return Vector2.new(forward, lateral)
+		end
+		return Vector2.new(1 - forward, 1 - lateral)
+	end
 
 	local function refreshScore()
 		if home and away then
@@ -489,13 +554,24 @@ function MatchScreen.mount(playerGui: PlayerGui): Screen
 			score = { home = 0, away = 0 }
 			totalActions = event.actions
 			tutorial = event.tutorial == true
-			for i = 1, 4 do
-				local hp = home and home.players[i]
-				local ap = away and away.players[i]
-				homeTokens[i].label.Text = if hp then ROLE_SHORT[hp.role] or "" else ""
-				awayTokens[i].label.Text = if ap then ROLE_SHORT[ap.role] or "" else ""
-				homeTokens[i].frame.BackgroundColor3 = Theme.School.primary
-				homeTokens[i].label.TextColor3 = Theme.School.secondary
+			local homeCount = if home then #home.players else 0
+			local awayCount = if away then #away.players else 0
+			ensureTokens(math.max(homeCount, awayCount))
+			homeSpots = {}
+			awaySpots = {}
+			for index = 1, tokenCount do
+				local hp = if home then home.players[index] else nil
+				local ap = if away then away.players[index] else nil
+				local homeSpot = if hp
+					then screenSpot(hp, true)
+					else FALLBACK_SPOTS[math.min(index, #FALLBACK_SPOTS)]
+				local awaySpot = if ap then screenSpot(ap, false) else Vector2.new(1 - homeSpot.X, homeSpot.Y)
+				homeSpots[index] = homeSpot
+				awaySpots[index] = awaySpot
+				homeTokens[index].label.Text = if hp then ROLE_SHORT[hp.role] or "" else ""
+				awayTokens[index].label.Text = if ap then ROLE_SHORT[ap.role] or "" else ""
+				homeTokens[index].frame.BackgroundColor3 = Theme.School.primary
+				homeTokens[index].label.TextColor3 = Theme.School.secondary
 			end
 			refreshScore()
 			actionLine.Text = "COUP D'ENVOI"
@@ -506,10 +582,14 @@ function MatchScreen.mount(playerGui: PlayerGui): Screen
 			showPlayer(homeInfo, nil)
 			showPlayer(awayInfo, nil)
 			endOverlay.Visible = false
+			storySlot.Visible = false
 			resetFormation()
 			gui.Enabled = true
 			fit()
 			shout("COUP D'ENVOI !", color.paper, 1.4)
+		elseif kind == "tick" or kind == "pass" or kind == "breakthrough" or kind == "halftime" then
+			-- Événements du moteur v2 (MATCH-003) : pas d'UI 2D pour l'instant.
+			return
 		elseif matchId == nil or event.matchId ~= matchId then
 			return
 		elseif kind == "phase" then
@@ -565,6 +645,10 @@ function MatchScreen.mount(playerGui: PlayerGui): Screen
 			end
 		elseif kind == "duel" then
 			promptId = nil
+			if type(event.home) ~= "number" or type(event.away) ~= "number" then
+				-- v2 (MATCH-003) : duel identifié par des ids, pas par des index de pions.
+				return
+			end
 			setCommandsEnabled(false)
 			timer.Size = UDim2.new(0, 0, 0, 6)
 			if home and away then
@@ -622,6 +706,12 @@ function MatchScreen.mount(playerGui: PlayerGui): Screen
 			}
 			local entry = labels[event.outcome] or labels.loss
 			endStamp.set(entry[1], entry[2])
+			-- Histoire : bandeau à la première victoire contre l'équipe de l'arc.
+			storySlot.Visible = event.storyCleared == true
+			if storySlot.Visible then
+				storyRibbon.set("ÉQUIPE BATTUE !", color.yellow)
+				C.popIn(storySlot)
+			end
 			endScore.Text = ("%s %d – %d %s"):format(
 				home and home.name or "",
 				score.home,

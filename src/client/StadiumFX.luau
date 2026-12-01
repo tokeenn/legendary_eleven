@@ -162,7 +162,7 @@ local function makeConfetti(map: Model, frame: StadiumMap.Frame, parent: Instanc
 		end
 		e.Color = ColorSequence.new(c)
 		e.LightEmission = 0.3
-		e.Rate = 50
+		e.Rate = 30 -- ART-005 : densité des confettis −40 %
 		e.Lifetime = NumberRange.new(11, 13)
 		e.Speed = NumberRange.new(9, 13)
 		e.EmissionDirection = Enum.NormalId.Bottom

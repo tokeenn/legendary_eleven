@@ -211,7 +211,106 @@ Monetization.PRODUCTS = {
 		price = 199,
 		paidRandom = true,
 	},
+	-- SHOP-001 : sacs de Prestige et pack de démarrage (prix à valider par le créateur).
+	{
+		key = "prestige_small",
+		id = 0,
+		displayName = "Bourse de Prestige",
+		description = "5 000 Prestige.",
+		price = 49,
+		paidRandom = false,
+	},
+	{
+		key = "prestige_medium",
+		id = 0,
+		displayName = "Malle de Prestige",
+		description = "12 000 Prestige.",
+		price = 99,
+		paidRandom = false,
+	},
+	{
+		key = "prestige_large",
+		id = 0,
+		displayName = "Coffre de Prestige",
+		description = "35 000 Prestige.",
+		price = 249,
+		paidRandom = false,
+	},
+	{
+		key = "starter_pack",
+		id = 0,
+		displayName = "Pack de démarrage",
+		description = "3 dossiers, 2 500 Prestige et 2 boissons. Une seule fois.",
+		price = 79,
+		paidRandom = true,
+	},
+	-- SHOP-001 : packs de recrues ×10 (spec § 6 bis).
+	{
+		key = "recruit_10",
+		id = 0,
+		displayName = "Dossiers de recrutement ×10",
+		description = "10 recrues des Tilleuls.",
+		price = 329,
+		paidRandom = true,
+	},
+	{
+		key = "recruit_elite_10",
+		id = 0,
+		displayName = "Académie d'élite ×10",
+		description = "10 recrues de l'Académie d'élite.",
+		price = 649,
+		paidRandom = true,
+	},
+	{
+		key = "recruit_tournoi_10",
+		id = 0,
+		displayName = "Tournoi national ×10",
+		description = "10 recrues du pack du Tournoi.",
+		price = 799,
+		paidRandom = true,
+	},
 } :: { Product }
+
+-- SHOP-001 : contenus accordés par le serveur (ProcessReceipt) et produits réellement servis.
+Monetization.PRESTIGE_PACKS = {
+	prestige_small = 5000,
+	prestige_medium = 12000,
+	prestige_large = 35000,
+} :: { [string]: number }
+
+Monetization.ITEM_PACKS = {
+	isotonic_pack = { isotonic = 5 },
+	bento_pack = { captain_bento = 3 },
+} :: { [string]: { [string]: number } }
+
+Monetization.STARTER = {
+	draws = 3, -- dossiers du pack de base (Tilleuls)
+	prestige = 2500,
+	items = { isotonic = 2 },
+} :: { draws: number, prestige: number, items: { [string]: number } }
+
+-- Produits que le serveur sait accorder aujourd'hui. Tant qu'un produit n'est pas ici (ou id = 0),
+-- la boutique l'affiche « Bientôt » et refuse l'achat (jamais de Robux sans contrepartie).
+Monetization.IMPLEMENTED_PRODUCTS = {
+	recruit_1 = true,
+	recruit_5 = true,
+	recruit_elite_1 = true,
+	recruit_elite_5 = true,
+	recruit_tournoi_1 = true,
+	recruit_tournoi_5 = true,
+	recruit_10 = true,
+	recruit_elite_10 = true,
+	recruit_tournoi_10 = true,
+	isotonic_pack = true,
+	bento_pack = true,
+	prestige_small = true,
+	prestige_medium = true,
+	prestige_large = true,
+	starter_pack = true,
+} :: { [string]: boolean }
+
+-- Aucun gamepass n'est encore appliqué côté serveur (bénéfices à brancher) : tous en « Bientôt ».
+Monetization.IMPLEMENTED_GAMEPASSES = {} :: { [string]: boolean }
 
 -- Durées et multiplicateurs des boosts.
 Monetization.XP_PASS_MULTIPLIER = 2

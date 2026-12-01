@@ -6,11 +6,12 @@
 --
 -- Utilisation :
 --   local logo = LogoAssembly.create(parentGui, {
---       sheetA = "rbxassetid://…", -- LogoSheet_A.png (main, 13 lettres, étincelle)
---       sheetB = "rbxassetid://…", -- LogoSheet_B.png (rayons, 13 contours blancs)
+--       sheets = { LogoSheet_A = "rbxassetid://…", LogoSheet_B = "rbxassetid://…", LogoSheet_C = "rbxassetid://…" },
+--       -- une entrée par planche listée dans LogoRigData.sheets (haute résolution : 3 planches)
 --       glow = "rbxassetid://…",   -- assets/ui/sprites/glow_radial.png (déjà téléversé : Config/UIImages)
 --   })
---   logo.frame.Position = UDim2.fromScale(0.5, 0.42); logo.frame.Size = UDim2.fromScale(0.5, 0) -- largeur ; hauteur via ratio
+--   -- Taille : le ratio (FitWithinMaxSize) fait tenir le logo DANS la taille donnée -> hauteur = largeur × 16/9 ÷ ratio
+--   logo.frame.Position = UDim2.fromScale(0.4949, 0.3612); logo.frame.Size = UDim2.fromScale(0.634, 0.8038)
 --   logo.play()            -- animation complète (assemblage puis respiration jusqu'à 4,875 s)
 --   logo.showFinal()       -- état final, sans animation (réglage « Réduire les animations »)
 --   logo.exit(0.45)        -- sortie : grossit ×1,6 et disparaît en fondu
@@ -21,7 +22,8 @@ local TweenService = game:GetService("TweenService")
 
 local Rig = require(script.Parent:WaitForChild("LogoRigData")) :: any
 
-export type Sheets = { sheetA: string, sheetB: string, glow: string }
+-- sheets : id par nom de planche (Rig.sheets : LogoSheet_A, LogoSheet_B, LogoSheet_C…) ; sheetA / sheetB : ancienne forme
+export type Sheets = { sheets: { [string]: string }?, sheetA: string?, sheetB: string?, glow: string }
 export type Logo = {
 	frame: CanvasGroup,
 	play: () -> (),
@@ -73,7 +75,7 @@ function LogoAssembly.create(parent: Instance, sheets: Sheets): Logo
 	group.Name = "LogoAssembly"
 	group.BackgroundTransparency = 1
 	group.AnchorPoint = Vector2.new(0.5, 0.5)
-	group.Size = UDim2.fromScale(0.5, 0)
+	group.Size = UDim2.fromScale(0.5, 0.5 * 16 / 9 / box.aspect) -- largeur 50 % en 16:9 (hauteur 0 = logo écrasé)
 	local ratio = Instance.new("UIAspectRatioConstraint")
 	ratio.AspectRatio = box.aspect
 	ratio.DominantAxis = Enum.DominantAxis.Width
@@ -105,7 +107,12 @@ function LogoAssembly.create(parent: Instance, sheets: Sheets): Logo
 			img.ImageColor3 = hex(d.color)
 			img.ImageTransparency = 1 - d.alpha
 		else
-			img.Image = if d.sheet == "LogoSheet_A" then sheets.sheetA else sheets.sheetB
+			local byName = sheets.sheets
+			local id = if byName then byName[d.sheet] else nil
+			if not id then
+				id = if d.sheet == "LogoSheet_A" then sheets.sheetA else sheets.sheetB
+			end
+			img.Image = id or ""
 			img.ImageRectOffset = Vector2.new(d.rect[1], d.rect[2])
 			img.ImageRectSize = Vector2.new(d.rect[3], d.rect[4])
 		end

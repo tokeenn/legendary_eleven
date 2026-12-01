@@ -907,6 +907,492 @@ local function collect(root: Instance)
 	end
 end
 
+-- ─── Habillage des stands des pôles (client) ───────────────────────────────
+-- Anneau holographique rotatif, colonne de lumière et poussière lumineuse dans la couleur du pôle : les stands
+-- importés restent sobres (ART-005), ce sont les hologrammes qui portent l'émission.
+
+type StationFx = {
+	center: Vector3,
+	radius: number,
+	segments: { BasePart },
+	speed: number,
+	emblemCenter: Vector3,
+	emblemParts: { { part: BasePart, offset: CFrame } },
+	orbiters: { { part: BasePart, radius: number, height: number, speed: number, phase: number } },
+	braziers: { { light: PointLight, base: number, phase: number } },
+}
+
+local stationFx: { StationFx } = {}
+
+-- Panneau 3D Arène (nom du pôle + action) : plaque nuit, titre à la couleur du pôle, filet.
+local function makeSign(
+	parent: Instance,
+	size: Vector3,
+	cf: CFrame,
+	tint: Color3,
+	title: string,
+	subtitle: string
+)
+	local part = Instance.new("Part")
+	part.Name = "StationSign"
+	part.Anchored = true
+	part.CanCollide = false
+	part.CanQuery = false
+	part.CanTouch = false
+	part.CastShadow = false
+	part.Material = Enum.Material.SmoothPlastic
+	part.Color = Color3.fromRGB(11, 20, 48)
+	part.Size = size
+	part.CFrame = cf
+	part.Parent = parent
+	local gui = Instance.new("SurfaceGui")
+	gui.Face = Enum.NormalId.Front
+	gui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+	gui.PixelsPerStud = 60
+	gui.LightInfluence = 0
+	gui.Parent = part
+	local titleLabel = Instance.new("TextLabel")
+	titleLabel.BackgroundTransparency = 1
+	titleLabel.Size = UDim2.new(1, 0, 0.62, 0)
+	titleLabel.FontFace = Theme.Font.title
+	titleLabel.TextScaled = true
+	titleLabel.TextColor3 = tint
+	titleLabel.Text = title
+	titleLabel.Parent = gui
+	local subLabel = Instance.new("TextLabel")
+	subLabel.BackgroundTransparency = 1
+	subLabel.Position = UDim2.fromScale(0, 0.62)
+	subLabel.Size = UDim2.new(1, 0, 0.3, 0)
+	subLabel.FontFace = Theme.Font.ui
+	subLabel.TextScaled = true
+	subLabel.TextColor3 = Color3.new(1, 1, 1)
+	subLabel.Text = subtitle
+	subLabel.Parent = gui
+	local rule = Instance.new("Frame")
+	rule.BorderSizePixel = 0
+	rule.BackgroundColor3 = tint
+	rule.AnchorPoint = Vector2.new(0.5, 0)
+	rule.Position = UDim2.fromScale(0.5, 0.93)
+	rule.Size = UDim2.fromScale(0.7, 0.04)
+	rule.Parent = gui
+	return part
+end
+
+-- Emblème thématique au sommet du pôle (cristal, tableau tactique, miroir, ballon doré).
+local function makeEmblem(
+	kind: string,
+	parent: Instance,
+	center: Vector3,
+	tint: Color3
+): ({ { part: BasePart, offset: CFrame } }, {
+	{
+		part: BasePart,
+		radius: number,
+		height: number,
+		speed: number,
+		phase: number,
+	}
+})
+	local parts: { { part: BasePart, offset: CFrame } } = {}
+	local orbiters: { { part: BasePart, radius: number, height: number, speed: number, phase: number } } = {}
+	local function piece(
+		size: Vector3,
+		offset: CFrame,
+		color: Color3,
+		transparency: number,
+		material: Enum.Material?,
+		track: boolean?
+	): BasePart
+		local p = Instance.new("Part")
+		p.Anchored = true
+		p.CanCollide = false
+		p.CanQuery = false
+		p.CanTouch = false
+		p.CastShadow = false
+		p.Material = material or Enum.Material.Neon
+		p.Color = color
+		p.Transparency = transparency
+		p.Size = size
+		p.CFrame = CFrame.new(center) * offset
+		p.Parent = parent
+		if track ~= false then
+			table.insert(parts, { part = p, offset = offset })
+		end
+		return p
+	end
+
+	if kind == "invocation" then
+		piece(Vector3.new(3.2, 3.2, 3.2), CFrame.Angles(math.rad(45), math.rad(45), 0), tint, 0.15)
+		piece(
+			Vector3.new(1.5, 1.5, 1.5),
+			CFrame.Angles(math.rad(45), math.rad(45), 0),
+			Color3.new(1, 1, 1),
+			0.05
+		)
+		for i = 1, 5 do
+			local a = 2 * math.pi * i / 5
+			local shard = piece(
+				Vector3.new(0.35, 2.2, 0.35),
+				CFrame.new(math.cos(a) * 4.2, (i % 2) * 1.4 - 0.7, math.sin(a) * 4.2),
+				tint,
+				0.25,
+				nil,
+				false
+			)
+			table.insert(
+				orbiters,
+				{ part = shard, radius = 4.2, height = (i % 2) * 1.4 - 0.7, speed = 0.5, phase = a }
+			)
+		end
+	elseif kind == "tactics" then
+		local board = piece(
+			Vector3.new(9, 0.5, 7),
+			CFrame.Angles(math.rad(-16), 0, 0),
+			Color3.fromRGB(8, 18, 40),
+			0.05,
+			Enum.Material.SmoothPlastic
+		)
+		local boardGui = Instance.new("SurfaceGui")
+		boardGui.Face = Enum.NormalId.Top
+		boardGui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+		boardGui.PixelsPerStud = 25
+		boardGui.LightInfluence = 0
+		boardGui.Parent = board
+		local pitch = Instance.new("Frame")
+		pitch.BackgroundColor3 = Color3.fromRGB(14, 90, 58)
+		pitch.Size = UDim2.fromScale(0.9, 0.9)
+		pitch.Position = UDim2.fromScale(0.05, 0.05)
+		pitch.BorderSizePixel = 0
+		pitch.Parent = boardGui
+		for i = 1, 4 do
+			local dot = Instance.new("Frame")
+			dot.BackgroundColor3 = tint
+			dot.BorderSizePixel = 0
+			dot.AnchorPoint = Vector2.new(0.5, 0.5)
+			dot.Position = UDim2.fromScale(0.2 + ((i - 1) % 2) * 0.6, 0.22 + math.floor((i - 1) / 2) * 0.56)
+			dot.Size = UDim2.fromScale(0.09, 0.13)
+			dot.Parent = pitch
+		end
+		for i = 1, 4 do
+			local a = 2 * math.pi * i / 4
+			local disc = piece(
+				Vector3.new(0.22, 1.1, 1.1),
+				CFrame.new(math.cos(a) * 5.2, -0.2, math.sin(a) * 4.2),
+				Color3.new(1, 1, 1),
+				0.3,
+				nil,
+				false
+			)
+			table.insert(orbiters, { part = disc, radius = 5.2, height = -0.2, speed = -0.35, phase = a })
+		end
+	elseif kind == "cosmetics" then
+		piece(Vector3.new(3, 3, 3), CFrame.Angles(0, 0, 0), tint, 0.25, Enum.Material.ForceField)
+		piece(Vector3.new(1.2, 1.2, 1.2), CFrame.new(), Color3.new(1, 1, 1), 0.1)
+		for i = 1, 3 do
+			local a = 2 * math.pi * i / 3
+			local card = piece(
+				Vector3.new(0.15, 2.6, 1.8),
+				CFrame.new(math.cos(a) * 3.6, 0.4, math.sin(a) * 3.6) * CFrame.Angles(0, -a, 0),
+				tint,
+				0.15,
+				Enum.Material.SmoothPlastic,
+				false
+			)
+			table.insert(orbiters, { part = card, radius = 3.6, height = 0.4, speed = -0.4, phase = a })
+		end
+	else
+		-- Match : ballon doré + deux lunes.
+		piece(Vector3.new(2.8, 2.8, 2.8), CFrame.new(), tint, 0.1)
+		for i = 1, 2 do
+			local a = 2 * math.pi * i / 2
+			local moon = piece(
+				Vector3.new(0.8, 0.8, 0.8),
+				CFrame.new(math.cos(a) * 3.8, 0.6, math.sin(a) * 3.8),
+				Color3.new(1, 1, 1),
+				0.2,
+				nil,
+				false
+			)
+			table.insert(orbiters, { part = moon, radius = 3.8, height = 0.6, speed = 0.45, phase = a })
+		end
+	end
+	return parts, orbiters
+end
+
+local function makeBrazier(
+	parent: Instance,
+	position: Vector3,
+	tint: Color3
+): { light: PointLight, base: number, phase: number }
+	local bowl = Instance.new("Part")
+	bowl.Name = "StationBrazier"
+	bowl.Anchored = true
+	bowl.CanCollide = false
+	bowl.CanQuery = false
+	bowl.CanTouch = false
+	bowl.CastShadow = false
+	bowl.Material = Enum.Material.Metal
+	bowl.Color = Color3.fromRGB(30, 30, 34)
+	bowl.Shape = Enum.PartType.Cylinder
+	bowl.Size = Vector3.new(1.1, 1.6, 1.6)
+	bowl.CFrame = CFrame.new(position) * CFrame.Angles(0, 0, math.rad(90))
+	bowl.Parent = parent
+	local firePart = Instance.new("Part")
+	firePart.Name = "StationFlame"
+	firePart.Anchored = true
+	firePart.CanCollide = false
+	firePart.CanQuery = false
+	firePart.CanTouch = false
+	firePart.Transparency = 1
+	firePart.Size = Vector3.new(0.2, 0.2, 0.2)
+	firePart.CFrame = CFrame.new(position + Vector3.new(0, 0.9, 0))
+	firePart.Parent = parent
+	local fire = Instance.new("Fire")
+	fire.Size = 3
+	fire.Color = tint
+	fire.SecondaryColor = Color3.fromRGB(255, 170, 80)
+	fire.Parent = firePart
+	local light = Instance.new("PointLight")
+	light.Color = tint:Lerp(Color3.new(1, 0.85, 0.6), 0.4)
+	light.Range = 12
+	light.Brightness = 1.6
+	light.Shadows = false
+	light.Parent = firePart
+	return { light = light, base = 1.6, phase = math.random() * math.pi * 2 }
+end
+
+local function decorateStations()
+	if #stationFx > 0 then
+		return
+	end
+	local holder = Instance.new("Folder")
+	holder.Name = "HubStationFX"
+	holder.Parent = workspace
+	local hubCenter = Hub.center()
+	for _, station in Hub.STATIONS do
+		if station.pole then
+			local pole = Hub.part(station.pole)
+			if pole then
+				local color = station.color
+				local top = pole.Position + Vector3.new(0, pole.Size.Y / 2, 0)
+				local ringY = top.Y + math.max(5, pole.Size.Y * 0.35)
+				local radius = math.max(6, pole.Size.X * 0.26)
+				local center = Vector3.new(pole.Position.X, ringY, pole.Position.Z)
+				local segments = {}
+				for _ = 0, 15 do
+					local seg = Instance.new("Part")
+					seg.Name = "StationRing_" .. station.id
+					seg.Anchored = true
+					seg.CanCollide = false
+					seg.CanQuery = false
+					seg.CanTouch = false
+					seg.CastShadow = false
+					seg.Material = Enum.Material.Neon
+					seg.Color = color
+					seg.Transparency = 0.4
+					seg.Size = Vector3.new(0.32, 0.06, radius * 0.55)
+					seg.Parent = holder
+					table.insert(segments, seg)
+				end
+				local height = math.max(2, ringY - top.Y)
+				local beam = Instance.new("Part")
+				beam.Name = "StationBeam_" .. station.id
+				beam.Shape = Enum.PartType.Cylinder
+				beam.Anchored = true
+				beam.CanCollide = false
+				beam.CanQuery = false
+				beam.CanTouch = false
+				beam.CastShadow = false
+				beam.Material = Enum.Material.ForceField
+				beam.Color = color
+				beam.Transparency = 0.88
+				beam.Size = Vector3.new(height, radius * 0.5, radius * 0.5)
+				beam.CFrame = CFrame.new(top + Vector3.new(0, height / 2, 0))
+					* CFrame.Angles(0, 0, math.rad(90))
+				beam.Parent = holder
+				local emitterPart = Instance.new("Part")
+				emitterPart.Name = "StationDust_" .. station.id
+				emitterPart.Anchored = true
+				emitterPart.CanCollide = false
+				emitterPart.CanQuery = false
+				emitterPart.CanTouch = false
+				emitterPart.Transparency = 1
+				emitterPart.Size = Vector3.new(0.2, 0.2, 0.2)
+				emitterPart.CFrame = CFrame.new(top)
+				emitterPart.Parent = holder
+				local emitter = Instance.new("ParticleEmitter")
+				emitter.Rate = 7
+				emitter.Lifetime = NumberRange.new(1.2, 2.4)
+				emitter.Speed = NumberRange.new(1.5, 3)
+				emitter.SpreadAngle = Vector2.new(8, 8)
+				emitter.Acceleration = Vector3.new(0, 2, 0)
+				emitter.Size = NumberSequence.new(0.12, 0.06)
+				emitter.Color = ColorSequence.new(color)
+				emitter.LightEmission = 1
+				emitter.Transparency = NumberSequence.new(0.2, 1)
+				emitter.Parent = emitterPart
+				local light = Instance.new("PointLight")
+				light.Color = color
+				light.Range = 16
+				light.Brightness = 1.1
+				light.Shadows = false
+				light.Parent = emitterPart
+
+				-- Socle monumental, bannières, emblème thématique et braseros : le pôle devient un landmark lisible.
+				local baseY = pole.Position.Y - pole.Size.Y / 2
+				local plinthRadius = pole.Size.X * 0.62
+				local function disc(
+					name: string,
+					y: number,
+					discHeight: number,
+					discRadius: number,
+					material: Enum.Material,
+					discColor: Color3,
+					transparency: number
+				)
+					local d = Instance.new("Part")
+					d.Name = name
+					d.Shape = Enum.PartType.Cylinder
+					d.Anchored = true
+					d.CanCollide = false
+					d.CanQuery = false
+					d.CanTouch = false
+					d.CastShadow = false
+					d.Material = material
+					d.Color = discColor
+					d.Transparency = transparency
+					d.Size = Vector3.new(discHeight, discRadius * 2, discRadius * 2)
+					d.CFrame = CFrame.new(pole.Position.X, baseY + y, pole.Position.Z)
+						* CFrame.Angles(0, 0, math.rad(90))
+					d.Parent = holder
+					return d
+				end
+				disc(
+					"StationPlinth_" .. station.id,
+					0.35,
+					0.7,
+					plinthRadius,
+					Enum.Material.Slate,
+					Color3.fromRGB(48, 52, 60),
+					0
+				)
+				disc(
+					"StationPlinthTop_" .. station.id,
+					0.8,
+					0.25,
+					plinthRadius * 0.92,
+					Enum.Material.SmoothPlastic,
+					Color3.fromRGB(30, 34, 42),
+					0
+				)
+				disc(
+					"StationPlinthRim_" .. station.id,
+					0.96,
+					0.08,
+					plinthRadius * 0.95,
+					Enum.Material.Neon,
+					color,
+					0.35
+				)
+
+				local toward = Vector3.zAxis
+				if hubCenter then
+					local flat = Vector3.new(hubCenter.X - pole.Position.X, 0, hubCenter.Z - pole.Position.Z)
+					if flat.Magnitude > 0.01 then
+						toward = flat.Unit
+					end
+				end
+				local lateral = toward:Cross(Vector3.yAxis)
+				if hubCenter then
+					local bannerY = baseY + 8
+					for side = -1, 1, 2 do
+						local pos = Vector3.new(pole.Position.X, bannerY, pole.Position.Z)
+							+ lateral * side * (pole.Size.X * 0.5 + 1)
+						makeSign(
+							holder,
+							Vector3.new(0.35, 9, 5),
+							CFrame.lookAt(pos, Vector3.new(hubCenter.X, bannerY, hubCenter.Z)),
+							color,
+							station.label,
+							station.action
+						)
+					end
+				end
+
+				local emblemCenter = top + Vector3.new(0, 5, 0)
+				local emblemParts, orbiters = makeEmblem(station.id, holder, emblemCenter, color)
+				local emblemLightPart = Instance.new("Part")
+				emblemLightPart.Name = "StationEmblemLight_" .. station.id
+				emblemLightPart.Anchored = true
+				emblemLightPart.CanCollide = false
+				emblemLightPart.CanQuery = false
+				emblemLightPart.CanTouch = false
+				emblemLightPart.Transparency = 1
+				emblemLightPart.Size = Vector3.new(0.2, 0.2, 0.2)
+				emblemLightPart.CFrame = CFrame.new(emblemCenter)
+				emblemLightPart.Parent = holder
+				local emblemLight = Instance.new("PointLight")
+				emblemLight.Color = color
+				emblemLight.Range = 22
+				emblemLight.Brightness = 1.4
+				emblemLight.Shadows = false
+				emblemLight.Parent = emblemLightPart
+
+				local braziers = {}
+				for side = -1, 1, 2 do
+					local position = Vector3.new(pole.Position.X, baseY, pole.Position.Z)
+						+ toward * (plinthRadius + 2.5)
+						+ lateral * side * (plinthRadius * 0.65)
+						+ Vector3.new(0, 0.7, 0)
+					table.insert(braziers, makeBrazier(holder, position, color))
+				end
+
+				table.insert(stationFx, {
+					center = center,
+					radius = radius,
+					segments = segments,
+					speed = 0.35,
+					emblemCenter = emblemCenter,
+					emblemParts = emblemParts,
+					orbiters = orbiters,
+					braziers = braziers,
+				})
+			end
+		end
+	end
+end
+
+local function animateStations(t: number)
+	for _, fx in stationFx do
+		local baseAngle = t * fx.speed
+		for i, seg in fx.segments do
+			local a = baseAngle + 2 * math.pi * (i - 1) / #fx.segments
+			local offset = Vector3.new(math.cos(a), 0, math.sin(a)) * fx.radius
+			local tangent = Vector3.new(-math.sin(a), 0, math.cos(a))
+			local p = fx.center + offset
+			seg.CFrame = CFrame.lookAt(p, p + tangent)
+			seg.Transparency = 0.28 + 0.22 * math.sin(t * 2 + i)
+		end
+		local rot = CFrame.Angles(0, t * 0.45, 0)
+		for _, item in fx.emblemParts do
+			item.part.CFrame = CFrame.new(fx.emblemCenter) * rot * item.offset
+		end
+		for _, o in fx.orbiters do
+			local a = t * o.speed + o.phase
+			local pos = fx.emblemCenter
+				+ Vector3.new(
+					math.cos(a) * o.radius,
+					o.height + 0.35 * math.sin(t * 2 + o.phase),
+					math.sin(a) * o.radius
+				)
+			o.part.CFrame = CFrame.lookAt(pos, pos + Vector3.new(-math.sin(a), 0, math.cos(a)))
+		end
+		for _, brazier in fx.braziers do
+			brazier.light.Brightness = brazier.base + 0.35 * math.sin(t * 7 + brazier.phase)
+		end
+	end
+end
+
 function HubHologram.start()
 	task.spawn(function()
 		local map = workspace:WaitForChild(Hub.MAP_NAME, 60)
@@ -919,6 +1405,7 @@ function HubHologram.start()
 		collect(holo)
 		styleAll()
 		hideImportedMatch()
+		decorateStations()
 		local scenes = {}
 		for _, make in { makeInvocation, makeCosmetics, makeMatch } do
 			local scene = make()
@@ -940,6 +1427,7 @@ function HubHologram.start()
 			for _, scene in scenes do
 				scene(t)
 			end
+			animateStations(t)
 			local factor = flickerFactor(t)
 			local transparency = BASE_TRANSPARENCY + (1 - factor) * (0.8 - BASE_TRANSPARENCY) / 0.7
 			for _, part in fills do

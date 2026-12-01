@@ -59,7 +59,7 @@ local NIGHT = {
 		Glare = 0,
 		Offset = 0,
 	},
-	BLOOM = { Intensity = 0.6, Size = 28, Threshold = 1.4 },
+	BLOOM = { Intensity = 0.29, Size = 28, Threshold = 1.4 }, -- ART-005 : plafond de bloom 0,35 (× rareté ≤ 1,2)
 }
 
 -- Intensité des effets par rareté (comme `apply_rarity` dans recrutement/ambiance.py).
@@ -375,7 +375,7 @@ function RecruitCinematic.play(playerGui: PlayerGui, playerId: string): (boolean
 	rimHolder.Transparency = 1
 	local rim = Instance.new("PointLight")
 	rim.Color = accent
-	rim.Range = 18
+	rim.Range = 12 -- ART-005 : ÷ 1,5
 	rim.Brightness = 0
 	rim.Parent = rimHolder
 
@@ -397,8 +397,10 @@ function RecruitCinematic.play(playerGui: PlayerGui, playerId: string): (boolean
 		CFrame.lookAt(doorAt, doorAt + Vector3.new(0, 0, 1)),
 		folder
 	)
-	doorPart.Material = Enum.Material.Neon
-	doorPart.Color = accent
+	-- ART-005 : cadre de porte mat sombre (le halo de rareté vient des lumières, pas de la pièce).
+	doorPart.Material = Enum.Material.SmoothPlastic
+	doorPart.Reflectance = 0
+	doorPart.Color = Color3.fromRGB(55, 60, 70)
 	doorPart.Transparency = 1
 	local doorLight = Instance.new("SurfaceLight")
 	doorLight.Face = Enum.NormalId.Front
@@ -686,7 +688,7 @@ function RecruitCinematic.play(playerGui: PlayerGui, playerId: string): (boolean
 	end
 	local bloomEffect = Lighting:FindFirstChildOfClass("BloomEffect") :: BloomEffect?
 	if bloomEffect then
-		bloomEffect.Intensity = NIGHT.BLOOM.Intensity * fx.bloom
+		bloomEffect.Intensity = math.min(0.35, NIGHT.BLOOM.Intensity * fx.bloom)
 	end
 	local dof = Instance.new("DepthOfFieldEffect")
 	dof.FarIntensity = 0.35
@@ -737,7 +739,8 @@ function RecruitCinematic.play(playerGui: PlayerGui, playerId: string): (boolean
 	local function applyAccent(tint: Color3)
 		accent = tint
 		rim.Color = tint
-		doorPart.Color = tint
+		-- La porte reste un métal sombre, légèrement teinté par la rareté (pas de surface émissive).
+		doorPart.Color = Color3.fromRGB(55, 60, 70):Lerp(tint, 0.35)
 		doorLight.Color = tint
 		doorBeam.Color = ColorSequence.new(tint)
 		decalLabel.TextColor3 = tint
@@ -909,7 +912,7 @@ function RecruitCinematic.play(playerGui: PlayerGui, playerId: string): (boolean
 		if at("Reveal", frameNow) then
 			smoke.Enabled = false
 			keyLight.Brightness = 4
-			rim.Brightness = 3
+			rim.Brightness = 1.2 -- ART-005 : ÷ 2,5
 			setFloods(0.7)
 			setSweeps(0.8)
 			for _, spot in postSpots do
@@ -965,7 +968,7 @@ function RecruitCinematic.play(playerGui: PlayerGui, playerId: string): (boolean
 		-- Passé : on saute directement au plan final (joueur en place, lumière sur lui).
 		started = os.clock() - (markers.Card or shot.frames) / fps
 		keyLight.Brightness = 4
-		rim.Brightness = 3
+		rim.Brightness = 1.2 -- ART-005 : ÷ 2,5
 		smoke.Enabled = false
 		decalGui.Enabled = true
 		doorPart.Transparency = 0.22

@@ -14,6 +14,8 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ProfileStore = require(script.Parent.Parent.Vendor.ProfileStore)
 local MatchFormats =
 	require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"):WaitForChild("MatchFormats"))
+local Features =
+	require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"):WaitForChild("Features"))
 local Formations =
 	require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"):WaitForChild("Formations"))
 
@@ -49,7 +51,16 @@ export type Data = {
 	titles: { [string]: number },
 	titlePity: number,
 	starterGranted: boolean,
+	starterSeen: boolean, -- pack de démarrage proposé une fois après le tutoriel (SHOP-001)
+	-- LIVE-001 : connexion 7 jours, quêtes du jour, codes utilisés, bonus de groupe.
+	loginStreak: number, -- jour du calendrier (1 à 7)
+	lastDailyDay: number, -- jour UTC du dernier claim quotidien
+	quests: { day: number, progress: { [string]: number }, claimed: { [string]: boolean } },
+	usedCodes: { [string]: boolean },
+	groupRewardClaimed: boolean,
 	firstName: string?, -- choisi à la création, définitif (nil = création pas encore faite)
+	clubName: string?, -- nom du club choisi à l'onboarding (ONBOARD-001, nil = pas encore)
+	crestId: string?, -- écusson du club (Config/Crests, nil = pas encore)
 	storyBeaten: { [string]: boolean }, -- équipes de l'histoire battues (id Config/Teams)
 	schoolId: string?,
 	surnameId: string?,
@@ -63,6 +74,7 @@ export type Data = {
 	lineups: { quick: { string }, full: { string } },
 	-- Formation choisie par format (Config/Formations, id validé par le serveur ; DATA-001).
 	formations: { quick: string, full: string },
+	kit: string, -- maillot porté (Config/Kits ; validé par le serveur)
 	tutorialStep: number, -- nombre d'étapes du tutoriel terminées (Config/Tutorial)
 	introSeen: boolean, -- intro de première connexion déjà vue (ou passée)
 }
@@ -85,7 +97,15 @@ local function defaultData(): Data
 		titles = {},
 		titlePity = 0,
 		starterGranted = false,
+		starterSeen = false,
+		loginStreak = 0,
+		lastDailyDay = 0,
+		quests = { day = 0, progress = {}, claimed = {} },
+		usedCodes = {},
+		groupRewardClaimed = false,
 		firstName = nil,
+		clubName = nil,
+		crestId = nil,
 		storyBeaten = {},
 		schoolId = nil,
 		surnameId = nil,
@@ -101,6 +121,7 @@ local function defaultData(): Data
 			full = table.create(MatchFormats.size(MatchFormats.BY_ID.full), ""),
 		},
 		formations = { quick = Formations.DEFAULT.quick, full = Formations.DEFAULT.full },
+		kit = "club_home", -- Config/Kits.DEFAULT
 		tutorialStep = 0,
 		introSeen = false,
 	}
@@ -119,8 +140,19 @@ local function keyFor(player: Player): string
 	return "u_" .. player.UserId
 end
 
+-- Test en Studio : Features.DEV_FRESH_PROFILE (ou attribut « DevFreshProfile » sur Workspace) = partie vierge, jamais sauvegardée (DataStore
+-- factice de ProfileStore) ; la progression habituelle n'est pas touchée. Sans effet hors Studio.
+local function storeFor(): any
+	local fresh = Features.DEV_FRESH_PROFILE or workspace:GetAttribute("DevFreshProfile") == true
+	if RunService:IsStudio() and fresh then
+		warn("[PlayerData] DevFreshProfile : partie vierge de test (non sauvegardée)")
+		return store.Mock
+	end
+	return store
+end
+
 local function load(player: Player)
-	local profile = store:StartSessionAsync(keyFor(player), {
+	local profile = storeFor():StartSessionAsync(keyFor(player), {
 		-- Abandonne si le joueur part pendant l'attente du verrou.
 		Cancel = function()
 			return player.Parent ~= Players

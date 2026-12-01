@@ -16,8 +16,14 @@ local Styles = require(Config:WaitForChild("Styles"))
 local Schools = require(Config:WaitForChild("Schools"))
 local QuickMatch = require(Config:WaitForChild("QuickMatch"))
 local Formations = require(Config:WaitForChild("Formations"))
+local StoryMatch = require(Config:WaitForChild("StoryMatch"))
+local Teams = require(Config:WaitForChild("Teams"))
+local Kits = require(Config:WaitForChild("Kits"))
 local Tutorial = require(Config:WaitForChild("Tutorial"))
+local Features = require(Config:WaitForChild("Features"))
+local MatchSim = require(Config:WaitForChild("MatchSim"))
 local Duel = require(Shared:WaitForChild("Match"):WaitForChild("Duel"))
+local Possession = require(Shared:WaitForChild("Match"):WaitForChild("Possession"))
 local Squad = require(Shared:WaitForChild("Squad"))
 local Coach = require(Shared:WaitForChild("Coach"))
 local Progression = require(Shared:WaitForChild("Progression"))
@@ -66,6 +72,12 @@ type Session = {
 	choice: Command?,
 	aborted: boolean,
 	mode: QuickMatch.Mode,
+	actions: number, -- actions de jeu (match rapide 8, histoire 12)
+	storyTeam: string?, -- équipe de l'histoire affrontée (mode « story »)
+	-- MATCH-003 v2 : décision au ralenti en cours et réponse du coach.
+	v2Prompt: number?,
+	v2Attack: string?,
+	v2Defense: string?,
 }
 
 local rng = Random.new()
@@ -151,12 +163,28 @@ local function homeTeam(data: PlayerData.Data, formatId: string): Team?
 end
 
 -- Équipe adverse : une formation tirée au hasard pour ce format, un joueur du catalogue par place (stats × force).
-local function awayTeam(name: string, level: number, strength: number, formatId: string): Team
+local function awayTeam(
+	name: string,
+	level: number,
+	strength: number,
+	formatId: string,
+	styles: { string }?
+): Team
+	-- Styles de l'équipe (histoire) : on privilégie les joueurs de ces styles quand il y en a pour le poste.
+	local wanted: { [string]: boolean } = {}
+	for _, style in styles or {} do
+		wanted[style] = true
+	end
 	local byRole: { [string]: { PlayerCatalog.PlayerDef } } = {}
+	local byRoleStyled: { [string]: { PlayerCatalog.PlayerDef } } = {}
 	for _, def in PlayerCatalog.LIST do
 		if def.rarity == "Common" or def.rarity == "Rare" then
 			byRole[def.role] = byRole[def.role] or {}
 			table.insert(byRole[def.role], def)
+			if wanted[def.style] then
+				byRoleStyled[def.role] = byRoleStyled[def.role] or {}
+				table.insert(byRoleStyled[def.role], def)
+			end
 		end
 	end
 	local pool = Formations.forFormat(formatId)
@@ -165,7 +193,10 @@ local function awayTeam(name: string, level: number, strength: number, formatId:
 		else Formations.BY_ID[Formations.DEFAULT[formatId]]
 	local members = {}
 	for _, slot in formation.slots do
-		local candidates = byRole[slot.role] or PlayerCatalog.LIST
+		local styled = byRoleStyled[slot.role]
+		local candidates = if styled and rng:NextNumber() < 0.75
+			then styled
+			else byRole[slot.role] or PlayerCatalog.LIST
 		local def = candidates[rng:NextInteger(1, #candidates)]
 		local base = Squad.statsOf({ uid = "", playerId = def.id, level = level }) :: PlayerStats.StatBlock
 		local stats = table.clone(base)
@@ -277,6 +308,7 @@ local function strike(
 		fp = m.fp,
 		maxFp = m.maxFp,
 		technique = technique,
+		level = m.level,
 		bonusPercent = bonus,
 	}, kind, opponentStyle, rng)
 	local failed = false
@@ -421,6 +453,18 @@ local function finish(session: Session)
 	local training = session.mode == "training"
 	local prestigeFactor = if training then QuickMatch.TRAINING.prestigeFactor else 1
 	local notorietyFactor = if training then QuickMatch.TRAINING.notorietyFactor else 1
+	-- Histoire : récompenses majorées ; première victoire contre l'équipe = bonus et équipe marquée battue.
+	local storyCleared = false
+	if session.storyTeam then
+		local factor = StoryMatch.REWARD_MULTIPLIER
+		if outcome == "win" and not data.storyBeaten[session.storyTeam] then
+			storyCleared = true
+			data.storyBeaten[session.storyTeam] = true
+			factor *= StoryMatch.FIRST_CLEAR_MULTIPLIER
+		end
+		prestigeFactor *= factor
+		notorietyFactor *= factor
+	end
 	local prestige = math.floor(reward.prestige * prestigeFactor * coach.incomeMultiplier + 0.5)
 	local notoriety = math.floor(reward.notoriety * notorietyFactor * coach.notorietyMultiplier + 0.5)
 
@@ -448,7 +492,9 @@ local function finish(session: Session)
 		end
 	end
 
-	local sku = (if training then "TrainingMatch_" else "QuickMatch_") .. outcome
+	local sku = (
+		if training then "TrainingMatch_" elseif session.storyTeam then "StoryMatch_" else "QuickMatch_"
+	) .. outcome
 	Analytics.currencyEarned(player, "Prestige", prestige, data.prestige, sku)
 	Analytics.currencyEarned(player, "Notoriety", notoriety, data.notoriety, sku)
 
@@ -463,8 +509,16 @@ local function finish(session: Session)
 			levelUps = levelUps,
 			firstWin = firstWin,
 		},
+		storyTeam = session.storyTeam,
+		storyCleared = storyCleared, -- première victoire contre cette équipe de l'histoire
 	})
 	CoachService.push(player)
+end
+
+local function homeKitOf(session: Session): string
+	local data = PlayerData.get(session.player)
+	local kit = if data then Kits.get(data.kit) else nil
+	return if kit then kit.id else Kits.DEFAULT
 end
 
 local function run(session: Session)
@@ -472,8 +526,12 @@ local function run(session: Session)
 		type = "start",
 		home = publicTeam(session.home),
 		away = publicTeam(session.away),
-		actions = QuickMatch.ACTIONS,
+		actions = session.actions,
 		tutorial = session.tutorial,
+		story = session.storyTeam,
+		-- Maillots (Config/Kits) : celui du coach, et celui de l'équipe adverse (histoire) ou générique.
+		homeKit = homeKitOf(session),
+		awayKit = if session.storyTeam then Kits.TEAM_KIT[session.storyTeam] or "opponent" else "opponent",
 	})
 	task.wait(QuickMatch.PACE.kickoff)
 
@@ -482,7 +540,7 @@ local function run(session: Session)
 	-- Bonus de tactique du coach : +1 % par point au-dessus de la base.
 	local homeBonus = if coach then math.max(0, coach.stats.tactics - Coach.BASE_STAT) else 0
 
-	for index = 1, QuickMatch.ACTIONS do
+	for index = 1, session.actions do
 		if session.aborted then
 			break
 		end
@@ -497,10 +555,125 @@ local function run(session: Session)
 			and extra < QuickMatch.TUTORIAL_EXTRA_ACTIONS
 		do
 			extra += 1
-			playAction(session, QuickMatch.ACTIONS + extra, "home", homeBonus)
+			playAction(session, session.actions + extra, "home", homeBonus)
 		end
 	end
 
+	finish(session)
+	sessions[session.player] = nil
+end
+
+-- ─── MATCH-003b : match v2 (possession) pour le mode « story » ────────────────
+
+local function optionIn(list: { any }, id: unknown): boolean
+	for _, value in list do
+		if value == id then
+			return true
+		end
+	end
+	return false
+end
+
+-- Équipe de possession depuis l'équipe du match (places de la formation, stats, niveau, style).
+local function possessionTeam(team: Team, side: Side): Possession.Team
+	local players = {}
+	for index, m in team.members do
+		local x = m.slotX or 50
+		local y = m.slotY or 50
+		players[index] = {
+			id = m.uid or ("%s_%d"):format(side, index),
+			stats = m.stats,
+			level = m.level,
+			style = m.style,
+			fp = m.fp,
+			maxFp = m.maxFp,
+			x = x,
+			y = y,
+			homeX = x,
+			homeY = y,
+			isKeeper = index == 1,
+		}
+	end
+	return { side = side, players = players }
+end
+
+-- Décision au ralenti : le client reçoit MatchDecision, le serveur valide ; délai dépassé = choix de l'IA.
+local function decideV2(
+	session: Session,
+	decision: Possession.Decision
+): (MatchSim.OptionId, MatchSim.OptionId)
+	local aiAttack, aiDefense = Possession.autoDecide(decision)
+	local coachAttacks = decision.attackerSide == "home"
+	session.v2Prompt = (session.v2Prompt or 0) + 1
+	local promptId = session.v2Prompt
+	session.v2Attack, session.v2Defense = nil, nil
+	Remotes.MatchDecision:FireClient(session.player, {
+		matchId = session.id,
+		promptId = promptId,
+		kind = decision.kind,
+		attackOptions = decision.attackOptions,
+		defenseOptions = decision.defenseOptions,
+		attacker = decision.attacker,
+		defender = decision.defender,
+		deadline = MatchSim.DECISION_SECONDS,
+	})
+	local deadline = os.clock() + MatchSim.DECISION_SECONDS
+	while os.clock() < deadline and not session.aborted do
+		if session.v2Attack ~= nil or session.v2Defense ~= nil then
+			break
+		end
+		task.wait(0.05)
+	end
+	session.v2Prompt = nil
+	local attack = aiAttack
+	local defense = aiDefense
+	if coachAttacks and optionIn(decision.attackOptions, session.v2Attack) then
+		attack = session.v2Attack :: string
+	elseif not coachAttacks and optionIn(decision.defenseOptions, session.v2Defense) then
+		defense = session.v2Defense :: string
+	end
+	session.v2Attack, session.v2Defense = nil, nil
+	return attack :: MatchSim.OptionId, defense :: MatchSim.OptionId
+end
+
+-- Match v2 : 2 mi-temps de StoryMatch.ACTIONS × 3 pas, possession simulée, événements relayés tels quels.
+local function runV2(session: Session)
+	local halfSteps = StoryMatch.ACTIONS * 3
+	send(session, {
+		type = "start",
+		home = publicTeam(session.home),
+		away = publicTeam(session.away),
+		actions = halfSteps * 2,
+		tutorial = false,
+		story = session.storyTeam,
+		matchV2 = true,
+	})
+	task.wait(QuickMatch.PACE.kickoff)
+	local home = possessionTeam(session.home, "home")
+	local away = possessionTeam(session.away, "away")
+	local possessionRng = Random.new()
+	local state = Possession.new(home, away, "home", possessionRng)
+	local function decide(decision: Possession.Decision): (MatchSim.OptionId, MatchSim.OptionId)
+		return decideV2(session, decision)
+	end
+	local function emit(event: { [string]: any })
+		send(session, event)
+	end
+	for half = 1, 2 do
+		for _ = 1, halfSteps do
+			if session.aborted then
+				break
+			end
+			Possession.step(state, decide, emit)
+		end
+		if half == 1 and not session.aborted then
+			send(session, { type = "halftime", score = table.clone(state.score) })
+			local nextState = Possession.new(home, away, "away", possessionRng)
+			nextState.score = table.clone(state.score)
+			state = nextState
+		end
+	end
+	session.score = table.clone(state.score)
 	finish(session)
 	sessions[session.player] = nil
 end
@@ -511,8 +684,12 @@ local function isTutorialMatch(data: PlayerData.Data): boolean
 end
 
 function MatchService.start()
-	Remotes.StartMatch.OnServerInvoke = function(player: Player, requestedMode: unknown)
-		local mode: QuickMatch.Mode = if requestedMode == "training" then "training" else "official"
+	-- requestedMode : "official" (match rapide 4v4), "training", ou "story" + teamId (match d'histoire 11v11).
+	Remotes.StartMatch.OnServerInvoke = function(player: Player, requestedMode: unknown, teamId: unknown)
+		local mode: QuickMatch.Mode = if requestedMode == "training"
+			then "training"
+			elseif requestedMode == "story" then "story"
+			else "official"
 		if sessions[player] then
 			return { ok = false, error = "in_match" }
 		end
@@ -520,13 +697,18 @@ function MatchService.start()
 		if not data then
 			return { ok = false, error = "not_loaded" }
 		end
+		-- Match d'histoire : équipe de l'arc qui existe et dont c'est le tour (les précédentes battues).
+		local storyTeam = if mode == "story" and type(teamId) == "string" then Teams.get(teamId) else nil
+		if mode == "story" and (not storyTeam or not StoryMatch.canPlay(storyTeam, data.storyBeaten)) then
+			return { ok = false, error = "story_locked" }
+		end
 		-- Le serveur revalide toujours la présence à la station (Match amical ou Entraînement).
 		local station = if mode == "training" then "training" else "match"
 		if not StationCheck.at(player, station, STATION_MARGIN) then
 			return { ok = false, error = "not_at_station" }
 		end
-		-- Le moteur ne joue pour l'instant que le 4v4 : placement selon la formation du format « quick ».
-		local matchFormat = "quick"
+		-- Match rapide / entraînement en 4v4 ; histoire en 11v11 (composition « full », 11 titulaires requis).
+		local matchFormat = if mode == "story" then StoryMatch.FORMAT else "quick"
 		local home = homeTeam(data, matchFormat)
 		if not home then
 			return { ok = false, error = "lineup_incomplete" }
@@ -534,8 +716,24 @@ function MatchService.start()
 		-- Le match du tutoriel est toujours un vrai match (station « Match »).
 		local tutorial = mode == "official" and isTutorialMatch(data)
 		local level = averageLevel(home)
-		local away = if tutorial
-			then awayTeam(QuickMatch.TUTORIAL_OPPONENT, level, QuickMatch.TUTORIAL_STRENGTH, matchFormat)
+		-- Histoire : niveau d'équipe (moyenne des 11 titulaires) au moins égal au minimum de l'équipe adverse.
+		if storyTeam and not StoryMatch.levelOk(storyTeam, level) then
+			return { ok = false, error = "team_level_low", required = storyTeam.levelMin, current = level }
+		end
+		local away = if storyTeam
+			then awayTeam(
+				storyTeam.displayName,
+				math.max(storyTeam.level, 1),
+				StoryMatch.strength(storyTeam),
+				matchFormat,
+				storyTeam.styles
+			)
+			elseif tutorial then awayTeam(
+				QuickMatch.TUTORIAL_OPPONENT,
+				level,
+				QuickMatch.TUTORIAL_STRENGTH,
+				matchFormat
+			)
 			elseif mode == "training" then awayTeam(
 				QuickMatch.TRAINING.opponent,
 				level,
@@ -560,9 +758,15 @@ function MatchService.start()
 			pendingPrompt = nil,
 			choice = nil,
 			aborted = false,
+			actions = if storyTeam then StoryMatch.ACTIONS else QuickMatch.ACTIONS,
+			storyTeam = if storyTeam then storyTeam.id else nil,
+			v2Prompt = nil,
+			v2Attack = nil,
+			v2Defense = nil,
 		}
 		sessions[player] = session
-		task.spawn(run, session)
+		local runner = if Features.MATCH_V2 and mode == "story" then runV2 else run
+		task.spawn(runner, session)
 		return { ok = true, matchId = session.id }
 	end
 
@@ -574,6 +778,22 @@ function MatchService.start()
 			end
 			if choice == "safe" or choice == "risky" or choice == "technique" then
 				session.choice = choice :: Command
+			end
+		end
+	)
+
+	Remotes.MatchDecision.OnServerEvent:Connect(
+		function(player: Player, promptId: unknown, attack: unknown, defense: unknown)
+			local session = sessions[player]
+			if not session or session.v2Prompt == nil or promptId ~= session.v2Prompt then
+				return
+			end
+			-- Les options sont revalidées contre les listes offertes dans decideV2.
+			if type(attack) == "string" then
+				session.v2Attack = attack
+			end
+			if type(defense) == "string" then
+				session.v2Defense = defense
 			end
 		end
 	)

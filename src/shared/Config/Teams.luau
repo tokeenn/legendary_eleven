@@ -9,7 +9,11 @@ export type Team = {
 	theme: string,
 	styles: { Styles.Style }, -- style(s) dominant(s) ; vide = équipe du joueur
 	order: number, -- position dans l'arc
-	level: number, -- niveau moyen recommandé
+	level: number, -- niveau des joueurs adverses
+	-- Fourchette de niveau d'équipe (moyenne des titulaires) : l'histoire avance avec ton équipe — il faut au moins
+	-- levelMin pour affronter cette équipe (règle du créateur, 2026-12-01).
+	levelMin: number?,
+	levelMax: number?,
 	isBoss: boolean,
 }
 
@@ -30,6 +34,8 @@ local list: { Team } = {
 		styles = { "Power" },
 		order = 1,
 		level = 2,
+		levelMin = 1,
+		levelMax = 3,
 		isBoss = false,
 	},
 	{
@@ -39,6 +45,8 @@ local list: { Team } = {
 		styles = { "Technique" },
 		order = 2,
 		level = 5,
+		levelMin = 4,
+		levelMax = 6,
 		isBoss = false,
 	},
 	{
@@ -48,6 +56,8 @@ local list: { Team } = {
 		styles = { "Speed" },
 		order = 3,
 		level = 9,
+		levelMin = 7,
+		levelMax = 10,
 		isBoss = false,
 	},
 	{
@@ -57,6 +67,8 @@ local list: { Team } = {
 		styles = { "Mind" },
 		order = 4,
 		level = 13,
+		levelMin = 11,
+		levelMax = 14,
 		isBoss = false,
 	},
 	{
@@ -66,6 +78,8 @@ local list: { Team } = {
 		styles = { "Mind" },
 		order = 5,
 		level = 17,
+		levelMin = 15,
+		levelMax = 19,
 		isBoss = false,
 	},
 	{
@@ -75,6 +89,8 @@ local list: { Team } = {
 		styles = { "Technique", "Power" },
 		order = 6,
 		level = 22,
+		levelMin = 20,
+		levelMax = 25,
 		isBoss = false,
 	},
 	{
@@ -84,6 +100,8 @@ local list: { Team } = {
 		styles = { "Power", "Technique", "Speed", "Mind" },
 		order = 7,
 		level = 28,
+		levelMin = 26,
+		levelMax = 30,
 		isBoss = true,
 	},
 }

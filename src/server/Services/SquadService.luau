@@ -8,6 +8,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local MatchFormats = require(Shared:WaitForChild("Config"):WaitForChild("MatchFormats"))
 local Formations = require(Shared:WaitForChild("Config"):WaitForChild("Formations"))
+local Kits = require(Shared:WaitForChild("Config"):WaitForChild("Kits"))
 local Squad = require(Shared:WaitForChild("Squad"))
 
 local PlayerData = require(script.Parent.PlayerData)
@@ -45,6 +46,10 @@ function SquadService.refresh(data: PlayerData.Data)
 		if not Formations.get(formations[formatId], formatId) then
 			formations[formatId] = (Formations.DEFAULT :: { [string]: string })[formatId]
 		end
+	end
+	-- Maillot : id inconnu (config modifiée, ancien profil) → maillot par défaut.
+	if not Kits.get(data.kit) then
+		data.kit = Kits.DEFAULT
 	end
 end
 
@@ -97,6 +102,26 @@ function SquadService.start()
 			return { ok = false, error = "not_loaded" }
 		end
 		(data.formations :: { [string]: string })[format.id] = formation.id
+		CoachService.push(player)
+		return { ok = true }
+	end
+
+	-- Choix du maillot : seulement les maillots du club pour l'instant (boutique : achat à venir, ART-006).
+	Remotes.SetKit.OnServerInvoke = function(player: Player, kitId: unknown)
+		local kit = Kits.get(kitId)
+		if not kit or not Kits.isFree(kit) then
+			return { ok = false, error = "invalid" }
+		end
+		local now = os.clock()
+		if now - (lastAt[player] or 0) < COOLDOWN then
+			return { ok = false, error = "cooldown" }
+		end
+		lastAt[player] = now
+		local data = PlayerData.get(player)
+		if not data then
+			return { ok = false, error = "not_loaded" }
+		end
+		data.kit = kit.id
 		CoachService.push(player)
 		return { ok = true }
 	end

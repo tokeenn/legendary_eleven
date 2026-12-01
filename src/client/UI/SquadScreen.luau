@@ -42,6 +42,15 @@ local ROLE_COLOR: { [string]: Color3 } = {
 }
 local PITCH = Color3.fromHex("0E5A3A")
 local CARD_W, CARD_H, CARD_SKEW = 82, 64, 14 -- 96 de large au total, maquette
+local PITCH_TOP_INSET = 26 -- trapèze : bords rentrés en haut
+
+-- Libellé de la place (maquette) : le poste vient de la formation, pas du joueur.
+local function placeLabel(role: string, index: number): string
+	if role == "GK" then
+		return "GARDIEN"
+	end
+	return ("%s. %d"):format(ROLE_SHORT[role] or role, index)
+end
 
 type RosterEntry = Squad.Owned & { overall: number }
 type RoleFilter = "ALL" | "GK" | "DF" | "MF" | "FW"
@@ -171,11 +180,7 @@ function SquadScreen.mount(playerGui: PlayerGui): Screen
 		line.ZIndex = 1
 		line.Parent = pitch
 	end
-	pitchLine(0, 250, 698, 2)
-	pitchLine(0, 0, 2, 505)
-	pitchLine(696, 0, 2, 505)
-	pitchLine(0, 0, 698, 2)
-	pitchLine(0, 503, 698, 2)
+	pitchLine(13, 250, 672, 2) -- ligne médiane, rentrée comme le trapèze
 	local circle = Instance.new("Frame")
 	circle.AnchorPoint = Vector2.new(0.5, 0.5)
 	circle.Position = UDim2.fromOffset(349, 250)
@@ -194,8 +199,8 @@ function SquadScreen.mount(playerGui: PlayerGui): Screen
 	formationScroll.ScrollBarThickness = 0
 	formationScroll.AutomaticCanvasSize = Enum.AutomaticSize.X
 	formationScroll.CanvasSize = UDim2.new()
-	formationScroll.Position = UDim2.fromOffset(10, 8)
-	formationScroll.Size = UDim2.fromOffset(678, 32)
+	formationScroll.Position = UDim2.fromOffset(28, 8)
+	formationScroll.Size = UDim2.fromOffset(642, 32)
 	formationScroll.ZIndex = 3
 	formationScroll.Parent = pitch
 	C.list(formationScroll, 6, true)
@@ -246,6 +251,29 @@ function SquadScreen.mount(playerGui: PlayerGui): Screen
 	backSlot.Size = UDim2.fromOffset(140, 54)
 	L.place("BottomLeft", backSlot, 730, 42)
 	local backButton = C.button(backSlot, "RETOUR", color.night, 1)
+	-- Pastille de touche (B au clavier, flèche en tactile).
+	local keyChip = Instance.new("Frame")
+	keyChip.Name = "KeyChip"
+	keyChip.AnchorPoint = Vector2.new(0, 0.5)
+	keyChip.Position = UDim2.new(0, 10, 0.5, 0)
+	keyChip.Size = UDim2.fromOffset(20, 20)
+	keyChip.BackgroundColor3 = color.white
+	keyChip.BorderSizePixel = 0
+	keyChip.ZIndex = 5
+	keyChip.Parent = backButton
+	C.corner(keyChip, 10)
+	local keyText = C.text({
+		text = if Layout.isTouchOnly() then "←" else "B",
+		font = font.title,
+		size = 11,
+		color = color.night,
+		align = Enum.TextXAlignment.Center,
+		parent = keyChip,
+	})
+	keyText.AutomaticSize = Enum.AutomaticSize.None
+	keyText.Size = UDim2.fromScale(1, 1)
+	keyText.TextYAlignment = Enum.TextYAlignment.Center
+	keyText.ZIndex = 6
 
 	local trainSlot = Instance.new("Frame")
 	trainSlot.BackgroundTransparency = 1
@@ -254,10 +282,10 @@ function SquadScreen.mount(playerGui: PlayerGui): Screen
 	local trainButton =
 		C.pressButton(trainSlot, Vector2.new(247, 69), color.cyan, color.cyanDeep, "ENTRAÎNER")
 
-	local hint = C.text({ text = "", font = font.hand, size = 14, color = color.dim, parent = gui })
-	hint.AnchorPoint = Vector2.new(0, 1)
-	hint.Position = UDim2.new(0, 38, 1, -112)
-	hint.Size = UDim2.fromOffset(680, 18)
+	-- Aide sous le terrain (au-dessus de la zone des remplaçants).
+	local hint = C.text({ text = "", font = font.hand, size = 12, color = color.dim })
+	L.place("BottomLeft", hint, 38, 108)
+	hint.Size = UDim2.fromOffset(680, 16)
 	hint.ZIndex = 50
 
 	-- ─── Fiche joueur (détails) / liste de l'effectif ───────────────────────
@@ -466,11 +494,40 @@ function SquadScreen.mount(playerGui: PlayerGui): Screen
 		return holder
 	end
 
-	-- Panneau de terrain penché (bords inclinés, sans toucher aux cartes).
-	local pitchOutline = slanted(pitch, 702, 509, 12, color.white, 0.65, 0)
-	pitchOutline.Position = UDim2.fromOffset(-14, -2)
-	local pitchFace = slanted(pitch, 698, 505, 12, PITCH, 0, 0)
-	pitchFace.Position = UDim2.fromOffset(-12, 0)
+	-- Terrain en trapèze (plus étroit en haut), simulé par des bandes horizontales.
+	local function trapezoid(
+		parent: Instance,
+		w: number,
+		h: number,
+		topInset: number,
+		tint: Color3,
+		transparency: number,
+		z: number
+	): Frame
+		local holder = Instance.new("Frame")
+		holder.BackgroundTransparency = 1
+		holder.Size = UDim2.fromOffset(w, h)
+		holder.ZIndex = z
+		local strips = 64
+		local step = h / strips
+		for i = 0, strips - 1 do
+			local y = i * step
+			local inset = topInset * (1 - y / h)
+			local strip = Instance.new("Frame")
+			strip.BorderSizePixel = 0
+			strip.BackgroundColor3 = tint
+			strip.BackgroundTransparency = transparency
+			strip.Position = UDim2.fromOffset(inset, y)
+			strip.Size = UDim2.fromOffset(w - 2 * inset, step + 0.6)
+			strip.ZIndex = z
+			strip.Parent = holder
+		end
+		holder.Parent = parent
+		return holder
+	end
+	local pitchOutline = trapezoid(pitch, 702, 509, PITCH_TOP_INSET + 3, color.white, 0.65, 0)
+	pitchOutline.Position = UDim2.fromOffset(-2, -2)
+	trapezoid(pitch, 698, 505, PITCH_TOP_INSET, PITCH, 0, 0)
 
 	local function buildCard(index: number, role: string, entry: RosterEntry?, selected: boolean): Frame
 		local holder = Instance.new("Frame")
@@ -552,10 +609,10 @@ function SquadScreen.mount(playerGui: PlayerGui): Screen
 		value.Size = UDim2.fromScale(1, 1)
 		value.TextYAlignment = Enum.TextYAlignment.Center
 		value.ZIndex = 7
+		-- Libellé depuis la place de la formation (les remplaçants gardent le poste du joueur).
+		local labelRole = if role == "REM" and def then def.role else role
 		local label = C.text({
-			text = if entry and def
-				then ("%s %d"):format(ROLE_SHORT[def.role] or role, index)
-				else ("PLACE %d"):format(index),
+			text = if entry then placeLabel(labelRole, index) else ("PLACE %d"):format(index),
 			font = font.uiBold,
 			size = 9,
 			color = color.white,
@@ -704,8 +761,9 @@ function SquadScreen.mount(playerGui: PlayerGui): Screen
 		avatarRole.Size = UDim2.fromScale(1, 1)
 		avatarRole.TextYAlignment = Enum.TextYAlignment.Center
 		avatarRole.ZIndex = 4
-		local stars = C.stars(detailLayer, Theme.RARITY_STARS[def.rarity], glow, 20, 0)
-		stars.Position = UDim2.fromOffset(170, 84)
+		-- Étoiles sur leur propre ligne (18 px), rareté dessous (maquette).
+		local stars = C.stars(detailLayer, Theme.RARITY_STARS[def.rarity], glow, 18, 0)
+		stars.Position = UDim2.fromOffset(170, 78)
 		local rarity = C.text({
 			text = string.upper(Theme.RARITY_NAME[def.rarity]),
 			font = font.title,
@@ -714,7 +772,7 @@ function SquadScreen.mount(playerGui: PlayerGui): Screen
 			parent = detailLayer,
 		})
 		rarity.AutomaticSize = Enum.AutomaticSize.None
-		rarity.Position = UDim2.fromOffset(170, 112)
+		rarity.Position = UDim2.fromOffset(170, 104)
 		rarity.Size = UDim2.fromOffset(240, 20)
 		local style = C.text({
 			text = ("%s · %s"):format(string.upper(def.style), string.upper(def.origin or "")),
@@ -724,7 +782,7 @@ function SquadScreen.mount(playerGui: PlayerGui): Screen
 			parent = detailLayer,
 		})
 		style.AutomaticSize = Enum.AutomaticSize.None
-		style.Position = UDim2.fromOffset(170, 134)
+		style.Position = UDim2.fromOffset(170, 128)
 		style.Size = UDim2.fromOffset(250, 18)
 		-- Barres de stats (7 stats, 10 segments, valeur orange).
 		local stats = Squad.statsOf({ uid = entry.uid, playerId = entry.playerId, level = entry.level })
@@ -1175,7 +1233,12 @@ function SquadScreen.mount(playerGui: PlayerGui): Screen
 			end
 			local card = buildCard(i, role, entry, selectedSlot == i)
 			if slot and i <= format.starters then
-				card.Position = UDim2.fromOffset(slot.x / 100 * 698, (1 - slot.y / 100) * 459)
+				-- Perspective du trapèze : y légèrement compressé en haut, largeur réduite à cette hauteur.
+				local t = 1 - slot.y / 100
+				local cy = (t ^ 0.92) * 459
+				local inset = PITCH_TOP_INSET * (1 - (46 + cy) / 505)
+				local usable = 698 - 2 * inset
+				card.Position = UDim2.fromOffset(inset + slot.x / 100 * usable, cy)
 				card.Parent = cardsLayer
 			else
 				card.AnchorPoint = Vector2.new(0, 0.5)

@@ -20,6 +20,7 @@ local RarityRoll = require(Shared:WaitForChild("Util"):WaitForChild("RarityRoll"
 local PlayerData = require(script.Parent.PlayerData)
 local Remotes = require(script.Parent.Remotes)
 local CoachService = require(script.Parent.CoachService)
+local LiveService = require(script.Parent.LiveService)
 local SquadService = require(script.Parent.SquadService)
 local Analytics = require(script.Parent.Analytics)
 local StationCheck = require(script.Parent.StationCheck)
@@ -175,10 +176,38 @@ local function validate(
 end
 
 -- Achat Robux validé (MonetizationService) : accorde le tirage sans coût, envoie les recrues au client.
+-- SHOP-001 : packs ×10 (produits sans équivalent « robux » dans Config/RecruitPacks).
+local TEN_PRODUCTS: { [string]: { packId: string, amount: number } } = {
+	recruit_10 = { packId = "tilleuls", amount = 10 },
+	recruit_elite_10 = { packId = "elite", amount = 10 },
+	recruit_tournoi_10 = { packId = "tournoi", amount = 10 },
+}
+
 function RecruitService.grantPurchase(player: Player, productKey: string): boolean
 	local data = PlayerData.get(player)
 	if not data then
 		return false
+	end
+	local ten = TEN_PRODUCTS[productKey]
+	if ten then
+		local pack = RecruitPacks.get(ten.packId)
+		if
+			not pack
+			or pack.soon
+			or not RecruitPacks.isOpen(pack, os.time())
+			or not tierUnlocked(data, pack)
+		then
+			return false
+		end
+		if #data.roster + ten.amount > rosterCapacity(player) then
+			return false
+		end
+		local results = pull(data, pack, ten.amount)
+		LiveService.addProgress(player, "recruit", ten.amount)
+		SquadService.refresh(data)
+		CoachService.push(player)
+		Remotes.RecruitGranted:FireClient(player, { packId = pack.id, results = results })
+		return true
 	end
 	for _, pack in RecruitPacks.LIST do
 		for kind, key in pack.robux do
@@ -192,6 +221,7 @@ function RecruitService.grantPurchase(player: Player, productKey: string): boole
 					return false
 				end
 				local results = pull(data, pack, amount)
+				LiveService.addProgress(player, "recruit", amount)
 				SquadService.refresh(data)
 				CoachService.push(player)
 				Remotes.RecruitGranted:FireClient(player, { packId = pack.id, results = results })
@@ -200,6 +230,32 @@ function RecruitService.grantPurchase(player: Player, productKey: string): boole
 		end
 	end
 	return false
+end
+
+-- SHOP-001 : pack de démarrage (3 dossiers du pack de base + Prestige + boissons), accordé par ProcessReceipt.
+function RecruitService.grantStarterPack(player: Player): boolean
+	local data = PlayerData.get(player)
+	if not data then
+		return false
+	end
+	local pack = RecruitPacks.LIST[1]
+	if not pack or pack.soon then
+		return false
+	end
+	local amount = Monetization.STARTER.draws
+	if #data.roster + amount > rosterCapacity(player) then
+		return false
+	end
+	local results = pull(data, pack, amount)
+	LiveService.addProgress(player, "recruit", amount)
+	data.prestige += Monetization.STARTER.prestige
+	for itemId, count in Monetization.STARTER.items do
+		data.inventory[itemId] = (data.inventory[itemId] or 0) + count
+	end
+	SquadService.refresh(data)
+	CoachService.push(player)
+	Remotes.RecruitGranted:FireClient(player, { packId = pack.id, results = results })
+	return true
 end
 
 function RecruitService.start()
@@ -251,6 +307,7 @@ function RecruitService.start()
 			("Recruit_%s_x%d"):format(pack.id, amount)
 		)
 		local results = pull(data, pack, amount)
+		LiveService.addProgress(player, "recruit", amount)
 		SquadService.refresh(data) -- les recrues comblent les places vides des compositions
 		CoachService.push(player)
 		return { ok = true, packId = pack.id, results = results }

@@ -6,6 +6,7 @@
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local GuiService = game:GetService("GuiService")
+local UserInputService = game:GetService("UserInputService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = Shared:WaitForChild("Config")
@@ -244,8 +245,8 @@ function RecruitMenu.mount(playerGui: PlayerGui): Screen
 	local headerSlant = C.slant(headerHolder, Vector2.new(470, 66), color.night, 0.05)
 	headerSlant.frame.Position = UDim2.fromOffset(0, 0)
 	box(headerHolder, 0, 0, 92, 66, color.orange)
-	-- Étoile = sprite `star.png` (Montserrat n'a pas le glyphe « ★ »).
-	local headerStarId = UIImages.get("sprite_star")
+	-- Étoile = icône de la Notoriété (tuile magenta), repli sur l'étoile générique.
+	local headerStarId = UIImages.get("currency_notoriety") or UIImages.get("sprite_star")
 	if headerStarId then
 		local star = Instance.new("ImageLabel")
 		star.Name = "Star"
@@ -387,7 +388,7 @@ function RecruitMenu.mount(playerGui: PlayerGui): Screen
 		local costStar = Instance.new("ImageLabel")
 		costStar.Name = "Star"
 		costStar.BackgroundTransparency = 1
-		costStar.Image = UIImages.get("sprite_star") or ""
+		costStar.Image = UIImages.get("currency_notoriety") or UIImages.get("sprite_star") or ""
 		costStar.ImageColor3 = color.night
 		costStar.ScaleType = Enum.ScaleType.Fit
 		costStar.Size = UDim2.fromOffset(15, 15)
@@ -472,7 +473,9 @@ function RecruitMenu.mount(playerGui: PlayerGui): Screen
 	robuxHit.ZIndex = 7
 	robuxHit.Parent = primaryLayer
 
-	-- Boutons secondaires avec pastille de touche (icône sur écran tactile sans clavier).
+	-- Pastilles de touche : uniquement sur tactile (icône) ou sur console (manette seule, sans clavier).
+	-- Studio/PC signale souvent une manette « activée » : avec un clavier présent, on n'affiche rien.
+	local showChip = L.touchOnly or (UserInputService.GamepadEnabled and not UserInputService.KeyboardEnabled)
 	local chipLabels: { [TextLabel]: string } = {}
 	local function secondary(x: number, y: number, w: number, key: string, text: string): TextButton
 		-- Contour clair 1,5 px (transparence 0,6), penché : un slant blanc un peu plus grand sous le bouton.
@@ -482,12 +485,27 @@ function RecruitMenu.mount(playerGui: PlayerGui): Screen
 		local slant = C.slant(secondaryLayer, Vector2.new(w, 41), color.abyss, 0.15)
 		slant.frame.Position = UDim2.fromOffset(x, y)
 		slant.frame.ZIndex = 2
-		local chip = box(slant.frame, 14, 10, 20, 20, color.white)
-		C.corner(chip, 10)
-		local chipLabel =
-			label(chip, key, font.title, 12, color.night, 0, 0, 20, 20, Enum.TextXAlignment.Center)
-		chipLabels[chipLabel] = key
-		label(slant.frame, upper(text), font.title, 15, color.white, 44, 0, w - 52, 41)
+		if showChip then
+			local chip = box(slant.frame, 14, 10, 20, 20, color.white)
+			C.corner(chip, 10)
+			local chipLabel =
+				label(chip, key, font.title, 12, color.night, 0, 0, 20, 20, Enum.TextXAlignment.Center)
+			chipLabels[chipLabel] = key
+			label(slant.frame, upper(text), font.title, 15, color.white, 44, 0, w - 52, 41)
+		else
+			label(
+				slant.frame,
+				upper(text),
+				font.title,
+				15,
+				color.white,
+				0,
+				0,
+				w,
+				41,
+				Enum.TextXAlignment.Center
+			)
+		end
 		local button = Instance.new("TextButton")
 		button.Text = ""
 		button.AutoButtonColor = false

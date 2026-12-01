@@ -128,6 +128,34 @@ local function buildRing(folder: Folder, station: Hub.Station, frame: CFrame)
 	pad.Parent = folder
 end
 
+-- ART-005 (audit Claude Desktop) : plus de néons décoratifs à plat sur la place. Les lignes/veines du sol
+-- passent en SmoothPlastic, couleur mélangée à 35 % au sable ; les anneaux et panneaux holographiques des pôles
+-- restent émissifs, ~30 % moins lumineux.
+local PLAZA_SAND = Color3.fromRGB(201, 177, 138)
+local function dressPlaza()
+	local map = workspace:FindFirstChild("Tilleuls")
+	local hubMap = map and map:FindFirstChild("Hub")
+	if not hubMap then
+		return
+	end
+	-- Sable de la place (référence : renders/hub/Cam_HubTop.png) : la place circulaire est beige, pas grise.
+	local plaza = hubMap:FindFirstChild("Hub_Plaza")
+	if plaza and plaza:IsA("BasePart") then
+		plaza.Color = PLAZA_SAND
+		plaza.Material = Enum.Material.SmoothPlastic
+	end
+	for _, part in hubMap:GetDescendants() do
+		if part:IsA("BasePart") and part.Material == Enum.Material.Neon then
+			if part.Size.Y < 0.5 and part.Position.Y <= 56 then
+				part.Material = Enum.Material.SmoothPlastic
+				part.Color = part.Color:Lerp(PLAZA_SAND, 0.35)
+			else
+				part.Color = part.Color:Lerp(Color3.new(0, 0, 0), 0.3)
+			end
+		end
+	end
+end
+
 local function buildHub()
 	local frame = Hub.frame()
 	if not frame then
@@ -276,6 +304,7 @@ local function fieldDestination(player: Player): CFrame?
 end
 
 function HubService.start()
+	dressPlaza()
 	buildHub()
 	placeReturnBus(AcademyMap.MAP_NAME, AcademyMap.busTravelCFrame())
 	placeReturnBus(StadiumMap.MAP_NAME, StadiumMap.busTravelCFrame())

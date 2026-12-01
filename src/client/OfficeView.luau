@@ -1,10 +1,15 @@
 --!strict
 -- Vue selon le lieu du joueur (attribut « Location » posé par le serveur) :
--- • bureau : caméra fixe face au coach assis, déplacements et saut coupés ;
+-- • bureau (dans le collège des Tilleuls) : caméra fixe face au coach assis, déplacements et saut coupés, aile du collège
+--   et bureaux des autres joueurs masqués localement ;
 -- • terrain, Académie : caméra et commandes normales de Roblox (le joueur marche).
 
 local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+
+local OfficePlacement =
+	require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Office"):WaitForChild("OfficePlacement"))
 
 local player = Players.LocalPlayer
 
@@ -65,8 +70,91 @@ local function applyLocation()
 	end
 end
 
+-- ─── Bureau dans le collège (ART-005 § 5) : masquage local ─────────────────────────────────────────
+-- Tous les bureaux sont au même endroit de l'aile ouest des Tilleuls. Au bureau, le client masque l'aile et la
+-- passerelle (elles boucheraient la baie), les bureaux des autres joueurs et les autres coachs assis ; il rétablit
+-- tout en sortant. LocalTransparencyModifier ne touche que ce client.
+
+local hidden: { [BasePart]: boolean } = {}
+local schoolParts: { BasePart }? = nil
+
+local function hidePart(part: BasePart)
+	hidden[part] = true
+	part.LocalTransparencyModifier = 1
+end
+
+local function hideModel(model: Instance)
+	for _, d in model:GetDescendants() do
+		if d:IsA("BasePart") then
+			hidePart(d)
+		end
+	end
+end
+
+local function restoreAll()
+	for part in hidden do
+		if part.Parent then
+			part.LocalTransparencyModifier = 0
+		end
+	end
+	table.clear(hidden)
+end
+
+-- Pièces du collège à cacher (recherchées une fois : la carte est grande).
+local function collectSchoolParts(): { BasePart }
+	if schoolParts then
+		return schoolParts
+	end
+	local list: { BasePart } = {}
+	local map = workspace:FindFirstChild(OfficePlacement.MAP_NAME)
+	if map then
+		local names: { [string]: boolean } = {}
+		for _, name in OfficePlacement.HIDE_INSIDE do
+			names[name] = true
+		end
+		for _, d in map:GetDescendants() do
+			if names[d.Name] then
+				if d:IsA("BasePart") then
+					table.insert(list, d)
+				end
+				for _, p in d:GetDescendants() do
+					if p:IsA("BasePart") then
+						table.insert(list, p)
+					end
+				end
+			end
+		end
+		schoolParts = list
+	end
+	return list
+end
+
+local function refreshHidden(myOffice: Model?)
+	if not inOffice() then
+		restoreAll()
+		return
+	end
+	for _, part in collectSchoolParts() do
+		hidePart(part)
+	end
+	local offices = workspace:FindFirstChild("Offices")
+	if offices then
+		for _, other in offices:GetChildren() do
+			if other ~= myOffice then
+				hideModel(other)
+			end
+		end
+	end
+	for _, other in Players:GetPlayers() do
+		if other ~= player and other:GetAttribute("Location") == "Office" and other.Character then
+			hideModel(other.Character)
+		end
+	end
+end
+
 function OfficeView.start()
 	local camera = workspace.CurrentCamera
+	local lastRefresh = 0
 
 	local office: Model? = nil
 	local function findOffice(): Model?
@@ -105,6 +193,12 @@ function OfficeView.start()
 				return
 			end
 		end
+		-- Masquage local, rafraîchi chaque seconde (joueurs qui arrivent, personnages qui réapparaissent).
+		local now = os.clock()
+		if now - lastRefresh > 1 then
+			lastRefresh = now
+			refreshHidden(office)
+		end
 		local target = office:GetAttribute("CameraCFrame")
 		if typeof(target) ~= "CFrame" then
 			return
@@ -128,7 +222,13 @@ function OfficeView.start()
 		end
 	end)
 
-	player:GetAttributeChangedSignal("Location"):Connect(applyLocation)
+	player:GetAttributeChangedSignal("Location"):Connect(function()
+		applyLocation()
+		lastRefresh = 0
+		if not inOffice() then
+			restoreAll() -- sortie du bureau : le collège redevient visible tout de suite
+		end
+	end)
 	player.CharacterAdded:Connect(function(character)
 		character:WaitForChild("Humanoid", 10)
 		applyLocation()

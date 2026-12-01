@@ -1,6 +1,6 @@
 --!strict
--- Hub : chaque joueur a son propre bureau de coach (loin des autres), son avatar y est assis.
--- Le bureau reste chargé en permanence pour son propriétaire (streaming), la caméra est gérée côté client.
+-- Hub : chaque joueur a son bureau de coach, dans le collège des Tilleuls (aile ouest, 2e étage, ART-005 § 5) ;
+-- tous les bureaux sont au même endroit et chaque client ne voit que le sien. Avatar assis, caméra gérée côté client.
 
 local Lighting = game:GetService("Lighting")
 local Players = game:GetService("Players")
@@ -9,8 +9,11 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Config = ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config")
 local Schools = require(Config:WaitForChild("Schools"))
 local Surnames = require(Config:WaitForChild("Surnames"))
+local ClubName = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ClubName"))
 
 local OfficeBuilder = require(script.Parent.Parent.Office.OfficeBuilder)
+local OfficePlacement =
+	require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Office"):WaitForChild("OfficePlacement"))
 local PlayerData = require(script.Parent.PlayerData)
 
 local SLOT_SPACING = 600
@@ -18,6 +21,13 @@ local OFFICE_HEIGHT = 300
 -- Bureaux loin de la carte du campus (≈ 5 000 studs de large une fois à l'échelle Roblox).
 local OFFICE_DISTANCE = 12000
 
+-- Un seul dossier « Offices » : le client le cherche par son nom. On supprime les doublons laissés dans la place
+-- (sinon le client peut tomber sur un dossier vide et rester bloqué sur l'écran de chargement).
+for _, stray in workspace:GetChildren() do
+	if stray.Name == "Offices" then
+		stray:Destroy()
+	end
+end
 local folder = Instance.new("Folder")
 folder.Name = "Offices"
 folder.Parent = workspace
@@ -71,10 +81,16 @@ function OfficeService.refresh(player: Player)
 	if not office or not data then
 		return
 	end
-	local surname = Surnames.get(data.surnameId)
-	office.nameplate.Text = string.upper(
-		("COACH %s %s"):format(data.firstName or "", if surname then surname.displayName else "")
-	)
+	local club = data.clubName
+	if type(club) == "string" and club ~= "" then
+		-- ONBOARD-001 : la plaque du bureau affiche le nom du club s'il a été choisi.
+		office.nameplate.Text = ClubName.upper(club)
+	else
+		local surname = Surnames.get(data.surnameId)
+		office.nameplate.Text = string.upper(
+			("COACH %s %s"):format(data.firstName or "", if surname then surname.displayName else "")
+		)
+	end
 	local school = Schools.get(data.schoolId)
 	if school then
 		office.pennant.Color = school.palette.primary
@@ -83,7 +99,7 @@ function OfficeService.refresh(player: Player)
 			neon.Color = school.palette.primary
 		end
 		office.clubLabel.Text = string.upper(school.clubName)
-		office.clubLabel.TextColor3 = school.palette.secondary
+		office.clubLabel.TextColor3 = Color3.new(1, 1, 1) -- blanc : s'accorde au décor chaud du bureau v2
 	end
 end
 
@@ -115,10 +131,18 @@ function OfficeService.start()
 		map.ModelStreamingMode = Enum.ModelStreamingMode.Persistent
 	end
 
+	-- Bureau DANS le collège des Tilleuls (aile ouest, 2e étage ; ART-005 § 5) : tous les bureaux au même endroit,
+	-- chaque client ne voit que le sien (OfficeView masque les autres bureaux et les autres coachs assis).
+	-- Repli si la carte ou ses repères manquent : bureaux alignés loin de la carte.
+	local schoolOrigin = OfficePlacement.origin(map)
+	if not schoolOrigin then
+		warn("[OfficeService] repères des Tilleuls introuvables : bureaux hors du collège (repli)")
+	end
+
 	local function onPlayerAdded(player: Player)
 		local slot = freeSlot()
 		slotOf[player] = slot
-		local origin = CFrame.new(slot * SLOT_SPACING, OFFICE_HEIGHT, OFFICE_DISTANCE)
+		local origin = schoolOrigin or CFrame.new(slot * SLOT_SPACING, OFFICE_HEIGHT, OFFICE_DISTANCE)
 		local office = OfficeBuilder.build(origin, tostring(player.UserId))
 		office.model.ModelStreamingMode = Enum.ModelStreamingMode.PersistentPerPlayer
 		office.model.Parent = folder

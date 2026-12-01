@@ -58,7 +58,7 @@ QuickMatch.TUTORIAL_STRENGTH = 0.55
 
 -- Match d'entraînement (station « Entraînement ») : adversaire plus faible, XP complète,
 -- peu de Prestige et pas de Notoriété (la réputation se gagne en vrai match).
-export type Mode = "official" | "training"
+export type Mode = "official" | "training" | "story"
 QuickMatch.TRAINING = {
 	opponent = "Équipe B du club",
 	strength = 0.75,

@@ -119,6 +119,32 @@ local function buildCrowd(map: Model, frame: StadiumMap.Frame)
 	folder.Parent = map
 end
 
+-- ART-005 (audit Claude Desktop) : plus d'émission décorative.
+-- · panneaux publicitaires du bord du terrain en SmoothPlastic mat (couleurs de la texture du render) ;
+-- · liseré cyan des tribunes et cadre cyan de la porte du tunnel en SmoothPlastic gris métal (90, 96, 110).
+local STADIUM_METAL = Color3.fromRGB(90, 96, 110)
+local function dressMap(map: Model)
+	for _, part in map:GetDescendants() do
+		if part:IsA("BasePart") then
+			if part.Name == "LED_Boards" then
+				part.Material = Enum.Material.SmoothPlastic
+				part.Reflectance = 0
+			elseif
+				part.Material == Enum.Material.Neon
+				and (
+					string.find(part.Name, "^Stand_Up_")
+					or part.Name == "Concourse__Neon"
+					or part.Name == "Tunnel_Benches__Neon"
+				)
+			then
+				part.Material = Enum.Material.SmoothPlastic
+				part.Color = STADIUM_METAL
+				part.Reflectance = 0
+			end
+		end
+	end
+end
+
 function StadiumService.start()
 	local map = StadiumMap.find()
 	if not map then
@@ -137,6 +163,7 @@ function StadiumService.start()
 			old:Destroy()
 		end
 	end
+	dressMap(map)
 	buildFloods(map, frame)
 	buildCrowd(map, frame)
 end

@@ -23,11 +23,11 @@ StadiumMap.WAVE_PERIOD = 20 -- s : la ola fait le tour du stade
 StadiumMap.WAVE_HEIGHT = 0.9 -- studs
 StadiumMap.JUMP_HEIGHT = 0.3 -- studs
 
--- Ambiance fin de journée, projecteurs allumés (couleurs neutres).
+-- ART-005 : crépuscule, projecteurs comme source principale (ciel plus bas, ambiance bleutée).
 StadiumMap.LIGHTING = {
-	ClockTime = 17.6,
-	Brightness = 2.4,
-	Ambient = Color3.fromRGB(70, 72, 90),
+	ClockTime = 19.6,
+	Brightness = 2.0,
+	Ambient = Color3.fromRGB(70, 80, 110),
 	OutdoorAmbient = Color3.fromRGB(110, 115, 135),
 	EnvironmentDiffuseScale = 0.6,
 	EnvironmentSpecularScale = 0.6,
