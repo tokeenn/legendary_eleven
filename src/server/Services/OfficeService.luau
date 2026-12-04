@@ -81,16 +81,12 @@ function OfficeService.refresh(player: Player)
 	if not office or not data then
 		return
 	end
-	local club = data.clubName
-	if type(club) == "string" and club ~= "" then
-		-- ONBOARD-001 : la plaque du bureau affiche le nom du club s'il a été choisi.
-		office.nameplate.Text = ClubName.upper(club)
-	else
-		local surname = Surnames.get(data.surnameId)
-		office.nameplate.Text = string.upper(
-			("COACH %s %s"):format(data.firstName or "", if surname then surname.displayName else "")
-		)
-	end
+	-- La plaque devant le bureau porte le nom du coach (créateur, 2026-12-02) ; le nom du club est sur l'écran du mur.
+	local surname = Surnames.get(data.surnameId)
+	office.nameplate.Text = string.upper(
+		("COACH %s %s"):format(data.firstName or "", if surname then surname.displayName else "")
+	)
+	office.nameplate.TextScaled = true -- retrouvé à false en Play (2026-12-02) : texte de 8 px illisible
 	local school = Schools.get(data.schoolId)
 	if school then
 		office.pennant.Color = school.palette.primary
@@ -98,7 +94,10 @@ function OfficeService.refresh(player: Player)
 		for _, neon in office.schoolNeons do
 			neon.Color = school.palette.primary
 		end
-		office.clubLabel.Text = string.upper(school.clubName)
+		local club = data.clubName
+		office.clubLabel.Text = if type(club) == "string" and club ~= ""
+			then ClubName.upper(club) -- ONBOARD-001 : nom choisi par le coach
+			else string.upper(school.clubName)
 		office.clubLabel.TextColor3 = Color3.new(1, 1, 1) -- blanc : s'accorde au décor chaud du bureau v2
 	end
 end

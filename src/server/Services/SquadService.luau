@@ -126,6 +126,25 @@ function SquadService.start()
 		return { ok = true }
 	end
 
+	-- Caméra du match (MATCH-004) : production / tactical / free, mémorisée dans le profil.
+	Remotes.SetMatchCamera.OnServerInvoke = function(player: Player, mode: unknown)
+		if mode ~= "production" and mode ~= "tactical" and mode ~= "free" then
+			return { ok = false, error = "invalid" }
+		end
+		local now = os.clock()
+		if now - (lastAt[player] or 0) < COOLDOWN then
+			return { ok = false, error = "cooldown" }
+		end
+		lastAt[player] = now
+		local data = PlayerData.get(player)
+		if not data then
+			return { ok = false, error = "not_loaded" }
+		end
+		data.matchCamera = mode
+		CoachService.push(player)
+		return { ok = true }
+	end
+
 	Players.PlayerRemoving:Connect(function(player)
 		lastAt[player] = nil
 	end)

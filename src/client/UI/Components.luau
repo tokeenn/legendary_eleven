@@ -31,6 +31,73 @@ function C.stroke(parent: GuiObject, strokeColor: Color3?, thickness: number?): 
 	return s
 end
 
+export type IconOptions = {
+	name: string?,
+	order: number?,
+	position: UDim2?,
+	anchor: Vector2?,
+	disabled: boolean?,
+	badge: boolean?,
+	badgeCyan: boolean?,
+	transparency: number?,
+}
+
+-- Icône UI v2 (guide `docs/design/INTEGRATION_ICONES.md`) : taille en px de référence, carrée, jamais
+-- déformée, plancher téléphone 20 px réels (l'échelle du Layout la plus proche est prise en compte).
+function C.icon(parent: Instance, key: string, size: number, opts: IconOptions?): ImageLabel
+	local options = opts or {}
+	local scale = 1
+	local ancestor: Instance? = parent
+	while ancestor do
+		local uiScale = ancestor:FindFirstChildWhichIsA("UIScale") :: UIScale?
+		if uiScale then
+			scale = uiScale.Scale
+			break
+		end
+		ancestor = ancestor.Parent
+	end
+	local actual = math.max(size, 20 / math.max(scale, 0.01))
+	local image = Instance.new("ImageLabel")
+	image.Name = options.name or "Icon"
+	image.BackgroundTransparency = 1
+	image.BorderSizePixel = 0
+	image.Size = UDim2.fromOffset(actual, actual)
+	image.ScaleType = Enum.ScaleType.Fit
+	image.Image = UIImages.get(key) or ""
+	image.ImageColor3 = Color3.new(1, 1, 1)
+	image.ImageTransparency = if options.disabled
+		then 0.5
+		elseif options.transparency then options.transparency
+		else 0
+	image.LayoutOrder = options.order or 0
+	if options.position then
+		image.Position = options.position
+	end
+	if options.anchor then
+		image.AnchorPoint = options.anchor
+	end
+	image.Parent = parent
+	if options.disabled then
+		local lock = Instance.new("ImageLabel")
+		lock.Name = "Lock"
+		lock.BackgroundTransparency = 1
+		lock.Size = UDim2.fromOffset(16, 16)
+		lock.Position = UDim2.new(1, -16, 1, -16)
+		lock.Image = UIImages.get("ui_cadenas") or ""
+		lock.Parent = image
+	end
+	if options.badge then
+		local dot = Instance.new("ImageLabel")
+		dot.Name = "Badge"
+		dot.BackgroundTransparency = 1
+		dot.Size = UDim2.fromOffset(12, 12)
+		dot.Position = UDim2.new(1, -12, 0, 0)
+		dot.Image = UIImages.get(if options.badgeCyan then "notif_dot_cyan" else "notif_dot") or ""
+		dot.Parent = image
+	end
+	return image
+end
+
 function C.padding(parent: Instance, x: number, y: number?)
 	local p = Instance.new("UIPadding")
 	p.PaddingLeft = UDim.new(0, x)
@@ -58,6 +125,31 @@ export type TextProps = {
 	order: number?,
 	parent: Instance?,
 }
+
+-- Texte qui tient dans sa zone : part de `maxSize` et réduit jusqu'à ce qu'il tienne (puis troncature « … »).
+-- Remplace TextScaled, qui tombe à 4–6 px sous un UIScale (constaté en jeu, menu v2 et Recrutement v2).
+function C.fit(label: TextLabel, maxSize: number, minSize: number?)
+	local floor = minSize or 8
+	label.TextScaled = false
+	label.TextWrapped = false
+	label.TextTruncate = Enum.TextTruncate.AtEnd
+	local function refit()
+		if label.AbsoluteSize.X <= 0 then
+			return
+		end
+		local size = maxSize
+		label.TextSize = size
+		while not label.TextFits and size > floor do
+			size -= 1
+			label.TextSize = size
+		end
+	end
+	label:GetPropertyChangedSignal("Text"):Connect(refit)
+	label:GetPropertyChangedSignal("AbsoluteSize"):Connect(refit)
+	label:GetPropertyChangedSignal("FontFace"):Connect(refit)
+	label.TextSize = maxSize
+	task.defer(refit)
+end
 
 function C.text(props: TextProps): TextLabel
 	local l = Instance.new("TextLabel")
@@ -314,9 +406,22 @@ function C.rarityRow(
 		BackgroundColor3 = glow,
 		ZIndex = 2,
 	})
+	-- Gemme de rareté v2 (24 px) dans le bloc, devant les étoiles.
+	local gemId = UIImages.get("rarity_" .. string.lower(rarity))
+	if gemId then
+		local gem = Instance.new("ImageLabel")
+		gem.Name = "Gem"
+		gem.BackgroundTransparency = 1
+		gem.Position = UDim2.fromOffset(4, 7)
+		gem.Size = UDim2.fromOffset(24, 24)
+		gem.ScaleType = Enum.ScaleType.Fit
+		gem.Image = gemId
+		gem.ZIndex = 3
+		gem.Parent = row
+	end
 	local stars = C.stars(row, Theme.RARITY_STARS[rarity], color.night, 14, 1)
 	stars.AnchorPoint = Vector2.new(0, 0.5)
-	stars.Position = UDim2.fromOffset(20, 19)
+	stars.Position = UDim2.fromOffset(if gemId then 32 else 20, 19)
 	stars.ZIndex = 3
 	local nameShadow = C.text({
 		text = labelText,
@@ -823,12 +928,24 @@ function C.closeButton(parent: Instance, _onDark: boolean?): TextButton
 	-- Arène : carré rouge, croix blanche (onDark conservé pour compatibilité).
 	b.BackgroundColor3 = color.red
 	b.BackgroundTransparency = 0
-	b.Text = "×" -- « × » (U+00D7) existe dans Montserrat ; « ✕ » n'a pas de glyphe et s'affichait en carré.
+	-- Icône v2 (24 px) dans la zone tactile 44 px ; texte « × » en repli si l'asset n'est pas encore là.
+	local closeIcon = UIImages.get("ui_fermer")
+	b.Text = if closeIcon then "" else "×"
 	b.FontFace = font.title
 	b.TextSize = 20
 	b.TextColor3 = color.white
 	b.AutoButtonColor = false
 	b.Parent = parent
+	if closeIcon then
+		local icon = Instance.new("ImageLabel")
+		icon.Name = "Icon"
+		icon.BackgroundTransparency = 1
+		icon.AnchorPoint = Vector2.new(0.5, 0.5)
+		icon.Position = UDim2.fromScale(0.5, 0.5)
+		icon.Size = UDim2.fromOffset(24, 24)
+		icon.Image = closeIcon
+		icon.Parent = b
+	end
 	C.corner(b, Theme.CORNER_SMALL)
 	C.stroke(b, color.white, 1.5).Transparency = 0.25
 	local scale = Instance.new("UIScale")
@@ -988,7 +1105,10 @@ function C.pressButton(
 	local starIcon = Instance.new("ImageLabel")
 	starIcon.Name = "Star"
 	starIcon.BackgroundTransparency = 1
-	starIcon.Image = UIImages.get("currency_notoriety") or UIImages.get("sprite_star") or ""
+	starIcon.Image = UIImages.get("cur_notoriete")
+		or UIImages.get("currency_notoriety")
+		or UIImages.get("sprite_star")
+		or ""
 	starIcon.ImageColor3 = color.night
 	starIcon.ScaleType = Enum.ScaleType.Fit
 	starIcon.Size = UDim2.fromOffset(15, 15)
@@ -1219,7 +1339,7 @@ export type Currency = {
 
 -- Taille des capsules de monnaie : calée sur les maquettes Arene_* (deux capsules côte à côte à partir de x 1037).
 local CURRENCY_W, CURRENCY_H = 112, 34
-local CURRENCY_ICON = 36
+local CURRENCY_ICON = 24 -- guide v2 : 24 px dans la capsule
 
 -- Séparateur de milliers (espace simple : l'espace fine n'est pas garantie dans la police embarquée).
 function C.thousands(n: number): string
@@ -1257,8 +1377,9 @@ function C.currency(parent: Instance, kind: string, order: number?): Currency
 	local bar = C.slant(capsule, Vector2.new(CURRENCY_W - skew, CURRENCY_H), color.night, 0.08)
 	bar.frame.ZIndex = 1
 
-	-- Icône + ombre légère, qui débordent à gauche (−14, −4).
-	local iconId = UIImages.get("currency_" .. resolved) or ""
+	-- Icône + ombre légère, qui débordent à gauche (−14, −4). Clé v2 (cur_*) avec repli sur les anciennes.
+	local iconKey = if resolved == "notoriety" then "cur_notoriete" else "cur_prestige"
+	local iconId = UIImages.get(iconKey) or UIImages.get("currency_" .. resolved) or ""
 	local shadow = Instance.new("ImageLabel")
 	shadow.Name = "IconShadow"
 	shadow.BackgroundTransparency = 1
@@ -1312,6 +1433,21 @@ function C.currency(parent: Instance, kind: string, order: number?): Currency
 	plusLabel.TextXAlignment = Enum.TextXAlignment.Center
 	plusLabel.TextYAlignment = Enum.TextYAlignment.Center
 	plusLabel.ZIndex = 7
+	-- Icône « + » v2 (16 px) ; repli sur le texte « + ».
+	local plusIcon = UIImages.get("ui_plus")
+	if plusIcon then
+		local plusIconLabel = Instance.new("ImageLabel")
+		plusIconLabel.Name = "PlusIcon"
+		plusIconLabel.BackgroundTransparency = 1
+		plusIconLabel.AnchorPoint = Vector2.new(0.5, 0.5)
+		plusIconLabel.Position = UDim2.fromScale(0.5, 0.5)
+		plusIconLabel.Size = UDim2.fromOffset(16, 16)
+		plusIconLabel.ScaleType = Enum.ScaleType.Fit
+		plusIconLabel.Image = plusIcon
+		plusIconLabel.ZIndex = 8
+		plusIconLabel.Parent = plus
+		plusLabel.Visible = false
+	end
 
 	-- Survol : la capsule s'éclaire de 6 %.
 	local hoverColor = color.night:Lerp(color.white, 0.06)

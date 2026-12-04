@@ -36,7 +36,17 @@ end
 
 local function inOffice(): boolean
 	local location = player:GetAttribute("Location")
-	return location ~= "Field" and location ~= "Academy" and location ~= "Stadium"
+	-- Match 3D lancé depuis le bureau : la caméra du match a la main (sinon les deux caméras se battaient).
+	if player:GetAttribute("Match3DActive") == true then
+		return false
+	end
+	-- Seul le bureau garde la caméra fixe. (« College » manquait : envoyé au terrain du collège, on restait filmé
+	-- dans le bureau — créateur, 2026-12-03 : « pas d'accès au terrain du collège ».)
+	return location ~= "Field"
+		and location ~= "College"
+		and location ~= "Academy"
+		and location ~= "Stadium"
+		and location ~= "Nova"
 end
 
 local function applyCharacterRules(character: Model?)

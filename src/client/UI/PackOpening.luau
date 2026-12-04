@@ -1,11 +1,12 @@
 --!strict
--- Révélation d'un tirage de recrutement (charte Arène).
+-- Révélation d'un tirage de recrutement — HUD v2 (assets/blender/PROMPT_UI_Gestion_v3.md § 9.2–9.3,
+-- aperçus ui/renders/HUD_v2_Revelation_x1.png et HUD_v2_Recap_x5.png ; cotes en 1920 × 1080, via HudV2).
 -- Renvoie true si le joueur a demandé « RECRUTER ×5 » depuis le récapitulatif (l'appelant relance le tirage).
--- Plus de dossier scellé, de sceau, d'indices 2D PAYS/POSTE/CLUB ni de carte qui se retourne : les indices sont
--- joués en 3D par RecruitCinematic. Ici, seul un bandeau de recrue (nom, poste, étoiles) et le récapitulatif.
--- ×1 : cinématique 3D puis bandeau. ×5 : défilé (RecruitParade) puis récapitulatif.
-local GuiService = game:GetService("GuiService")
+-- ×1 : cinématique 3D (RecruitCinematic) puis bandeau de la recrue, « touche pour continuer ».
+-- ×5 : défilé (RecruitParade) puis récapitulatif des 5 cartes.
+
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local TweenService = game:GetService("TweenService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = Shared:WaitForChild("Config")
@@ -16,15 +17,16 @@ local UIImages = require(Config:WaitForChild("UIImages"))
 local Recruitment = require(Shared:WaitForChild("Recruitment"))
 
 local Theme = require(script.Parent.Theme)
-local C = require(script.Parent.Components)
-local Layout = require(script.Parent.Layout)
+local HudV2 = require(script.Parent.HudV2)
 
 local color = Theme.Color
 local font = Theme.Font
+local image, zone = HudV2.image, HudV2.zone
+local INK, DIM, GOLD = HudV2.INK, HudV2.DIM, HudV2.GOLD
 
 export type Result = { playerId: string, rarity: Rarities.Rarity, isNew: boolean?, level: number? }
 -- packId : fond et bouton « RECRUTER ×5 » du récapitulatif ; canAgain = false le grise (solde insuffisant).
-export type Options = { packId: string?, canAgain: boolean? }
+export type Options = { packId: string?, canAgain: boolean?, profile: any? }
 -- Cinématique 3D facultative : renvoie (passée, terminer).
 export type Cinematic = (playerGui: PlayerGui, playerId: string) -> (boolean, () -> ())
 -- Défilé ×5 facultatif : joue la séquence puis renvoie terminer().
@@ -32,18 +34,57 @@ export type Parade = (playerGui: PlayerGui, results: { Result }) -> () -> ()
 
 local PackOpening = {}
 
+local ROLE_CODE = { GK = "GB", DF = "DÉF", MF = "MIL", FW = "ATT" }
+-- Teinte des pastilles de poste (slices.json, chip_position).
+local ROLE_TINT = {
+	GK = Color3.fromHex("F5B82E"),
+	DF = Color3.fromHex("2F7BFF"),
+	MF = Color3.fromHex("3FD6A8"),
+	FW = Color3.fromHex("F0453A"),
+}
+local HIGH_RARITY = { Legendary = true, Mythic = true, Secret = true }
+
 local function rank(rarity: Rarities.Rarity): number
 	return table.find(Rarities.ORDER, rarity) :: number
 end
 
-local function frame(parent: Instance, props: { [string]: any }): Frame
-	local f = Instance.new("Frame")
-	f.BorderSizePixel = 0
-	for key, value in props do
-		(f :: any)[key] = value
+local function upper(text: string): string
+	local mapped = text:gsub("é", "É")
+		:gsub("è", "È")
+		:gsub("ê", "Ê")
+		:gsub("à", "À")
+		:gsub("ç", "Ç")
+		:gsub("ô", "Ô")
+	return string.upper(mapped)
+end
+
+local function tween(instance: Instance, seconds: number, goals: { [string]: any }, style: Enum.EasingStyle?)
+	if Theme.reducedMotion then
+		for key, value in goals do
+			(instance :: any)[key] = value
+		end
+		return
 	end
-	f.Parent = parent
-	return f
+	TweenService
+		:Create(
+			instance,
+			TweenInfo.new(seconds, style or Enum.EasingStyle.Back, Enum.EasingDirection.Out),
+			goals
+		)
+		:Play()
+end
+
+local function newBadge(parent: Instance, x: number, y: number, z: number): ImageLabel
+	local badge = image(parent, "ges_new_badge", x, y, 142, 45, z)
+	zone(badge, "NOUVEAU", 10, 6, 122, 32, 14, font.title, color.white, Enum.TextXAlignment.Center, z + 1)
+	local scale = Instance.new("UIScale")
+	scale.Parent = badge
+	task.delay(0.35, function()
+		tween(scale, 0.12, { Scale = 1.3 }, Enum.EasingStyle.Quad)
+		task.wait(0.12)
+		tween(scale, 0.25, { Scale = 1 })
+	end)
+	return badge
 end
 
 function PackOpening.play(
@@ -58,166 +99,175 @@ function PackOpening.play(
 	table.sort(sorted, function(a, b)
 		return rank(a.rarity) < rank(b.rarity)
 	end)
+	local pack = if options.packId then RecruitPacks.BY_ID[options.packId] else nil
 
 	local gui = Instance.new("ScreenGui")
 	gui.Name = "PackOpening"
-	gui.DisplayOrder = 20
+	-- Au-dessus de la cinématique (45) et du défilé (44) : le bandeau ne passe plus sous les bandes cinéma.
+	gui.DisplayOrder = 50
 	gui.IgnoreGuiInset = true
 	gui.ResetOnSpawn = false
 	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 	gui.Parent = playerGui
 
-	local backdrop = frame(gui, {
-		Size = UDim2.fromScale(1, 1),
-		BackgroundColor3 = color.abyss,
-		BackgroundTransparency = 1,
-		Active = true,
-	})
+	local backdrop = Instance.new("Frame")
+	backdrop.Name = "Backdrop"
+	backdrop.BorderSizePixel = 0
+	backdrop.Size = UDim2.fromScale(1, 1)
+	backdrop.BackgroundColor3 = color.abyss
 	backdrop.BackgroundTransparency = 0.08
+	backdrop.Active = true
+	backdrop.ZIndex = 1
+	backdrop.Parent = gui
+	local canvas = HudV2.canvas(gui, 3)
 
-	-- Bandeau Arène d'une recrue (×1, UI-002) : ruban penché à la couleur de rareté (nom, poste, étoiles), pastille de
-	-- niveau orange, boutons CONTINUER (cyan) et RECRUTER À NOUVEAU (jaune). Renvoie true si « à nouveau ».
-	local roleShort = { GK = "GB", DF = "DÉF", MF = "MIL", FW = "ATT" }
-	-- `lifted` : la cinématique est encore affichée (REC-004), ses bandes cinéma mangent le bas de l'écran
-	-- (20 % de la hauteur) ; le bandeau et ses boutons remontent au-dessus de la bande basse.
-	local function announce(result: Result, allowAgain: boolean, lifted: boolean?): boolean
+	-- ─── § 9.2 Bandeau de la recrue (×1) ────────────────────────────────────
+	local function announce(result: Result)
 		local def = PlayerCatalog.get(result.playerId)
 		if not def then
-			return false
+			return
 		end
-		local glow = Theme.rarityGlow(def.rarity)
-		local holder = frame(gui, {
-			Name = "Announce",
-			BackgroundTransparency = 1,
-			AnchorPoint = Vector2.new(0.5, 1),
-			Position = UDim2.new(0.5, 0, 1, -24),
-			Size = UDim2.fromOffset(760, 190),
-			ZIndex = 30,
-		})
-		local holderScale = Instance.new("UIScale")
-		holderScale.Parent = holder
-		local function fit()
-			local area = gui.AbsoluteSize
-			if area.Y > 0 then
-				holderScale.Scale = math.min(math.clamp(area.Y / 720, 0.6, 1.5), area.X * 0.96 / 760)
-				local lift = if lifted then area.Y * 0.2 + 12 else 0
-				holder.Position = UDim2.new(0.5, 0, 1, -24 - lift)
-			end
-		end
-		gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
-		fit()
+		local ink = Theme.rarityInk(def.rarity)
+		local holder = Instance.new("Frame")
+		holder.Name = "Announce"
+		holder.BackgroundTransparency = 1
+		holder.AnchorPoint = Vector2.new(0.5, 1)
+		holder.Position = UDim2.new(0.5, 120, 1, -45)
+		holder.Size = UDim2.fromOffset(1140, 285)
+		holder.ZIndex = 10
+		holder.Parent = canvas
+		local fade = Instance.new("CanvasGroup")
+		fade.Name = "Fade"
+		fade.BackgroundTransparency = 1
+		fade.Size = UDim2.fromScale(1, 1)
+		fade.GroupTransparency = 1
+		fade.ZIndex = 10
+		fade.Parent = holder
 
-		-- Ruban : nuit + dégradé de la rareté, filet de rareté en bas.
-		local ribbon = C.slant(holder, Vector2.new(700, 96), color.night, 0.04)
-		ribbon.frame.Position = UDim2.fromOffset(10, 0)
-		local tint = Instance.new("Frame")
-		tint.BorderSizePixel = 0
-		tint.BackgroundColor3 = glow
-		tint.Size = UDim2.fromScale(1, 1)
-		tint.Parent = ribbon.body
-		local gradient = Instance.new("UIGradient")
-		gradient.Transparency = NumberSequence.new(0.35, 0.95)
-		gradient.Parent = tint
-		local line = frame(holder, {
-			Position = UDim2.fromOffset(10, 93),
-			Size = UDim2.fromOffset(720, 3),
-			BackgroundColor3 = glow,
-			ZIndex = 3,
-		})
-		line.Name = "Filet"
-
-		local levelPill = frame(holder, {
-			Position = UDim2.fromOffset(52, 18),
-			Size = UDim2.fromOffset(62, 60),
-			BackgroundColor3 = color.orange,
-			ZIndex = 4,
-		})
-		local levelValue = C.text({
-			text = tostring(result.level or 1),
-			font = font.title,
-			size = 28,
-			color = color.white,
-			align = Enum.TextXAlignment.Center,
-			parent = levelPill,
-		})
-		levelValue.AutomaticSize = Enum.AutomaticSize.None
-		levelValue.Size = UDim2.new(1, 0, 0, 40)
-		levelValue.ZIndex = 5
-		local levelTag = C.text({
-			text = "NIV.",
-			font = font.ui,
-			size = 12,
-			color = color.white,
-			align = Enum.TextXAlignment.Center,
-			parent = levelPill,
-		})
-		levelTag.AutomaticSize = Enum.AutomaticSize.None
-		levelTag.Position = UDim2.fromOffset(0, 38)
-		levelTag.Size = UDim2.new(1, 0, 0, 16)
-		levelTag.ZIndex = 5
-
-		local name = C.text({
-			text = string.upper(def.displayName),
-			font = font.title,
-			size = 34,
-			color = color.white,
-			parent = holder,
-		})
-		name.AutomaticSize = Enum.AutomaticSize.None
-		name.Position = UDim2.fromOffset(134, 12)
-		name.Size = UDim2.fromOffset(560, 42)
-		name.TextWrapped = false
-		name.TextTruncate = Enum.TextTruncate.AtEnd
-		name.ZIndex = 4
-		local sub = C.text({
-			text = ("%s · %s · %s"):format(
-				roleShort[def.role] or Recruitment.ROLE_NAME[def.role],
-				string.upper(Rarities.INFO[def.rarity].displayName),
-				def.origin
+		image(fade, "ges_reveal_banner", 0, 0, 1140, 285, 11, nil, Rect.new(240, 40, 1020, 245))
+		local accent = image(fade, "ges_reveal_accent", 0, 0, 198, 285, 12, ink)
+		local level = image(fade, "ges_reveal_level", 54, 60, 102, 102, 13)
+		zone(
+			level,
+			tostring(result.level or 1),
+			6,
+			20,
+			90,
+			44,
+			36,
+			font.title,
+			color.white,
+			Enum.TextXAlignment.Center,
+			14
+		)
+		zone(level, "NIV.", 6, 64, 90, 20, 15, font.title, DIM, Enum.TextXAlignment.Center, 14)
+		zone(fade, upper(def.displayName), 216, 30, 820, 66, 54, font.title, color.white, nil, 13)
+		zone(
+			fade,
+			("%s · %s · %s"):format(
+				Recruitment.ROLE_NAME[def.role] or def.role,
+				upper(def.origin),
+				upper(Theme.STYLE_LABEL[def.style] or "")
 			),
-			font = font.ui,
-			size = 14,
-			color = color.dim,
-			parent = holder,
-		})
-		sub.AutomaticSize = Enum.AutomaticSize.None
-		sub.Position = UDim2.fromOffset(136, 56)
-		sub.Size = UDim2.fromOffset(420, 20)
-		sub.TextWrapped = false
-		sub.TextTruncate = Enum.TextTruncate.AtEnd
-		sub.ZIndex = 4
-		local stars = C.stars(holder, Theme.RARITY_STARS[def.rarity], glow, 18, 0)
-		stars.AnchorPoint = Vector2.new(1, 0)
-		stars.Position = UDim2.fromOffset(700, 58)
-		stars.ZIndex = 4
+			218,
+			102,
+			640,
+			34,
+			27,
+			font.body,
+			DIM,
+			nil,
+			13
+		)
+		zone(
+			fade,
+			upper(Theme.RARITY_NAME[def.rarity]),
+			216,
+			206,
+			400,
+			36,
+			22,
+			font.title,
+			Theme.rarityGlow(def.rarity),
+			nil,
+			13
+		)
+		local filled = Theme.RARITY_STARS[def.rarity] or 1
+		local stars: { ImageLabel } = {}
+		for k = 0, 5 do
+			local star = image(
+				fade,
+				if k < filled then "ges_star_on" else "ges_star_off",
+				850 + k * 34,
+				206,
+				42,
+				42,
+				13,
+				if k < filled then GOLD else nil
+			)
+			star.ImageTransparency = 1
+			table.insert(stars, star)
+		end
+		if result.isNew then
+			newBadge(holder, 920, -18, 20)
+		end
+		zone(
+			canvas,
+			"Touche pour continuer",
+			660,
+			1040,
+			600,
+			28,
+			18,
+			font.body,
+			DIM,
+			Enum.TextXAlignment.Center,
+			10
+		).Name =
+			"Hint"
 
-		local continueButton =
-			C.pressButton(holder, Vector2.new(228, 64), color.cyan, color.cyanDeep, "CONTINUER")
-		continueButton.frame.Position = UDim2.fromOffset(if allowAgain then 222 else 460, 114)
-		local againButton =
-			C.pressButton(holder, Vector2.new(236, 64), color.yellow, color.yellowDeep, "RECRUTER À NOUVEAU")
-		againButton.frame.Position = UDim2.fromOffset(474, 114)
-		againButton.frame.Visible = allowAgain
-		C.popIn(holder)
-
-		local done, again = false, false
-		continueButton.button.Activated:Connect(function()
-			done = true
-		end)
-		againButton.button.Activated:Connect(function()
-			if againButton.button.Active then
-				again = true
-				done = true
+		-- Sensation : glisse +120 → 0 et fondu (220 ms, Back Out) ; éclat sur Légendaire+ ; étoiles une à une.
+		tween(holder, 0.22, { Position = UDim2.new(0.5, 0, 1, -45) })
+		tween(fade, 0.22, { GroupTransparency = 0 }, Enum.EasingStyle.Quad)
+		if HIGH_RARITY[def.rarity] then
+			local flash = image(accent, "hub_fx_click_flash", -60, -40, 318, 365, 13, ink)
+			flash.ImageTransparency = 0.1
+			tween(flash, 0.6, { ImageTransparency = 1 }, Enum.EasingStyle.Quad)
+		end
+		task.spawn(function()
+			task.wait(0.22)
+			for _, star in stars do
+				local scale = Instance.new("UIScale")
+				scale.Scale = 1.4
+				scale.Parent = star
+				star.ImageTransparency = 0
+				tween(scale, 0.18, { Scale = 1 })
+				task.wait(if Theme.reducedMotion then 0 else 0.06)
 			end
+		end)
+
+		-- « Touche pour continuer » : tout l'écran est cliquable (après un court délai anti double-clic).
+		local tap = HudV2.hit(canvas, 30)
+		tap.Name = "Continue"
+		tap.Size = UDim2.fromOffset(HudV2.REF_W, HudV2.REF_H)
+		local done = false
+		task.delay(0.4, function()
+			tap.Activated:Connect(function()
+				done = true
+			end)
 		end)
 		while not done do
 			task.wait()
 		end
+		tap:Destroy()
 		holder:Destroy()
-		return again
+		local hint = canvas:FindFirstChild("Hint")
+		if hint then
+			hint:Destroy()
+		end
 	end
 
-	local again = false -- « recruter à nouveau » (bandeau ×1 ou récapitulatif ×5)
+	local again = false
 	-- ×5 : le défilé au stade, puis le récapitulatif.
 	local paraded = false
 	if parade and #sorted > 1 then
@@ -235,8 +285,7 @@ function PackOpening.play(
 	-- Sinon : cinématique 3D pour la meilleure recrue, puis bandeau (repli si la 3D échoue).
 	if not paraded then
 		for index, result in sorted do
-			local def = PlayerCatalog.get(result.playerId)
-			if def then
+			if PlayerCatalog.get(result.playerId) then
 				local finishCinematic: (() -> ())? = nil
 				if cinematic and index == #sorted then
 					gui.Enabled = false
@@ -244,11 +293,10 @@ function PackOpening.play(
 					gui.Enabled = true
 					if ok and finish then
 						finishCinematic = finish
-						backdrop.BackgroundTransparency = 0.6
+						backdrop.BackgroundTransparency = 1
 					end
 				end
-				local canAgainHere = #sorted == 1 and options.packId ~= nil and options.canAgain ~= false
-				again = announce(result, canAgainHere, finishCinematic ~= nil) or again
+				announce(result)
 				if finishCinematic then
 					finishCinematic()
 					backdrop.BackgroundTransparency = 0.08
@@ -257,384 +305,154 @@ function PackOpening.play(
 		end
 	end
 
-	-- Récapitulatif ×5 (spec § 4, règles de rangées § 10).
+	-- ─── § 9.3 Récapitulatif ×5 ─────────────────────────────────────────────
 	if #sorted > 1 then
-		local L = Layout.attach(gui)
-		local pack = if options.packId then RecruitPacks.BY_ID[options.packId] else nil
-		local accent = if pack then Theme.Accent[pack.accent] or color.cyan else color.cyan
-
-		-- Fond plein écran : image du pack (cover) + voile + halo couleur du pack.
-		-- Il vit DANS le ScreenGui du pack (ZIndex 0) : le fond créé par `Layout` dans un ScreenGui séparé
-		-- n'est pas composé sous le pack dans Studio (la couche du pack masque la couche du dessous).
-		L.background.BackgroundTransparency = 1
-		-- Barre Roblox au-dessus de la zone utile : le fond du récap la couvre aussi.
-		local okTopbar, topbar = pcall(function()
-			return GuiService.TopbarInset
-		end)
-		local safeInset = if okTopbar and typeof(topbar) == "Rect" then math.ceil(topbar.Max.Y) else 0
-		local recapBackground = Instance.new("Frame")
-		recapBackground.Name = "RecapBackground"
-		recapBackground.BackgroundColor3 = color.abyss
-		recapBackground.BorderSizePixel = 0
-		recapBackground.Position = UDim2.fromOffset(0, -safeInset)
-		recapBackground.Size = UDim2.new(1, 0, 1, safeInset)
-		recapBackground.ZIndex = 0
-		recapBackground.Parent = gui
-		local imageId = if pack then UIImages.get(pack.image) else nil
-		if imageId then
-			local art = Instance.new("ImageLabel")
-			art.Name = "Art"
-			art.BackgroundTransparency = 1
-			art.Size = UDim2.fromScale(1, 1)
-			art.ScaleType = Enum.ScaleType.Crop
-			art.Image = imageId
-			art.Parent = recapBackground
-		end
-		-- Voile sombre marqué (maquette Arene_Recap5) : le décor derrière les cartes reste très atténué.
-		frame(recapBackground, {
-			Name = "Veil",
-			Size = UDim2.fromScale(1, 1),
-			BackgroundColor3 = Color3.fromHex("03060F"),
-			BackgroundTransparency = 0.2,
-			ZIndex = 2,
-		})
-		-- Halo doux (sprite glow_radial) à la couleur du pack, comme la maquette Arene_Recap5 (pas de cercles durs).
-		local glowId = UIImages.get("sprite_glow")
-		if glowId then
-			local halo = Instance.new("ImageLabel")
-			halo.Name = "Halo"
-			halo.BackgroundTransparency = 1
-			halo.AnchorPoint = Vector2.new(0.5, 0.5)
-			halo.Position = UDim2.fromScale(0.5, 0.53)
-			halo.Size = UDim2.fromScale(1.3, 1.3)
-			halo.Image = glowId
-			halo.ImageColor3 = accent
-			halo.ImageTransparency = 0.35
-			halo.ZIndex = 3
-			local aspect = Instance.new("UIAspectRatioConstraint")
-			aspect.DominantAxis = Enum.DominantAxis.Height
-			aspect.Parent = halo
-			halo.Parent = recapBackground
-		end
+		local accentColor = if pack then Theme.Accent[pack.accent] or color.cyan else color.cyan
 		backdrop.BackgroundTransparency = 1
+		local cover = Instance.new("ImageLabel")
+		cover.Name = "Cover"
+		cover.BackgroundColor3 = color.abyss
+		cover.BorderSizePixel = 0
+		cover.Size = UDim2.fromScale(1, 1)
+		cover.ScaleType = Enum.ScaleType.Crop
+		cover.Image = if pack then UIImages.get(pack.banner) or UIImages.get(pack.image) or "" else ""
+		cover.ZIndex = 1
+		cover.Parent = gui
+		local veil = Instance.new("Frame")
+		veil.Name = "Veil"
+		veil.BorderSizePixel = 0
+		veil.Size = UDim2.fromScale(1, 1)
+		veil.BackgroundColor3 = Color3.fromHex("0A1024")
+		veil.BackgroundTransparency = 0.45
+		veil.ZIndex = 2
+		veil.Parent = gui
 
-		-- Bandeau-titre orange penché + filet cyan (TopLeft).
-		local header = C.slant(L.groups.TopLeft, Vector2.new(640, 64), color.orange, 0)
-		header.frame.Position = UDim2.fromOffset(-30, 40)
-		local headerLabel = C.text({
-			text = "RECRUES OBTENUES",
-			font = font.title,
-			size = 34,
-			color = color.white,
-			parent = header.frame,
-		})
-		headerLabel.AutomaticSize = Enum.AutomaticSize.None
-		headerLabel.Position = UDim2.fromOffset(70, 0)
-		headerLabel.Size = UDim2.fromOffset(560, 64)
-		headerLabel.TextYAlignment = Enum.TextYAlignment.Center
-		frame(L.groups.TopLeft, {
-			Position = UDim2.fromOffset(0, 104),
-			Size = UDim2.fromOffset(660, 3),
-			BackgroundColor3 = color.cyan,
-		})
+		-- En-tête et monnaies (comme § 9.1).
+		image(canvas, "ges_screen_header", 0, 0, 772, 102, 2)
+		image(canvas, "hub_club_accent", 0, 0, 112, 102, 3, accentColor)
+		zone(canvas, "RÉCAPITULATIF", 120, 16, 520, 40, 30, font.title, color.white)
+		zone(
+			canvas,
+			("%d recrues · %s"):format(#sorted, if pack then pack.title else "Recrutement"),
+			122,
+			50,
+			520,
+			24,
+			16,
+			font.body,
+			DIM
+		)
+		local profile = options.profile
+		local prestige = if type(profile) == "table" and type(profile.prestige) == "number"
+			then profile.prestige
+			else 0
+		local notoriety = if type(profile) == "table" and type(profile.notoriety) == "number"
+			then profile.notoriety
+			else 0
+		HudV2.currency(canvas, HudV2.CURRENCY_X[1], 21, "cur_prestige").Text = HudV2.thousands(prestige)
+		HudV2.currency(canvas, HudV2.CURRENCY_X[2], 21, "cur_notoriete").Text = HudV2.thousands(notoriety)
 
-		-- Cartes : rangée centrée (TopCenter). Tailles selon la largeur de référence (§ 10).
-		local deck = frame(L.groups.TopCenter, {
-			Name = "Deck",
-			BackgroundTransparency = 1,
-			AnchorPoint = Vector2.new(0.5, 0),
-			Position = UDim2.new(0.5, 0, 0, 150),
-		})
-		local deckScale = Instance.new("UIScale")
-		deckScale.Parent = deck
-
-		-- Parallélogramme de pente libre (cartes : décalage haut 34 pour 300 de haut).
-		local capLeft = UIImages.get("sprite_slant_left")
-		local capRight = UIImages.get("sprite_slant_right")
-		local function shape(
-			parent: Instance,
-			w: number,
-			h: number,
-			skew: number,
-			tint: Color3,
-			transparency: number,
-			zIndex: number,
-			gradient: NumberSequence?
-		): Frame
-			local holder = frame(parent, {
-				BackgroundTransparency = 1,
-				Size = UDim2.fromOffset(w + skew, h),
-				ZIndex = zIndex,
-			})
-			local function addGradient(target: GuiObject)
-				if gradient then
-					local g = Instance.new("UIGradient")
-					g.Rotation = 90
-					g.Transparency = gradient
-					g.Parent = target
-				end
-			end
-			local body = frame(holder, {
-				Position = UDim2.fromOffset(if capLeft then skew else 0, 0),
-				Size = UDim2.fromOffset(if capLeft then w - skew else w + skew, h),
-				BackgroundColor3 = tint,
-				BackgroundTransparency = transparency,
-				ZIndex = zIndex,
-			})
-			addGradient(body)
-			if capLeft and capRight then
-				for side, id in { capLeft, capRight } do
-					local cap = Instance.new("ImageLabel")
-					cap.BackgroundTransparency = 1
-					cap.ScaleType = Enum.ScaleType.Stretch
-					cap.Image = id
-					cap.ImageColor3 = tint
-					cap.ImageTransparency = transparency
-					cap.Size = UDim2.fromOffset(skew, h)
-					cap.Position = UDim2.fromOffset(if side == 1 then 0 else w, 0)
-					cap.ZIndex = zIndex
-					cap.Parent = holder
-					addGradient(cap)
-				end
-			end
-			return holder
-		end
-
-		local roleCode = { GK = "GB", DF = "DÉF", MF = "MIL", FW = "ATT" }
+		-- Cartes ×5 : 342 × 474 à (153 + i × 318, 250), triées par rareté croissante.
 		local featuredId = UIImages.get("featured_recruit")
-		local cards: { Frame } = {}
-
-		local function buildDeck()
-			for _, card in cards do
-				card:Destroy()
+		for i, result in sorted do
+			local def = PlayerCatalog.get(result.playerId)
+			if not def then
+				continue
 			end
-			table.clear(cards)
-			local twoRows = L.width < 900
-			local small = L.width < 1180
-			-- Maquette Arene_Recap5 : cartes 190×300 (160×252 sur écran étroit), écart 12.
-			local w = if small then 160 else 190
-			local h = if small then 252 else 300
-			local step = w + 12
-			local skew = math.floor(34 * h / 300)
-			local perRow = if twoRows then 3 else #sorted
-			local rows = math.ceil(#sorted / perRow)
-			deck.Size =
-				UDim2.fromOffset((math.min(perRow, #sorted) - 1) * step + w + skew, rows * (h + 34) - 34)
-			deckScale.Scale = if twoRows then 0.82 else 1
+			local slot = Instance.new("Frame")
+			slot.Name = "Card" .. i
+			slot.BackgroundTransparency = 1
+			slot.Position = UDim2.fromOffset(153 + (i - 1) * 318, 250)
+			slot.Size = UDim2.fromOffset(342, 474)
+			slot.ZIndex = 4
+			slot.Parent = canvas
+			local card = Instance.new("CanvasGroup")
+			card.Name = "Content"
+			card.BackgroundTransparency = 1
+			card.Size = UDim2.fromScale(1, 1)
+			card.GroupTransparency = 1
+			card.Position = UDim2.fromOffset(0, -200)
+			card.ZIndex = 4
+			card.Parent = slot
 
-			for index, result in sorted do
-				local def = PlayerCatalog.get(result.playerId)
-				if not def then
-					continue
-				end
-				local row = math.floor((index - 1) / perRow)
-				local col = (index - 1) % perRow
-				local inRow = math.min(perRow, #sorted - row * perRow)
-				-- Rangée incomplète (3 + 2) : centrée sous la première.
-				local rowOffset = (math.min(perRow, #sorted) - inRow) * step / 2
-				local glow = Theme.rarityGlow(def.rarity)
-				local card = frame(deck, {
-					Name = "Card" .. index,
-					BackgroundTransparency = 1,
-					Position = UDim2.fromOffset(rowOffset + col * step, row * (h + 34)),
-					Size = UDim2.fromOffset(w + skew, h),
-					ZIndex = 2,
-				})
-				table.insert(cards, card)
-				local content = frame(card, {
-					Name = "Content",
-					BackgroundTransparency = 1,
-					Size = UDim2.fromScale(1, 1),
-					ZIndex = 2,
-				})
-				-- Ombre (+8), contour blanc 2 px, fond nuit, dégradé de rareté (0,65 → 0), voile nuit 0,75.
-				shape(content, w, h, skew, Color3.new(0, 0, 0), 0.55, 1).Position = UDim2.fromOffset(8, 8)
-				shape(content, w + 4, h + 4, skew, color.white, 0, 1).Position = UDim2.fromOffset(-2, -2)
-				shape(content, w, h, skew, color.night, 0, 2)
-				shape(
-					content,
-					w,
-					h,
-					skew,
-					glow,
-					0,
-					3,
-					NumberSequence.new({
-						NumberSequenceKeypoint.new(0, 0.65),
-						NumberSequenceKeypoint.new(1, 0),
-					})
-				)
-				shape(content, w, h, skew, color.night, 0.75, 4)
-				-- Recrue (vue provisoire : `featured_recruit` en attendant les vraies vues par joueur).
-				if featuredId then
-					local view = Instance.new("ImageLabel")
-					view.Name = "View"
-					view.BackgroundTransparency = 1
-					view.Image = featuredId
-					view.ScaleType = Enum.ScaleType.Fit
-					view.Position = UDim2.fromOffset(10 + skew / 2, math.floor(30 * h / 300))
-					view.Size = UDim2.fromOffset(w - 20, math.floor(240 * h / 300))
-					view.ZIndex = 5
-					view.Parent = content
-				end
-				-- Bas de carte abyss 0,15 sur 70 px (décalage 16).
-				local foot = shape(content, w, 70, 16, color.abyss, 0.15, 6)
-				foot.Position = UDim2.fromOffset(0, h - 70)
-				-- Pastille de niveau penchée orange (nombre 900i 18), « NIV. » sous la pastille, à l'extérieur.
-				local levelPill = C.slant(content, Vector2.new(56, 32), color.orange, 0, 7)
-				levelPill.frame.Name = "Level"
-				levelPill.frame.Position = UDim2.fromOffset(skew + 10, 8)
-				levelPill.frame.ZIndex = 7
-				local levelValue = C.text({
-					text = tostring(result.level or 1),
-					font = font.title,
-					size = 18,
-					color = color.white,
-					align = Enum.TextXAlignment.Center,
-					parent = levelPill.frame,
-				})
-				levelValue.AutomaticSize = Enum.AutomaticSize.None
-				levelValue.Size = UDim2.new(1, 0, 1, 0)
-				levelValue.TextYAlignment = Enum.TextYAlignment.Center
-				levelValue.ZIndex = 8
-				local levelTag = C.text({
-					text = "NIV.",
-					font = font.title,
-					size = 10,
-					color = color.white,
-					align = Enum.TextXAlignment.Left,
-					parent = content,
-				})
-				levelTag.AutomaticSize = Enum.AutomaticSize.None
-				levelTag.Position = UDim2.fromOffset(skew + 12, 42)
-				levelTag.Size = UDim2.fromOffset(48, 14)
-				levelTag.ZIndex = 8
-				local levelScale = Instance.new("UIScale")
-				levelScale.Parent = levelPill.frame
-				-- Pastille de poste (couleur de rareté), code nuit 13.
-				local rolePill = frame(content, {
-					Name = "Role",
-					Position = UDim2.fromOffset(skew + w - 56 - skew / 2, 12),
-					Size = UDim2.fromOffset(54, 24),
-					BackgroundColor3 = glow,
-					ZIndex = 7,
-				})
-				local roleLabel = C.text({
-					text = roleCode[def.role] or def.role,
-					font = font.title,
-					size = 13,
-					color = color.night,
-					align = Enum.TextXAlignment.Center,
-					parent = rolePill,
-				})
-				roleLabel.AutomaticSize = Enum.AutomaticSize.None
-				roleLabel.Size = UDim2.fromScale(1, 1)
-				roleLabel.TextYAlignment = Enum.TextYAlignment.Center
-				roleLabel.ZIndex = 8
-				-- Nom blanc 16 et étoiles.
-				local nameLabel = C.text({
-					text = string.upper(def.displayName),
-					font = font.title,
-					size = if small then 14 else 16,
-					color = color.white,
-					parent = content,
-				})
-				nameLabel.AutomaticSize = Enum.AutomaticSize.None
-				nameLabel.Position = UDim2.fromOffset(16, h - 46)
-				nameLabel.Size = UDim2.fromOffset(w - 16, 20)
-				nameLabel.TextWrapped = false
-				nameLabel.TextTruncate = Enum.TextTruncate.AtEnd
-				nameLabel.ZIndex = 8
-				local stars = C.stars(content, Theme.RARITY_STARS[def.rarity], glow, 17, 0)
-				stars.Position = UDim2.fromOffset(18, h - 26)
-				stars.ZIndex = 8
-				-- Étoiles = sprites (ImageLabel) ; on anime leur `ImageTransparency` une à une.
-				for _, star in stars:GetChildren() do
-					if star:IsA("ImageLabel") then
-						star.ZIndex = 8
-						star.ImageTransparency = 1
-					elseif star:IsA("TextLabel") then
-						star.ZIndex = 8
-						star.TextTransparency = 1
-					end
-				end
-				-- « NOUVEAU » seulement pour une recrue absente de l'effectif avant ce tirage.
-				-- Ruban plat et penché (pas incliné) : parallélogramme rouge, texte horizontal (maquette).
-				if result.isNew then
-					local badge = shape(content, 120, 26, 8, color.red, 0, 9)
-					badge.Name = "New"
-					badge.Position = UDim2.fromOffset(30, -22)
-					badge.ZIndex = 9
-					local badgeLabel = C.text({
-						text = "NOUVEAU",
-						font = font.title,
-						size = 13,
-						color = color.white,
-						align = Enum.TextXAlignment.Center,
-						parent = badge,
-					})
-					badgeLabel.AutomaticSize = Enum.AutomaticSize.None
-					badgeLabel.Position = UDim2.fromOffset(4, 0)
-					badgeLabel.Size = UDim2.new(1, -8, 1, 0)
-					badgeLabel.TextYAlignment = Enum.TextYAlignment.Center
-					badgeLabel.ZIndex = 10
-				end
+			image(card, "ges_recruit_card", 0, 0, 342, 474, 4, Theme.rarityInk(def.rarity))
+			if featuredId then
+				local view = image(card, "featured_recruit", 50, 26, 220, 290, 5)
+				view.ScaleType = Enum.ScaleType.Fit
+			end
+			local gem = image(card, "rarity_" .. string.lower(def.rarity), 22, 22, 48, 48, 6)
+			gem.ScaleType = Enum.ScaleType.Fit
+			local levelChip = image(card, "ges_chip_level", 250, 22, 60, 42, 6, color.orange)
+			zone(
+				levelChip,
+				tostring(result.level or 1),
+				6,
+				6,
+				48,
+				30,
+				18,
+				font.title,
+				INK,
+				Enum.TextXAlignment.Center,
+				7
+			)
+			local roleChip = image(card, "ges_chip_position", 36, 290, 66, 39, 6, ROLE_TINT[def.role])
+			zone(
+				roleChip,
+				ROLE_CODE[def.role] or def.role,
+				6,
+				6,
+				54,
+				27,
+				15,
+				font.title,
+				INK,
+				Enum.TextXAlignment.Center,
+				7
+			)
+			zone(card, upper(def.displayName), 40, 350, 250, 40, 27, font.title, color.white, nil, 6)
+			for k = 0, (Theme.RARITY_STARS[def.rarity] or 1) - 1 do
+				image(card, "ges_star_on", 38 + k * 30, 400, 38, 38, 6, GOLD)
+			end
+			if result.isNew then
+				newBadge(slot, 180, -14, 12)
+			end
 
-				-- Entrée : de gauche à droite (80 ms), +60 px et −8° → 0 (0,3 s Back Out),
-				-- la pastille de niveau « tape » (1,4 → 1), puis les étoiles une à une (80 ms).
-				local delay = (index - 1) * 0.08
-				content.Position = UDim2.fromOffset(60, 0)
-				content.Rotation = -8
-				content.Visible = Theme.reducedMotion
-				task.delay(delay, function()
-					content.Visible = true
-					Theme.tween(
-						content,
-						Theme.Tween.featured,
-						{ Position = UDim2.fromOffset(0, 0), Rotation = 0 }
+			-- Sensation : chute une à une (−200 → 0, 220 ms Back Out, 120 ms d'écart) ; étincelle sur Légendaire+.
+			task.delay((i - 1) * 0.12, function()
+				tween(card, 0.22, { Position = UDim2.fromOffset(0, 0) })
+				tween(card, 0.18, { GroupTransparency = 0 }, Enum.EasingStyle.Quad)
+				if HIGH_RARITY[def.rarity] then
+					task.wait(0.22)
+					local spark = image(
+						slot,
+						"hub_fx_select_spark",
+						200,
+						-60,
+						160,
+						160,
+						13,
+						Theme.rarityGlow(def.rarity)
 					)
-					task.wait(if Theme.reducedMotion then 0 else 0.25)
-					levelScale.Scale = 1.4
-					Theme.tween(levelScale, Theme.Tween.bounce, { Scale = 1 })
-					for _, star in stars:GetChildren() do
-						if star:IsA("ImageLabel") then
-							Theme.tween(star, Theme.Tween.fade, { ImageTransparency = 0 })
-							task.wait(if Theme.reducedMotion then 0 else 0.08)
-						elseif star:IsA("TextLabel") then
-							Theme.tween(star, Theme.Tween.fade, { TextTransparency = 0 })
-							task.wait(if Theme.reducedMotion then 0 else 0.08)
-						end
-					end
-				end)
-			end
+					spark.ImageTransparency = 0
+					tween(spark, 0.8, { ImageTransparency = 1 }, Enum.EasingStyle.Quad)
+				end
+			end)
 		end
-		buildDeck()
-		local lastSmall, lastTwoRows = L.width < 1180, L.width < 900
-		L.onChanged(function()
-			local small, twoRows = L.width < 1180, L.width < 900
-			if small ~= lastSmall or twoRows ~= lastTwoRows then
-				lastSmall, lastTwoRows = small, twoRows
-				buildDeck()
-			end
-		end)
 
-		-- Boutons aux places de la bannière (BottomRight) : CONTINUER (cyan) et RECRUTER ×5 (jaune).
-		local buttons = frame(L.groups.BottomRight, {
-			Name = "Buttons",
-			BackgroundTransparency = 1,
-			AnchorPoint = Vector2.new(1, 1),
-			Position = UDim2.fromScale(1, 1),
-			Size = UDim2.fromOffset(1280, 720),
-		})
-		-- Maquette Arene_Recap5 : boutons 247×69, double chevron, coût à l'étoile (sprite).
 		local continueButton =
-			C.pressButton(buttons, Vector2.new(247, 69), color.cyan, color.cyanDeep, "CONTINUER")
-		continueButton.frame.Position = UDim2.fromOffset(724, 616)
-		local againButton =
-			C.pressButton(buttons, Vector2.new(247, 69), color.yellow, color.yellowDeep, "RECRUTER ×5")
-		againButton.frame.Position = UDim2.fromOffset(990, 616)
+			HudV2.bigButton(canvas, "match_btn_secondaire", 1000, 940, "CONTINUER", color.white)
+		local againButton = HudV2.bigButton(
+			canvas,
+			"match_btn_jaune",
+			1452,
+			940,
+			("RECRUTER ×%d"):format(RecruitPacks.MULTI_COUNT)
+		)
+		continueButton.frame.Name = "BtnContinue"
+		againButton.frame.Name = "BtnAgain"
 		if pack then
-			againButton.setStarCost(C.thousands(pack.cost.multi))
+			againButton.setCost(HudV2.thousands(pack.cost.multi))
 		end
 		againButton.setEnabled(options.packId ~= nil and options.canAgain ~= false)
 
@@ -653,7 +471,6 @@ function PackOpening.play(
 		end
 	end
 
-	backdrop.BackgroundTransparency = 1
 	gui:Destroy()
 	return again
 end

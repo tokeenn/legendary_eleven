@@ -7,6 +7,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Config = ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config")
 local PlayerCatalog = require(Config:WaitForChild("PlayerCatalog"))
 local Countries = require(Config:WaitForChild("Countries"))
+local UIImages = require(Config:WaitForChild("UIImages"))
 local Recruitment = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Recruitment"))
 
 local Theme = require(script.Parent.Theme)
@@ -75,12 +76,21 @@ function PlayerTile.new(parent: Instance, order: number): Tile
 	rolePill.Name = "Role"
 	rolePill.BorderSizePixel = 0
 	rolePill.Position = UDim2.fromOffset(6, 6)
-	rolePill.Size = UDim2.fromOffset(34, 18)
+	rolePill.Size = UDim2.fromOffset(42, 18)
 	rolePill.ZIndex = 2
 	rolePill.Parent = button
+	local posIcon = Instance.new("ImageLabel")
+	posIcon.Name = "PosIcon"
+	posIcon.BackgroundTransparency = 1
+	posIcon.Position = UDim2.fromOffset(2, 2)
+	posIcon.Size = UDim2.fromOffset(14, 14)
+	posIcon.ScaleType = Enum.ScaleType.Fit
+	posIcon.ZIndex = 3
+	posIcon.Parent = rolePill
 	local role = C.text({ text = "", font = font.title, size = 11, color = color.night, parent = rolePill })
 	role.AutomaticSize = Enum.AutomaticSize.None
-	role.Size = UDim2.fromScale(1, 1)
+	role.Position = UDim2.fromOffset(16, 0)
+	role.Size = UDim2.new(1, -16, 1, 0)
 	role.TextXAlignment = Enum.TextXAlignment.Center
 	role.TextYAlignment = Enum.TextYAlignment.Center
 	role.ZIndex = 3
@@ -94,9 +104,19 @@ function PlayerTile.new(parent: Instance, order: number): Tile
 	levelPill.Size = UDim2.fromOffset(34, 18)
 	levelPill.ZIndex = 2
 	levelPill.Parent = button
+	local levelIcon = Instance.new("ImageLabel")
+	levelIcon.Name = "LevelIcon"
+	levelIcon.BackgroundTransparency = 1
+	levelIcon.Position = UDim2.fromOffset(2, 3)
+	levelIcon.Size = UDim2.fromOffset(12, 12)
+	levelIcon.ScaleType = Enum.ScaleType.Fit
+	levelIcon.Image = UIImages.get("ui_niveau") or ""
+	levelIcon.ZIndex = 3
+	levelIcon.Parent = levelPill
 	local level = C.text({ text = "", font = font.title, size = 11, color = color.white, parent = levelPill })
 	level.AutomaticSize = Enum.AutomaticSize.None
-	level.Size = UDim2.fromScale(1, 1)
+	level.Position = UDim2.fromOffset(14, 0)
+	level.Size = UDim2.new(1, -14, 1, 0)
 	level.TextXAlignment = Enum.TextXAlignment.Center
 	level.TextYAlignment = Enum.TextYAlignment.Center
 	level.ZIndex = 3
@@ -129,6 +149,17 @@ function PlayerTile.new(parent: Instance, order: number): Tile
 	local flag = C.flag(button, 20, 13)
 	flag.frame.AnchorPoint = Vector2.new(0, 1)
 	flag.frame.Position = UDim2.new(0, 6, 1, -6)
+
+	-- Gemme de rareté (16 px, au centre bas de la carte, entre le drapeau et les étoiles).
+	local rarityGem = Instance.new("ImageLabel")
+	rarityGem.Name = "Rarity"
+	rarityGem.BackgroundTransparency = 1
+	rarityGem.AnchorPoint = Vector2.new(0.5, 1)
+	rarityGem.Position = UDim2.new(0.5, 0, 1, -2)
+	rarityGem.Size = UDim2.fromOffset(16, 16)
+	rarityGem.ScaleType = Enum.ScaleType.Fit
+	rarityGem.ZIndex = 3
+	rarityGem.Parent = button
 
 	-- Légende en dessous de la fiche (ex. « GARDIEN », « REMP. »)
 	local caption = C.text({ text = "", font = font.ui, size = 11, color = color.dim, parent = button })
@@ -169,6 +200,8 @@ function PlayerTile.new(parent: Instance, order: number): Tile
 			rolePill.BackgroundColor3 = color.nightLight
 			role.TextColor3 = color.dim
 			role.Text = "VIDE"
+			posIcon.Image = ""
+			rarityGem.Image = ""
 			levelPill.Visible = false
 			overall.Text = ""
 			name.Text = ""
@@ -183,6 +216,8 @@ function PlayerTile.new(parent: Instance, order: number): Tile
 		rolePill.BackgroundColor3 = ROLE_COLOR[def.role] or color.cyan
 		role.TextColor3 = color.night
 		role.Text = ROLE_SHORT[def.role] or Recruitment.ROLE_NAME[def.role]
+		posIcon.Image = UIImages.get("pos_" .. string.lower(def.role)) or ""
+		rarityGem.Image = UIImages.get("rarity_" .. string.lower(def.rarity)) or ""
 		levelPill.Visible = true
 		level.Text = ("N%d"):format(content.level)
 		overall.Text = tostring(content.overall)

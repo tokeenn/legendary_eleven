@@ -10,6 +10,8 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local AcademyMap = require(Shared:WaitForChild("Academy"):WaitForChild("AcademyMap"))
 local StadiumMap = require(Shared:WaitForChild("Stadium"):WaitForChild("StadiumMap"))
+local LobbyMap = require(Shared:WaitForChild("Lobby"):WaitForChild("LobbyMap"))
+local NovaData = require(Shared:WaitForChild("Nova"):WaitForChild("NovaData"))
 
 export type Profile = {
 	LIGHTING: { [string]: any },
@@ -20,8 +22,10 @@ export type Profile = {
 
 -- Ambiance de chaque lieu (les autres lieux gardent l'éclairage du serveur).
 local PROFILES: { [string]: Profile } = {
+	Field = LobbyMap :: any, -- le Field est la Place des Légendes (lobby de nuit)
 	Academy = AcademyMap :: any,
 	Stadium = StadiumMap :: any,
+	Nova = NovaData :: any,
 	-- Office : plus de profil propre — le bureau est dans le collège, il garde le jour des Tilleuls (ART-005 § 5).
 }
 
@@ -210,7 +214,8 @@ end
 
 function ZoneLighting.start()
 	local function apply()
-		local location = player:GetAttribute("Location")
+		-- Pendant un match 3D, l'ambiance est celle du stade, quel que soit le lieu de départ (lobby de nuit, bureau).
+		local location = player:GetAttribute("MatchZone") or player:GetAttribute("Location")
 		local zone = if type(location) == "string" and PROFILES[location] then location else nil
 		if zone == current then
 			return
@@ -222,6 +227,7 @@ function ZoneLighting.start()
 		end
 	end
 	player:GetAttributeChangedSignal("Location"):Connect(apply)
+	player:GetAttributeChangedSignal("MatchZone"):Connect(apply)
 	apply()
 end
 

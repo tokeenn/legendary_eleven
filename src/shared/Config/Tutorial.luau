@@ -32,30 +32,30 @@ Tutorial.SPEAKER_ROLE = "Manager du club"
 Tutorial.STEPS = {
 	{
 		id = "welcome",
-		text = "Bienvenue au club, coach %s ! Moi, c'est Lina, la manager. Ici, c'est ton bureau : c'est là que tu gères ton équipe.",
+		text = "Bienvenue, coach %s ! Je suis Lina, ta manager.",
 		advance = "next",
 	},
 	{
 		id = "coach",
-		text = "Touche MON COACH : ta fiche de coach. Ton nom de famille et ton école te donnent des bonus.",
+		text = "Ouvre ta fiche COACH.",
 		target = "coach",
 		advance = "coachOpened",
 	},
 	{
 		id = "field",
-		text = "On n'a que trois joueurs… Direction le terrain ! Touche TERRAIN.",
+		text = "Va au TERRAIN.",
 		target = "field",
 		advance = "fieldReached",
 	},
 	{
 		id = "invocation",
-		text = "Bienvenue au terrain, le cœur du club ! Suis la flèche jaune jusqu'au pôle INVOCATION et recrute des joueurs.",
+		text = "Rejoins le pôle INVOCATION et recrute.",
 		target = "station:invocation",
 		advance = "recruited",
 	},
 	{
 		id = "squad",
-		text = "Super recrues ! Touche EFFECTIF : ta composition s'est remplie toute seule.",
+		text = "Ouvre EFFECTIF.",
 		target = "squad",
 		advance = "squadOpened",
 	},
@@ -64,31 +64,31 @@ Tutorial.STEPS = {
 	-- une étape d'id "match" (le serveur la reconnaît : adversaire faible) avec advance = "matchWon".
 	{
 		id = "tour_match",
-		text = "Le pôle MATCH : c'est ici que tu joueras tes matchs et l'histoire du tournoi régional. Ils arrivent très bientôt !",
+		text = "Le pôle MATCH arrive bientôt.",
 		target = "station:match",
 		advance = "next",
 	},
 	{
 		id = "tour_training",
-		text = "Le pôle ENTRAÎNEMENT : tes joueurs y progressent entre deux matchs.",
+		text = "Ici, tes joueurs s'entraînent.",
 		target = "station:training",
 		advance = "next",
 	},
 	{
 		id = "tour_tactics",
-		text = "Le pôle TACTIQUES : formations et super-tactiques pour ton équipe.",
+		text = "Pôle TACTIQUES : formations et tactiques.",
 		target = "station:tactics",
 		advance = "next",
 	},
 	{
 		id = "tour_bus",
-		text = "Le BUS du club t'emmène à l'Académie d'élite et au Grand Stade national. Monte quand tu veux !",
+		text = "Le BUS mène à l'Académie et au Stade.",
 		target = "station:bus",
 		advance = "next",
 	},
 	{
 		id = "tour_end",
-		text = "Voilà, coach %s, le club est à toi ! Le Prestige sert à la boutique et aux entraînements ; la Notoriété sert à recruter. Prépare ton équipe : les matchs arrivent.",
+		text = "Prestige : boutique. Notoriété : recrues. À toi !",
 		advance = "next",
 	},
 } :: { Step }

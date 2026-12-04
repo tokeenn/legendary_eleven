@@ -10,9 +10,17 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local MatchRigService = {}
 
 local function makeRig(rigType: Enum.HumanoidRigType): Model?
-	local ok, model = pcall(function()
-		return Players:CreateHumanoidModelFromDescription(Instance.new("HumanoidDescription"), rigType)
-	end)
+	-- L'appel charge les pièces du corps par défaut : il peut échouer ponctuellement → 3 essais.
+	local ok, model
+	for attempt = 1, 3 do
+		ok, model = pcall(function()
+			return Players:CreateHumanoidModelFromDescription(Instance.new("HumanoidDescription"), rigType)
+		end)
+		if ok and model then
+			break
+		end
+		task.wait(attempt)
+	end
 	if not ok or not model then
 		warn(("[MatchRigService] gabarit %s non créé : %s"):format(rigType.Name, tostring(model)))
 		return nil

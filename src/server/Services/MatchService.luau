@@ -1,6 +1,6 @@
 --!strict
 -- Match rapide 4v4, entièrement simulé par le serveur.
--- Le client reçoit les événements (MatchEvent) et n'envoie que la commande choisie à un duel (MatchChoice).
+-- Le client reçoit les événements (MatchEvent) et n'envoie que ses décisions aux interactions (MatchDecision).
 -- Récompenses (Prestige, Notoriété, XP) calculées et versées ici uniquement.
 
 local HttpService = game:GetService("HttpService")
@@ -9,8 +9,10 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = Shared:WaitForChild("Config")
+local CharacterStats = require(Config:WaitForChild("CharacterStats"))
 local PlayerCatalog = require(Config:WaitForChild("PlayerCatalog"))
 local PlayerStats = require(Config:WaitForChild("PlayerStats"))
+local Rarities = require(Config:WaitForChild("Rarities"))
 local Techniques = require(Config:WaitForChild("Techniques"))
 local Styles = require(Config:WaitForChild("Styles"))
 local Schools = require(Config:WaitForChild("Schools"))
@@ -20,10 +22,11 @@ local StoryMatch = require(Config:WaitForChild("StoryMatch"))
 local Teams = require(Config:WaitForChild("Teams"))
 local Kits = require(Config:WaitForChild("Kits"))
 local Tutorial = require(Config:WaitForChild("Tutorial"))
-local Features = require(Config:WaitForChild("Features"))
 local MatchSim = require(Config:WaitForChild("MatchSim"))
-local Duel = require(Shared:WaitForChild("Match"):WaitForChild("Duel"))
 local Possession = require(Shared:WaitForChild("Match"):WaitForChild("Possession"))
+local StadiumMap = require(Shared:WaitForChild("Stadium"):WaitForChild("StadiumMap"))
+local MatchVenues = require(Config:WaitForChild("MatchVenues"))
+local FieldOpponents = require(Config:WaitForChild("FieldOpponents"))
 local Squad = require(Shared:WaitForChild("Squad"))
 local Coach = require(Shared:WaitForChild("Coach"))
 local Progression = require(Shared:WaitForChild("Progression"))
@@ -36,7 +39,6 @@ local StationCheck = require(script.Parent.StationCheck)
 
 type Kind = Techniques.Kind
 type Side = "home" | "away"
-type Command = QuickMatch.Command
 
 local STATION_MARGIN = 12 -- studs au-delà de la zone du pôle (latence, déplacement)
 
@@ -52,6 +54,8 @@ type Member = {
 	maxFp: number,
 	mp: number,
 	maxMp: number,
+	tp: number, -- DATA-002 : PT (ressource des super-techniques, branchée plus tard)
+	maxTp: number,
 	techniques: { [Kind]: Techniques.Technique },
 	-- Placement tactique (Formations) : la place du joueur dans la formation prime sur son poste au catalogue.
 	slotX: number?,
@@ -68,9 +72,8 @@ type Session = {
 	score: { home: number, away: number },
 	tutorial: boolean,
 	promptId: number,
-	pendingPrompt: number?,
-	choice: Command?,
 	aborted: boolean,
+	forced: boolean?, -- fin forcée par l'admin : le match s'arrête mais se termine normalement (écran de fin)
 	mode: QuickMatch.Mode,
 	actions: number, -- actions de jeu (match rapide 8, histoire 12)
 	storyTeam: string?, -- équipe de l'histoire affrontée (mode « story »)
@@ -78,10 +81,20 @@ type Session = {
 	v2Prompt: number?,
 	v2Attack: string?,
 	v2Defense: string?,
+	-- MATCH-LOOP : panneau du coach à la mi-temps (formation).
+	halftimeOpen: boolean?,
+	halftimeDone: boolean?,
+	-- MATCH-LOOP : match 3D déplacé au stade (lieu, streaming, caméra) et retour au lieu de départ.
+	format: string, -- composition jouée (« quick » 4v4, « full » 11v11)
+	matchLocation: string?,
+	venue: string?, -- terrain du match (Config/MatchVenues)
+	awayColors: { shirt: string, shorts: string }?, -- couleurs de l'équipe d'un capitaine de terrain
 }
 
 local rng = Random.new()
 local sessions: { [Player]: Session } = {}
+-- MATCH-LOOP : lieu et CFrame à restaurer après un match 3D (écran de fin → RETOUR).
+local returns: { [Player]: { location: string?, cframe: CFrame? } } = {}
 
 local MatchService = {}
 
@@ -112,8 +125,12 @@ local function member(
 	stats: PlayerStats.StatBlock,
 	uid: string?
 ): Member
-	local maxFp = PlayerStats.maxFP(level, stats)
+	-- DATA-002 : PE (FP) et PT (TP) du personnage (valeurs niveau 99 des jeux) ; repli sur les formules tant que
+	-- la collecte n'est pas livrée.
+	local entry = CharacterStats.get(def.id)
+	local maxFp = if entry and entry.maxFp then entry.maxFp else PlayerStats.maxFP(level, stats)
 	local maxMp = PlayerStats.maxMP(level, stats)
+	local maxTp = if entry and entry.maxTp then entry.maxTp else maxMp
 	return {
 		playerId = def.id,
 		uid = uid,
@@ -126,6 +143,8 @@ local function member(
 		maxFp = maxFp,
 		mp = maxMp,
 		maxMp = maxMp,
+		tp = maxTp,
+		maxTp = maxTp,
 		techniques = techniquesOf(def, level),
 	}
 end
@@ -163,12 +182,25 @@ local function homeTeam(data: PlayerData.Data, formatId: string): Team?
 end
 
 -- Équipe adverse : une formation tirée au hasard pour ce format, un joueur du catalogue par place (stats × force).
+-- Rareté des adversaires hors histoire, selon le palier de niveau (même formule de stats que le coach).
+local function rarityForLevel(level: number): any
+	if level >= 26 then
+		return "Legendary"
+	elseif level >= 16 then
+		return "Epic"
+	elseif level >= 6 then
+		return "Rare"
+	end
+	return "Common"
+end
+
 local function awayTeam(
 	name: string,
 	level: number,
 	strength: number,
 	formatId: string,
-	styles: { string }?
+	styles: { string }?,
+	rarity: any?
 ): Team
 	-- Styles de l'équipe (histoire) : on privilégie les joueurs de ces styles quand il y en a pour le poste.
 	local wanted: { [string]: boolean } = {}
@@ -177,8 +209,16 @@ local function awayTeam(
 	end
 	local byRole: { [string]: { PlayerCatalog.PlayerDef } } = {}
 	local byRoleStyled: { [string]: { PlayerCatalog.PlayerDef } } = {}
+	local allowed: { [string]: boolean } = {}
+	local targetRarity = if type(rarity) == "string" then rarity else "Common"
+	for _, r in Rarities.ORDER do
+		allowed[r] = true
+		if r == targetRarity then
+			break
+		end
+	end
 	for _, def in PlayerCatalog.LIST do
-		if def.rarity == "Common" or def.rarity == "Rare" then
+		if allowed[def.rarity] then
 			byRole[def.role] = byRole[def.role] or {}
 			table.insert(byRole[def.role], def)
 			if wanted[def.style] then
@@ -192,12 +232,32 @@ local function awayTeam(
 		then pool[rng:NextInteger(1, #pool)]
 		else Formations.BY_ID[Formations.DEFAULT[formatId]]
 	local members = {}
+	-- Règle du créateur (2026-12-02) : le même personnage peut jouer dans les deux équipes, mais jamais deux fois
+	-- dans la même → on écarte les personnages déjà pris par cette équipe ; si un poste n'a plus personne, on
+	-- élargit au catalogue entier (toujours sans doublon).
+	local used: { [string]: boolean } = {}
+	local function freeOf(list: { PlayerCatalog.PlayerDef }?): { PlayerCatalog.PlayerDef }
+		local free = {}
+		for _, def in list or {} do
+			if not used[def.id] then
+				table.insert(free, def)
+			end
+		end
+		return free
+	end
 	for _, slot in formation.slots do
-		local styled = byRoleStyled[slot.role]
-		local candidates = if styled and rng:NextNumber() < 0.75
+		local styled = freeOf(byRoleStyled[slot.role])
+		local candidates = if #styled > 0 and rng:NextNumber() < 0.75
 			then styled
-			else byRole[slot.role] or PlayerCatalog.LIST
+			else freeOf(byRole[slot.role])
+		if #candidates == 0 then
+			candidates = freeOf(PlayerCatalog.LIST)
+		end
+		if #candidates == 0 then
+			candidates = PlayerCatalog.LIST -- catalogue plus petit qu'une équipe : doublon inévitable
+		end
 		local def = candidates[rng:NextInteger(1, #candidates)]
+		used[def.id] = true
 		local base = Squad.statsOf({ uid = "", playerId = def.id, level = level }) :: PlayerStats.StatBlock
 		local stats = table.clone(base)
 		for stat, value in stats do
@@ -223,6 +283,7 @@ local function publicTeam(team: Team)
 	local list = {}
 	for _, m in team.members do
 		table.insert(list, {
+			uid = m.uid,
 			playerId = m.playerId,
 			name = m.name,
 			role = m.role,
@@ -232,208 +293,14 @@ local function publicTeam(team: Team)
 			maxFp = m.maxFp,
 			mp = m.mp,
 			maxMp = m.maxMp,
+			tp = m.tp,
+			maxTp = m.maxTp,
 			x = m.slotX,
 			y = m.slotY,
+			speed = m.stats.speed, -- vitesse de course en 3D (un légendaire rapide se voit sur le terrain)
 		})
 	end
 	return { name = team.name, players = list }
-end
-
--- ─── Duels ─────────────────────────────────────────────────────────────────
-
-local function canUseTechnique(m: Member, kind: Kind): boolean
-	local technique = m.techniques[kind]
-	return technique ~= nil and m.mp >= technique.mpCost
-end
-
--- Choix de l'adversaire (IA simple, lisible).
-local function aiCommand(m: Member, kind: Kind): Command
-	if canUseTechnique(m, kind) and rng:NextNumber() < 0.5 then
-		return "technique"
-	end
-	return if rng:NextNumber() < 0.3 then "risky" else "safe"
-end
-
--- Demande la commande au coach et attend sa réponse (ou le délai).
-local function askCoach(session: Session, kind: Kind, homeIndex: number, awayIndex: number): Command
-	local m = session.home.members[homeIndex]
-	session.promptId += 1
-	session.pendingPrompt = session.promptId
-	session.choice = nil
-	local technique = m.techniques[kind]
-	send(session, {
-		type = "prompt",
-		promptId = session.promptId,
-		kind = kind,
-		home = homeIndex,
-		away = awayIndex,
-		labels = QuickMatch.LABELS[kind],
-		technique = if technique
-			then {
-				name = technique.displayName,
-				mpCost = technique.mpCost,
-				available = m.mp >= technique.mpCost,
-			}
-			else nil,
-		timeout = QuickMatch.CHOICE_TIMEOUT,
-	})
-	local deadline = os.clock() + QuickMatch.CHOICE_TIMEOUT
-	while session.choice == nil and os.clock() < deadline and not session.aborted do
-		task.wait(0.1)
-	end
-	session.pendingPrompt = nil
-	local choice = session.choice or "safe"
-	if choice == "technique" and not canUseTechnique(m, kind) then
-		choice = "safe"
-	end
-	return choice
-end
-
-type Strike = { value: number, command: Command, technique: string?, techniqueId: string?, failed: boolean }
-
-local function strike(
-	m: Member,
-	kind: Kind,
-	command: Command,
-	opponentStyle: Styles.Style,
-	bonus: number
-): Strike
-	local technique = if command == "technique" then m.techniques[kind] else nil
-	if technique then
-		m.mp -= technique.mpCost
-	end
-	local value = Duel.power({
-		stats = m.stats,
-		style = m.style,
-		fp = m.fp,
-		maxFp = m.maxFp,
-		technique = technique,
-		level = m.level,
-		bonusPercent = bonus,
-	}, kind, opponentStyle, rng)
-	local failed = false
-	if command == "risky" then
-		failed = rng:NextNumber() < QuickMatch.RISKY_FAIL_CHANCE
-		value *= if failed then QuickMatch.RISKY_FAIL_MULTIPLIER else QuickMatch.RISKY_BONUS
-	end
-	m.fp = math.max(0, m.fp - Duel.fpCost(m.stats, technique ~= nil))
-	return {
-		value = math.floor(value + 0.5),
-		command = command,
-		technique = if technique then technique.displayName else nil,
-		techniqueId = if technique then technique.id else nil, -- rendu : Config/TechniqueFX (cinématique client)
-		failed = failed,
-	}
-end
-
--- Un duel complet ; renvoie true si l'équipe qui attaque gagne.
-local function duel(
-	session: Session,
-	attackingSide: Side,
-	attackKind: Kind,
-	defenseKind: Kind,
-	homeIndex: number,
-	awayIndex: number,
-	homeBonus: number
-): boolean
-	local homeMember = session.home.members[homeIndex]
-	local awayMember = session.away.members[awayIndex]
-	local homeKind = if attackingSide == "home" then attackKind else defenseKind
-	local awayKind = if attackingSide == "home" then defenseKind else attackKind
-
-	local homeCommand = askCoach(session, homeKind, homeIndex, awayIndex)
-	if session.aborted then
-		return false
-	end
-	local awayCommand = aiCommand(awayMember, awayKind)
-
-	local homeStrike = strike(homeMember, homeKind, homeCommand, awayMember.style, homeBonus)
-	local awayStrike = strike(awayMember, awayKind, awayCommand, homeMember.style, 0)
-	-- Égalité : avantage à la défense.
-	local homeWins = if attackingSide == "home"
-		then homeStrike.value > awayStrike.value
-		else homeStrike.value >= awayStrike.value
-
-	send(session, {
-		type = "duel",
-		attackingSide = attackingSide,
-		homeKind = homeKind,
-		awayKind = awayKind,
-		home = homeIndex,
-		away = awayIndex,
-		homeStrike = homeStrike,
-		awayStrike = awayStrike,
-		winner = if homeWins then "home" else "away",
-		homeState = { fp = homeMember.fp, mp = homeMember.mp },
-		awayState = { fp = awayMember.fp, mp = awayMember.mp },
-	})
-	task.wait(QuickMatch.PACE.duel)
-	return if attackingSide == "home" then homeWins else not homeWins
-end
-
--- Attaquant : de préférence l'attaquant, puis le milieu ; défenseur adverse : le défenseur, puis le milieu.
-local function pickOutfield(team: Team, preferred: { Techniques.Role }): number
-	for _, role in preferred do
-		local candidates = {}
-		for index, m in team.members do
-			if index ~= 1 and m.role == role then
-				table.insert(candidates, index)
-			end
-		end
-		if #candidates > 0 and rng:NextNumber() < 0.75 then
-			return candidates[rng:NextInteger(1, #candidates)]
-		end
-	end
-	return rng:NextInteger(2, #team.members)
-end
-
-local function playAction(session: Session, index: number, attackingSide: Side, homeBonus: number)
-	local attackers = if attackingSide == "home" then session.home else session.away
-	local defenders = if attackingSide == "home" then session.away else session.home
-	local carrier = pickOutfield(attackers, { "FW", "MF" })
-	local marker = pickOutfield(defenders, { "DF", "MF" })
-	local homeIndex = if attackingSide == "home" then carrier else marker
-	local awayIndex = if attackingSide == "home" then marker else carrier
-
-	send(
-		session,
-		{ type = "phase", action = index, attackingSide = attackingSide, home = homeIndex, away = awayIndex }
-	)
-	task.wait(QuickMatch.PACE.phase)
-	if session.aborted then
-		return
-	end
-
-	-- 1. Dribble contre le défenseur
-	if
-		not duel(session, attackingSide, "Dribble", "Block", homeIndex, awayIndex, homeBonus)
-		or session.aborted
-	then
-		return
-	end
-
-	-- 2. Tir contre le gardien
-	local shotHome = if attackingSide == "home" then carrier else 1
-	local shotAway = if attackingSide == "home" then 1 else carrier
-	send(session, {
-		type = "phase",
-		action = index,
-		attackingSide = attackingSide,
-		home = shotHome,
-		away = shotAway,
-		shot = true,
-	})
-	task.wait(QuickMatch.PACE.phase)
-	if session.aborted then
-		return
-	end
-	if
-		duel(session, attackingSide, "Shot", "Catch", shotHome, shotAway, homeBonus) and not session.aborted
-	then
-		session.score[attackingSide] += 1
-		send(session, { type = "goal", side = attackingSide, score = table.clone(session.score) })
-		task.wait(QuickMatch.PACE.goal)
-	end
 end
 
 -- ─── Fin de match et récompenses ───────────────────────────────────────────
@@ -441,7 +308,9 @@ end
 local function finish(session: Session)
 	local player = session.player
 	local data = PlayerData.get(player)
-	if not data or session.aborted then
+	-- Coach parti en plein match : pas de fin ni de récompense. Fin forcée par l'admin : fin normale (sinon le
+	-- client restait sur un écran noir, vu le 2026-12-03).
+	if not data or (session.aborted and not session.forced) then
 		return
 	end
 	local outcome: QuickMatch.Outcome = if session.score.home > session.score.away
@@ -521,48 +390,6 @@ local function homeKitOf(session: Session): string
 	return if kit then kit.id else Kits.DEFAULT
 end
 
-local function run(session: Session)
-	send(session, {
-		type = "start",
-		home = publicTeam(session.home),
-		away = publicTeam(session.away),
-		actions = session.actions,
-		tutorial = session.tutorial,
-		story = session.storyTeam,
-		-- Maillots (Config/Kits) : celui du coach, et celui de l'équipe adverse (histoire) ou générique.
-		homeKit = homeKitOf(session),
-		awayKit = if session.storyTeam then Kits.TEAM_KIT[session.storyTeam] or "opponent" else "opponent",
-	})
-	task.wait(QuickMatch.PACE.kickoff)
-
-	local data = PlayerData.get(session.player)
-	local coach = if data then Coach.compute(data.schoolId, data.surnameId) else nil
-	-- Bonus de tactique du coach : +1 % par point au-dessus de la base.
-	local homeBonus = if coach then math.max(0, coach.stats.tactics - Coach.BASE_STAT) else 0
-
-	for index = 1, session.actions do
-		if session.aborted then
-			break
-		end
-		playAction(session, index, if index % 2 == 1 then "home" else "away", homeBonus)
-	end
-	-- Match du tutoriel : attaques en plus jusqu'à mener au score (première victoire).
-	if session.tutorial then
-		local extra = 0
-		while
-			not session.aborted
-			and session.score.home <= session.score.away
-			and extra < QuickMatch.TUTORIAL_EXTRA_ACTIONS
-		do
-			extra += 1
-			playAction(session, session.actions + extra, "home", homeBonus)
-		end
-	end
-
-	finish(session)
-	sessions[session.player] = nil
-end
-
 -- ─── MATCH-003b : match v2 (possession) pour le mode « story » ────────────────
 
 local function optionIn(list: { any }, id: unknown): boolean
@@ -582,11 +409,14 @@ local function possessionTeam(team: Team, side: Side): Possession.Team
 		local y = m.slotY or 50
 		players[index] = {
 			id = m.uid or ("%s_%d"):format(side, index),
+			name = m.name,
 			stats = m.stats,
 			level = m.level,
 			style = m.style,
 			fp = m.fp,
 			maxFp = m.maxFp,
+			tp = m.tp,
+			maxTp = m.maxTp,
 			x = x,
 			y = y,
 			homeX = x,
@@ -611,6 +441,7 @@ local function decideV2(
 		matchId = session.id,
 		promptId = promptId,
 		kind = decision.kind,
+		attackerSide = decision.attackerSide,
 		attackOptions = decision.attackOptions,
 		defenseOptions = decision.defenseOptions,
 		attacker = decision.attacker,
@@ -637,26 +468,51 @@ local function decideV2(
 end
 
 -- Match v2 : 2 mi-temps de StoryMatch.ACTIONS × 3 pas, possession simulée, événements relayés tels quels.
+-- La simulation est cadencée sur les séquences client (MATCH-004) : coup d'envoi, but, mi-temps.
+-- But : séquence (6 s) + fondu et remise en place (≈ 1,1 s) + marge avant la reprise (créateur : « reprises trop rapides »).
+local SEQUENCE_PACE = { kickoff = 8.0, goal = 9.0, halftime = 4.4 }
 local function runV2(session: Session)
-	local halfSteps = StoryMatch.ACTIONS * 3
+	local halfSteps = session.actions * 3
 	send(session, {
 		type = "start",
 		home = publicTeam(session.home),
 		away = publicTeam(session.away),
 		actions = halfSteps * 2,
-		tutorial = false,
+		tutorial = session.tutorial,
 		story = session.storyTeam,
 		matchV2 = true,
+		match3D = true,
+		-- Maillots (Config/Kits) : celui du coach, et celui de l'équipe adverse (histoire) ou générique.
+		homeKit = homeKitOf(session),
+		awayKit = if session.storyTeam then Kits.TEAM_KIT[session.storyTeam] or "opponent" else "opponent",
+		stadium = session.venue,
+		format = session.format,
+		awayColors = session.awayColors,
 	})
-	task.wait(QuickMatch.PACE.kickoff)
+	-- Le client lance la séquence KICKOFF 0,8 s après « start » et la joue 5 s : on attend avant le premier pas.
+	task.wait(SEQUENCE_PACE.kickoff)
 	local home = possessionTeam(session.home, "home")
 	local away = possessionTeam(session.away, "away")
 	local possessionRng = Random.new()
 	local state = Possession.new(home, away, "home", possessionRng)
+	local goalThisStep = false
+	local goalPaced = false
+	local shotThisStep = false
 	local function decide(decision: Possession.Decision): (MatchSim.OptionId, MatchSim.OptionId)
+		-- Un même pas peut marquer puis enchaîner un nouveau duel : on laisse d'abord la séquence de but finir,
+		-- sinon le duel démarrait pendant la célébration (joueurs dans les cages, caméra du but bloquée).
+		if goalThisStep and not goalPaced then
+			goalPaced = true
+			task.wait(SEQUENCE_PACE.goal)
+		end
 		return decideV2(session, decision)
 	end
 	local function emit(event: { [string]: any })
+		if event.type == "goal" then
+			goalThisStep = true
+		elseif event.type == "shot" then
+			shotThisStep = true
+		end
 		send(session, event)
 	end
 	for half = 1, 2 do
@@ -664,10 +520,49 @@ local function runV2(session: Session)
 			if session.aborted then
 				break
 			end
+			goalThisStep = false
+			goalPaced = false
+			shotThisStep = false
 			Possession.step(state, decide, emit)
+			-- Cadence la vue 3D : approche au ralenti, résolution, puis pas suivant. Un tir se joue en plans
+			-- (frappe, vol, réaction ≈ 2,3 s côté client) : on lui laisse le temps avant le duel suivant.
+			task.wait(if shotThisStep and not goalThisStep then 2.6 else 1.1)
+			if goalThisStep and not goalPaced then
+				-- Laisse la séquence GOAL (6 s) finir avant de relancer la possession.
+				task.wait(SEQUENCE_PACE.goal)
+			end
 		end
 		if half == 1 and not session.aborted then
-			send(session, { type = "halftime", score = table.clone(state.score) })
+			local data = PlayerData.get(session.player)
+			session.halftimeOpen = true
+			session.halftimeDone = false
+			send(session, {
+				type = "halftime",
+				score = table.clone(state.score),
+				formationId = if data then data.formations.full else nil,
+				coach = true,
+			})
+			-- Laisse la séquence de mi-temps se jouer (4 s), puis attend le panneau du coach (20 s max).
+			local halftimeStart = os.clock()
+			local minEnd = halftimeStart + SEQUENCE_PACE.halftime
+			local deadline = halftimeStart + 20
+			while not session.aborted and os.clock() < deadline do
+				if session.halftimeDone and os.clock() >= minEnd then
+					break
+				end
+				task.wait(0.1)
+			end
+			session.halftimeOpen = false
+			session.halftimeDone = false
+			send(session, { type = "halftime_end", score = table.clone(state.score) })
+			-- La formation a pu être changée via SetFormation (validé par SquadService) pendant la pause.
+			local rebuiltData = PlayerData.get(session.player)
+			local rebuilt = if rebuiltData then homeTeam(rebuiltData, session.format) else nil
+			if rebuilt then
+				session.home = rebuilt
+			end
+			home = possessionTeam(session.home, "home")
+			send(session, { type = "formation", home = publicTeam(session.home) })
 			local nextState = Possession.new(home, away, "away", possessionRng)
 			nextState.score = table.clone(state.score)
 			state = nextState
@@ -681,6 +576,17 @@ end
 local function isTutorialMatch(data: PlayerData.Data): boolean
 	local step = Tutorial.get(data.tutorialStep + 1)
 	return step ~= nil and step.id == "match"
+end
+
+-- ADMIN-001 : fin forcée du match en cours (le résultat est traité normalement).
+function MatchService.forceEnd(player: Player): boolean
+	local session = sessions[player]
+	if not session then
+		return false
+	end
+	session.forced = true
+	session.aborted = true
+	return true
 end
 
 function MatchService.start()
@@ -697,15 +603,40 @@ function MatchService.start()
 		if not data then
 			return { ok = false, error = "not_loaded" }
 		end
+		-- ADMIN-001 : équipe forcée et conditions contournées pour la session admin uniquement.
+		local adminBypass = player:GetAttribute("AdminBypass") == true
+		local forcedTeamId = player:GetAttribute("AdminForceTeam")
 		-- Match d'histoire : équipe de l'arc qui existe et dont c'est le tour (les précédentes battues).
-		local storyTeam = if mode == "story" and type(teamId) == "string" then Teams.get(teamId) else nil
-		if mode == "story" and (not storyTeam or not StoryMatch.canPlay(storyTeam, data.storyBeaten)) then
+		local storyTeam = if adminBypass and type(forcedTeamId) == "string"
+			then Teams.get(forcedTeamId)
+			elseif mode == "story" and type(teamId) == "string" then Teams.get(teamId)
+			else nil
+		if
+			not adminBypass
+			and mode == "story"
+			and (not storyTeam or not StoryMatch.canPlay(storyTeam, data.storyBeaten))
+		then
 			return { ok = false, error = "story_locked" }
 		end
-		-- Le serveur revalide toujours la présence à la station (Match amical ou Entraînement).
-		local station = if mode == "training" then "training" else "match"
-		if not StationCheck.at(player, station, STATION_MARGIN) then
-			return { ok = false, error = "not_at_station" }
+		-- FIELD-001 : défi d'un capitaine sur un terrain (4v4 sur place). Le serveur revalide le lieu et la distance.
+		local fieldOpponent = if requestedMode == "field" then FieldOpponents.get(teamId) else nil
+		if requestedMode == "field" then
+			local character = player.Character
+			local root = character and character:FindFirstChild("HumanoidRootPart")
+			if
+				not fieldOpponent
+				or player:GetAttribute("Location") ~= fieldOpponent.location
+				or not (root and root:IsA("BasePart"))
+				or (root.Position - fieldOpponent.position).Magnitude > FieldOpponents.RANGE + 6
+			then
+				return { ok = false, error = "not_at_station" }
+			end
+		else
+			-- Le serveur revalide toujours la présence à la station (Match amical ou Entraînement).
+			local station = if mode == "training" then "training" else "match"
+			if not adminBypass and not StationCheck.at(player, station, STATION_MARGIN) then
+				return { ok = false, error = "not_at_station" }
+			end
 		end
 		-- Match rapide / entraînement en 4v4 ; histoire en 11v11 (composition « full », 11 titulaires requis).
 		local matchFormat = if mode == "story" then StoryMatch.FORMAT else "quick"
@@ -714,37 +645,52 @@ function MatchService.start()
 			return { ok = false, error = "lineup_incomplete" }
 		end
 		-- Le match du tutoriel est toujours un vrai match (station « Match »).
-		local tutorial = mode == "official" and isTutorialMatch(data)
+		local tutorial = mode == "official" and fieldOpponent == nil and isTutorialMatch(data)
 		local level = averageLevel(home)
 		-- Histoire : niveau d'équipe (moyenne des 11 titulaires) au moins égal au minimum de l'équipe adverse.
-		if storyTeam and not StoryMatch.levelOk(storyTeam, level) then
+		if not adminBypass and storyTeam and not StoryMatch.levelOk(storyTeam, level) then
 			return { ok = false, error = "team_level_low", required = storyTeam.levelMin, current = level }
 		end
-		local away = if storyTeam
+		local away = if fieldOpponent
 			then awayTeam(
+				fieldOpponent.team,
+				fieldOpponent.level,
+				fieldOpponent.strength,
+				matchFormat,
+				nil,
+				rarityForLevel(fieldOpponent.level)
+			)
+			elseif storyTeam then awayTeam(
 				storyTeam.displayName,
 				math.max(storyTeam.level, 1),
 				StoryMatch.strength(storyTeam),
 				matchFormat,
-				storyTeam.styles
+				storyTeam.styles,
+				storyTeam.rarity
 			)
 			elseif tutorial then awayTeam(
 				QuickMatch.TUTORIAL_OPPONENT,
 				level,
 				QuickMatch.TUTORIAL_STRENGTH,
-				matchFormat
+				matchFormat,
+				nil,
+				rarityForLevel(level)
 			)
 			elseif mode == "training" then awayTeam(
 				QuickMatch.TRAINING.opponent,
 				level,
 				QuickMatch.TRAINING.strength,
-				matchFormat
+				matchFormat,
+				nil,
+				rarityForLevel(level)
 			)
 			else awayTeam(
 				QuickMatch.OPPONENTS[rng:NextInteger(1, #QuickMatch.OPPONENTS)],
 				level,
 				rng:NextNumber(QuickMatch.STRENGTH_MIN, QuickMatch.STRENGTH_MAX),
-				matchFormat
+				matchFormat,
+				nil,
+				rarityForLevel(level)
 			)
 		local session: Session = {
 			id = HttpService:GenerateGUID(false),
@@ -755,32 +701,73 @@ function MatchService.start()
 			tutorial = tutorial,
 			mode = mode,
 			promptId = 0,
-			pendingPrompt = nil,
-			choice = nil,
 			aborted = false,
 			actions = if storyTeam then StoryMatch.ACTIONS else QuickMatch.ACTIONS,
 			storyTeam = if storyTeam then storyTeam.id else nil,
 			v2Prompt = nil,
 			v2Attack = nil,
 			v2Defense = nil,
+			halftimeOpen = false,
+			halftimeDone = false,
+			format = matchFormat,
+			matchLocation = nil,
 		}
 		sessions[player] = session
-		local runner = if Features.MATCH_V2 and mode == "story" then runV2 else run
-		task.spawn(runner, session)
-		return { ok = true, matchId = session.id }
-	end
+		if fieldOpponent then
+			session.awayColors =
+				{ shirt = fieldOpponent.shirt:ToHex(), shorts = fieldOpponent.shorts:ToHex() }
+		end
 
-	Remotes.MatchChoice.OnServerEvent:Connect(
-		function(player: Player, matchId: unknown, promptId: unknown, choice: unknown)
-			local session = sessions[player]
-			if not session or matchId ~= session.id or promptId ~= session.pendingPrompt then
-				return
-			end
-			if choice == "safe" or choice == "risky" or choice == "technique" then
-				session.choice = choice :: Command
+		-- Terrain du match : celui du lieu où se trouve le coach (Config/MatchVenues). Sans terrain (lobby, bureau),
+		-- le match se joue au Stade National : le serveur y déplace le personnage et mémorise le lieu et le CFrame de
+		-- départ ; MatchReturn les restaure au clic « RETOUR » de l'écran de fin.
+		local currentLocation = player:GetAttribute("Location")
+		local venue = MatchVenues.forLocation(currentLocation)
+		session.venue = if venue then venue.id else "NationalStadium"
+		local destination: CFrame? = nil
+		if not venue then
+			destination = StadiumMap.spawnCFrame()
+			if destination then
+				local matchLocation = "Stadium"
+				local character = player.Character
+				returns[player] = {
+					location = if type(currentLocation) == "string" then currentLocation else nil,
+					cframe = if character then character:GetPivot() else nil,
+				}
+				player:SetAttribute("Location", matchLocation)
+				session.matchLocation = matchLocation
 			end
 		end
-	)
+
+		task.spawn(runV2, session)
+		return {
+			ok = true,
+			matchId = session.id,
+			location = session.matchLocation,
+			destination = destination,
+		}
+	end
+
+	-- Retour au lieu de départ, appelé par le client quand il ferme l'écran de fin.
+	Remotes.MatchReturn.OnServerInvoke = function(player: Player)
+		local saved = returns[player]
+		if not saved or type(saved.location) ~= "string" then
+			return { ok = false, error = "none" }
+		end
+		returns[player] = nil
+		local location = saved.location :: string
+		player:SetAttribute("Location", location)
+		-- Le client se replace au CFrame mémorisé (bureau compris) ; il gère aussi la désassise.
+		return { ok = true, location = location, destination = saved.cframe }
+	end
+
+	-- Panneau du coach : le client signale qu'il a terminé (ou passe), le serveur reprend la seconde mi-temps.
+	Remotes.MatchCoachDone.OnServerEvent:Connect(function(player: Player, matchId: unknown)
+		local session = sessions[player]
+		if session and matchId == session.id and session.halftimeOpen then
+			session.halftimeDone = true
+		end
+	end)
 
 	Remotes.MatchDecision.OnServerEvent:Connect(
 		function(player: Player, promptId: unknown, attack: unknown, defense: unknown)
@@ -804,6 +791,7 @@ function MatchService.start()
 			session.aborted = true -- pas de récompense si le coach quitte en plein match
 			sessions[player] = nil
 		end
+		returns[player] = nil
 	end)
 end
 

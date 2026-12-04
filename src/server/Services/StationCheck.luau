@@ -12,11 +12,19 @@ local StationCheck = {}
 -- `margin` = studs de tolérance au-delà du rayon de la zone (latence, déplacement autorisé).
 function StationCheck.at(player: Player, id: string, margin: number?): boolean
 	local location = player:GetAttribute("Location")
-	if location ~= "Field" and location ~= "Academy" and location ~= "Stadium" then
+	if location ~= "Field" and location ~= "Academy" and location ~= "Stadium" and location ~= "Nova" then
 		return false
 	end
 	local station: BasePart?
-	if id == "bus" then
+	if location == "Nova" then
+		-- Stade Invasion Nova : point de match posé dans la carte (StationId = "match").
+		local maps = workspace:FindFirstChild("Maps")
+		local map = if maps then maps:FindFirstChild("InvasionNova") else nil
+		local found = if map then map:FindFirstChild("Nova_MatchPoint") else nil
+		if found and found:IsA("BasePart") then
+			station = found :: BasePart
+		end
+	elseif id == "bus" then
 		-- Le repère du bus vit à côté du modèle TeamBus, pas dans le dossier des stations.
 		station = Hub.part(Hub.BUS_POINT)
 	else

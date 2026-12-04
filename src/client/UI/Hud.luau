@@ -12,12 +12,13 @@ local UIImages = require(Config:WaitForChild("UIImages"))
 local Theme = require(script.Parent.Theme)
 local C = require(script.Parent.Components)
 local Layout = require(script.Parent.Layout)
+local HudV2 = require(script.Parent.HudV2)
 
 local color = Theme.Color
 local font = Theme.Font
 
-export type ButtonId = "coach" | "squad" | "training" | "field" | "recruit" | "shop" | "office"
-export type Mode = "Office" | "Field" | "Academy" | "Stadium"
+export type ButtonId = "coach" | "squad" | "training" | "field" | "recruit" | "shop" | "office" | "map"
+export type Mode = "Office" | "Field" | "Academy" | "Stadium" | "College"
 
 export type Hud = {
 	gui: ScreenGui,
@@ -26,7 +27,7 @@ export type Hud = {
 	setLocked: (allowed: string?) -> (),
 	setEnabled: (enabled: boolean) -> (),
 	setMode: (mode: Mode) -> (),
-	setClub: (clubName: string, coachName: string, palette: any, crest: any) -> (),
+	setClub: (clubName: string, coachName: string, palette: any, crest: any, crestImageId: string?) -> (),
 	setWallet: (prestige: string, notoriety: string) -> (),
 	toast: (message: string, isError: boolean?) -> (),
 }
@@ -34,9 +35,12 @@ export type Hud = {
 type CellDef = {
 	id: ButtonId,
 	label: string,
-	color: Color3,
+	color: Color3, -- barrette (couleur vive)
+	body: Color3, -- corps de la cellule (§ 9.1.7)
 	icon: string,
+	legacyIcon: string?,
 	modes: { [Mode]: boolean },
+	always: boolean?, -- toujours actif (carte : accessible à tout moment, même pendant le tutoriel)
 }
 
 -- Cellules : ordre de la spec (Coach, Effectif, Entraînement, Terrain, Recrutement, Boutique).
@@ -44,51 +48,74 @@ local CELLS: { CellDef } = {
 	{
 		id = "coach",
 		label = "COACH",
-		color = color.orange,
-		icon = "icon_coach",
-		modes = { Office = true },
+		color = Color3.fromHex("FF8A1F"),
+		body = Color3.fromHex("6E2E26"),
+		icon = "menu_coach",
+		legacyIcon = "icon_coach",
+		modes = { Office = true, College = true },
 	},
 	{
 		id = "squad",
 		label = "EFFECTIF",
 		color = Color3.fromHex("2F7BFF"),
-		icon = "icon_squad",
-		modes = { Office = true, Field = true, Academy = true, Stadium = true },
+		body = Color3.fromHex("203A8A"),
+		icon = "menu_effectif",
+		legacyIcon = "icon_squad",
+		modes = { Office = true, Field = true, Academy = true, Stadium = true, College = true },
 	},
 	{
 		id = "training",
 		label = "ENTRAÎNEMENT",
 		color = Color3.fromHex("3FD6A8"),
-		icon = "icon_training",
-		modes = { Office = true, Field = true, Academy = true, Stadium = true },
+		body = Color3.fromHex("3FD6A8"),
+		icon = "menu_entrainement",
+		legacyIcon = "icon_training",
+		modes = { Office = true, Field = true, Academy = true, Stadium = true, College = true },
 	},
 	{
 		id = "field",
 		label = "TERRAIN",
 		color = Color3.fromHex("3FB8FF"),
-		icon = "icon_field",
-		modes = { Office = true, Academy = true, Stadium = true },
+		body = Color3.fromHex("28508A"),
+		icon = "menu_terrain",
+		legacyIcon = "icon_field",
+		modes = { Office = true, Academy = true, Stadium = true, College = true },
 	},
 	{
 		id = "recruit",
 		label = "RECRUTEMENT",
-		color = Color3.fromHex("FF5A36"),
-		icon = "icon_recruit",
-		modes = { Office = true, Field = true },
+		color = Color3.fromHex("E8333A"),
+		body = Color3.fromHex("78302A"),
+		icon = "menu_recrutement",
+		legacyIcon = "icon_recruit",
+		modes = { Office = true, Field = true, College = true },
 	},
 	{
 		id = "shop",
 		label = "BOUTIQUE",
-		color = color.yellow,
-		icon = "icon_shop",
-		modes = { Office = true, Field = true, Academy = true, Stadium = true },
+		color = Color3.fromHex("FFD23F"),
+		body = Color3.fromHex("735A33"),
+		icon = "menu_boutique",
+		legacyIcon = "icon_shop",
+		modes = { Office = true, Field = true, Academy = true, Stadium = true, College = true },
 	},
 	{
 		id = "office",
 		label = "BUREAU",
-		color = color.cyan,
-		icon = "icon_field",
-		modes = { Field = true, Academy = true, Stadium = true },
+		color = Color3.fromHex("C9CFDA"),
+		body = Color3.fromHex("3A3F5C"),
+		icon = "menu_bureau",
+		legacyIcon = "icon_field",
+		modes = { Field = true, Academy = true, Stadium = true, College = true },
+	},
+	{
+		id = "map",
+		label = "CARTE",
+		color = Color3.fromHex("3FD6A8"),
+		body = Color3.fromHex("245A55"),
+		icon = "menu_carte",
+		modes = { Office = true, Field = true, Academy = true, Stadium = true, College = true },
+		always = true,
 	},
 }
 
@@ -97,10 +124,9 @@ local PRIMARY: { [Mode]: { id: ButtonId, label: string } } = {
 	Field = { id = "office", label = "RETOUR AU BUREAU" },
 	Academy = { id = "field", label = "RETOUR AU TERRAIN" },
 	Stadium = { id = "field", label = "RETOUR AU TERRAIN" },
+	College = { id = "office", label = "BUREAU DU COACH" },
 }
 
-local CELL_SIZE = 84
-local CELL_GAP = 12
 local Hud = {}
 
 local function box(
@@ -122,112 +148,102 @@ local function box(
 	return f
 end
 
--- Cellule à coins coupés : tranche, fond nuit, cœur coloré, contour, icône, infobulle.
+-- Cellule HUD v2 (PROMPT_UI_Hub_v3.md § 9.1) : pile d'images Desktop 140 × 146, cotes en px de référence 1080p.
+-- corps (teinté couleur du corps) → ombrage → icône 64 → barrette (couleur vive) ; étiquette de survol à droite.
+local CELL_W, CELL_H, CELL_STEP = 140, 146, 144
+local BODY_LIGHT = { training = true } -- corps clair : texte de l'étiquette en encre
+
+local function zoneText(
+	parent: Instance,
+	x: number,
+	y: number,
+	w: number,
+	h: number,
+	maxSize: number
+): TextLabel
+	local label = Instance.new("TextLabel")
+	label.BackgroundTransparency = 1
+	label.Position = UDim2.fromOffset(x, y)
+	label.Size = UDim2.fromOffset(w, h)
+	label.FontFace = font.title
+	label.TextXAlignment = Enum.TextXAlignment.Left
+	label.TextYAlignment = Enum.TextYAlignment.Center
+	label.TextColor3 = color.white
+	label.Parent = parent
+	C.fit(label, maxSize)
+	return label
+end
+
+local function image(
+	parent: Instance,
+	key: string,
+	x: number,
+	y: number,
+	w: number,
+	h: number,
+	z: number
+): ImageLabel
+	local img = Instance.new("ImageLabel")
+	img.BackgroundTransparency = 1
+	img.Position = UDim2.fromOffset(x, y)
+	img.Size = UDim2.fromOffset(w, h)
+	img.Image = UIImages.get(key) or ""
+	img.ZIndex = z
+	img.Parent = parent
+	return img
+end
+
 local function makeCell(parent: Instance, x: number, y: number, def: CellDef): (TextButton, Frame, ImageLabel)
 	local root = Instance.new("Frame")
+	root.Name = "Cell_" .. def.id
 	root.BackgroundTransparency = 1
 	root.Position = UDim2.fromOffset(x, y)
-	root.Size = UDim2.fromOffset(CELL_SIZE, CELL_SIZE + 6)
+	root.Size = UDim2.fromOffset(CELL_W, CELL_H)
 	root.Parent = parent
 
-	local tranche = Instance.new("ImageLabel")
-	tranche.BackgroundTransparency = 1
-	tranche.Position = UDim2.fromOffset(3, 6)
-	tranche.Size = UDim2.fromOffset(CELL_SIZE, CELL_SIZE)
-	tranche.Image = UIImages.get("sprite_cell") or ""
-	tranche.ImageColor3 = color.abyss
-	tranche.ImageTransparency = 0.3
-	tranche.Parent = root
-
-	local bg = Instance.new("ImageLabel")
-	bg.BackgroundTransparency = 1
-	bg.Size = UDim2.fromOffset(CELL_SIZE, CELL_SIZE)
-	bg.Image = UIImages.get("sprite_cell") or ""
-	bg.ImageColor3 = color.night
-	bg.ImageTransparency = 0.1
-	bg.ZIndex = 2
-	bg.Parent = root
-
-	local heart = Instance.new("ImageLabel")
-	heart.BackgroundTransparency = 1
-	heart.AnchorPoint = Vector2.new(0.5, 0.5)
-	heart.Position = UDim2.fromScale(0.5, 0.5)
-	heart.Size = UDim2.fromOffset(CELL_SIZE - 16, CELL_SIZE - 16)
-	heart.Image = UIImages.get("sprite_cell") or ""
-	heart.ImageColor3 = def.color
-	heart.ImageTransparency = 0.82
-	heart.ZIndex = 3
-	heart.Parent = root
-
-	local ring = Instance.new("ImageLabel")
-	ring.BackgroundTransparency = 1
-	ring.Size = UDim2.fromOffset(CELL_SIZE, CELL_SIZE)
-	ring.Image = UIImages.get("sprite_cell_ring") or ""
-	ring.ImageColor3 = color.white
-	ring.ImageTransparency = 0.25
-	ring.ZIndex = 4
-	ring.Parent = root
-
-	local icon = Instance.new("ImageLabel")
-	icon.BackgroundTransparency = 1
-	icon.AnchorPoint = Vector2.new(0.5, 0.5)
-	icon.Position = UDim2.fromScale(0.5, 0.5)
-	icon.Size = UDim2.fromOffset(44, 44)
-	icon.Image = UIImages.get(def.icon) or ""
-	icon.ImageColor3 = color.white
-	icon.ZIndex = 5
-	icon.Parent = root
-
-	-- Liseré inférieur à la couleur de la cellule.
-	local strip = box(root, 15, CELL_SIZE - 10, CELL_SIZE - 30, 5, def.color, 0)
-	strip.ZIndex = 6
+	local body = image(root, "menu_cell_normal", 0, 0, CELL_W, CELL_H, 2)
+	body.ImageColor3 = def.body
+	image(root, "menu_cell_shade", 0, 0, CELL_W, CELL_H, 3)
+	local icon = image(root, def.icon, 38, 32, 64, 64, 4)
+	if icon.Image == "" and def.legacyIcon then
+		icon.Image = UIImages.get(def.legacyIcon) or ""
+	end
+	local bar = image(root, "menu_cell_bar", 16, 110, 108, 21, 5)
+	bar.ImageColor3 = def.color
 
 	local button = Instance.new("TextButton")
 	button.Name = "Cell_" .. def.id
 	button.Text = ""
 	button.AutoButtonColor = false
 	button.BackgroundTransparency = 1
-	button.Size = UDim2.fromOffset(CELL_SIZE, CELL_SIZE)
+	button.Size = UDim2.fromScale(1, 1)
 	button.ZIndex = 7
 	button.Parent = root
 
 	local scale = Instance.new("UIScale")
 	scale.Parent = root
 
-	-- Infobulle (§ 5).
-	local tooltip = Instance.new("Frame")
+	-- Étiquette de survol (§ 9.1.6) : 482 × 66 à droite du panneau, alignée sur la cellule.
+	local tooltip = image(root, "menu_label", 0, 37, 482, 66, 8)
 	tooltip.Name = "Tooltip"
-	tooltip.BackgroundColor3 = def.color
-	tooltip.BorderSizePixel = 0
-	tooltip.Position = UDim2.fromOffset(CELL_SIZE + 14, CELL_SIZE / 2 - 18)
-	tooltip.Size = UDim2.fromOffset(210, 36)
+	tooltip.ImageColor3 = def.body
 	tooltip.Visible = false
-	tooltip.ZIndex = 8
-	tooltip.Parent = root
-	C.corner(tooltip, Theme.CORNER_SMALL)
-	local label = C.text({
-		text = def.label,
-		font = font.title,
-		size = 17,
-		color = color.night,
-		align = Enum.TextXAlignment.Center,
-		parent = tooltip,
-	})
-	label.AutomaticSize = Enum.AutomaticSize.None
-	label.Size = UDim2.fromScale(1, 1)
-	label.TextYAlignment = Enum.TextYAlignment.Center
+	local label = zoneText(tooltip, 40, 9, 400, 48, 30)
+	label.Text = def.label
+	label.ZIndex = 9
+	label.TextColor3 = if BODY_LIGHT[def.id] then Color3.fromHex("0B1430") else color.white
 
-	local selected = false
 	local hovered = false
 	local function refreshStyle()
-		local active = hovered or selected
-		bg.ImageColor3 = if active then def.color else color.night
-		bg.ImageTransparency = if active then 0 else 0.1
-		heart.ImageTransparency = if active then 0.55 else 0.82
-		ring.ImageTransparency = if active then 0 else 0.25
-		icon.ImageColor3 = if active then color.night else color.white
+		local active = root:GetAttribute("CellActive") == true
+		body.Image = UIImages.get(
+			if not active then "menu_cell_grise" elseif hovered then "menu_cell_survol" else "menu_cell_normal"
+		) or ""
+		scale.Scale = if hovered and active then 1.05 else 1
 		tooltip.Visible = hovered
+		root.ZIndex = if hovered then 10 else 1 -- étiquette au-dessus des cellules voisines
 	end
+	root:GetAttributeChangedSignal("CellActive"):Connect(refreshStyle)
 	button.MouseEnter:Connect(function()
 		hovered = true
 		refreshStyle()
@@ -238,9 +254,6 @@ local function makeCell(parent: Instance, x: number, y: number, def: CellDef): (
 	end)
 	button.MouseButton1Down:Connect(function()
 		Theme.tween(scale, Theme.Tween.pressDown, { Scale = 0.96 })
-	end)
-	button.MouseButton1Up:Connect(function()
-		Theme.tween(scale, Theme.Tween.pressUp, { Scale = 1 })
 	end)
 	button.Activated:Connect(function()
 		Theme.tween(scale, Theme.Tween.pressUp, { Scale = 1 })
@@ -276,44 +289,43 @@ function Hud.mount(playerGui: PlayerGui): Hud
 	local shadeLeft = shade("ShadeLeft", 0, 0.25)
 	local shadeTop = shade("ShadeTop", 90, 0.3)
 
-	-- ─── Plaque du club (§ 5, comme l'en-tête du § 2) ─────────────────────
-	local plaque = box(groups.TopLeft, -30, 14, 400, 66, nil, 1)
-	plaque.Name = "Plaque"
-	C.slant(plaque, Vector2.new(400, 66), color.night, 0.05)
-	local schoolBlock = box(plaque, 0, 0, 92, 66, Theme.School.primary, 0)
-	local crest = C.crest(schoolBlock, 40)
-	crest.frame.AnchorPoint = Vector2.new(0.5, 0.5)
-	crest.frame.Position = UDim2.new(0.5, 15, 0.5, 0)
-	box(plaque, 0, 63, 410, 3, color.cyan, 0)
-	local clubName = C.text({ text = "", font = font.title, size = 20, color = color.white, parent = plaque })
-	clubName.AutomaticSize = Enum.AutomaticSize.None
-	clubName.Position = UDim2.fromOffset(116, 9)
-	clubName.Size = UDim2.fromOffset(280, 26)
-	clubName.TextWrapped = false
-	clubName.TextTruncate = Enum.TextTruncate.AtEnd
-	local coachName = C.text({ text = "", font = font.ui, size = 12, color = color.dim, parent = plaque })
-	coachName.AutomaticSize = Enum.AutomaticSize.None
-	coachName.Position = UDim2.fromOffset(118, 37)
-	coachName.Size = UDim2.fromOffset(270, 18)
-	coachName.TextWrapped = false
-	coachName.TextTruncate = Enum.TextTruncate.AtEnd
+	-- HUD v2 (PROMPT_UI_Hub_v3.md § 9) : calques 1920 × 1080 accrochés aux coins (cotes de Desktop telles quelles).
+	local topLeft = HudV2.corner(gui, Vector2.new(0, 0), 2)
+	local topRight = HudV2.corner(gui, Vector2.new(1, 0), 2)
+	local bottomRight = HudV2.corner(gui, Vector2.new(1, 1), 2)
 
-	-- ─── Monnaies (haut droite, § 9) ──────────────────────────────────────
-	local wallet = Instance.new("Frame")
-	wallet.Name = "Wallet"
-	wallet.BackgroundTransparency = 1
-	wallet.Size = UDim2.fromOffset(0, 40)
-	wallet.AutomaticSize = Enum.AutomaticSize.X
-	L.place("TopRight", wallet, 24, 26)
-	local walletList = C.list(wallet, 22, true) -- écart ≥ débord de l’icône (14) + 8
-	walletList.HorizontalAlignment = Enum.HorizontalAlignment.Right
-	local prestigeCapsule = C.currency(wallet, "prestige", 1)
-	local notorietyCapsule = C.currency(wallet, "notoriety", 2)
+	-- ─── Plaque du club (§ 9.2) ───────────────────────────────────────────
+	local plaque = HudV2.image(topLeft, "hub_club_plate", 0, 0, 712, 110, 2, nil, Rect.new(60, 0, 652, 110))
+	plaque.Name = "Plaque"
+	local schoolBlock = HudV2.image(plaque, "hub_club_accent", 0, 0, 112, 110, 3, Theme.School.primary)
+	local crest = C.crest(schoolBlock, 78)
+	crest.frame.Position = UDim2.fromOffset(14, 10)
+	-- Écusson-image du club (ONBOARD-001), prioritaire quand il existe.
+	local crestImage = HudV2.image(schoolBlock, "", 14, 10, 78, 78, 4)
+	crestImage.Name = "CrestImage"
+	crestImage.ScaleType = Enum.ScaleType.Fit
+	crestImage.Visible = false
+	HudV2.image(plaque, "hub_club_rule", 0, 94, 712, 16, 3, nil, Rect.new(8, 0, 704, 16))
+	local clubName = HudV2.zone(plaque, "", 120, 14, 560, 40, 30, font.title, color.white, nil, 4)
+	local coachName = HudV2.zone(plaque, "", 122, 58, 560, 26, 18, font.uiBold, HudV2.DIM, nil, 4)
+
+	-- ─── Monnaies (§ 9.3) ─────────────────────────────────────────────────
+	local prestigeAmount = HudV2.currency(topRight, HudV2.CURRENCY_X[1], 21, "cur_prestige")
+	local notorietyAmount = HudV2.currency(topRight, HudV2.CURRENCY_X[2], 21, "cur_notoriete")
 
 	-- ─── Menu en cellules (2 colonnes, centres x 82 / 178, y 192…) ────────
-	local menu =
-		box(groups.TopLeft, 40, 150, CELL_SIZE * 2 + CELL_GAP, CELL_SIZE * 3 + CELL_GAP * 2 + 6, nil, 1)
+	-- HUD v2 (§ 9.1) : panneau 9-slice à (24, 150), 312 px de large, hauteur = rangées visibles (plus de trou).
+	local menu = box(topLeft, 24, 150, 312, 48, nil, 1)
 	menu.Name = "Menu"
+	local menuPanel = Instance.new("ImageLabel")
+	menuPanel.Name = "Panel"
+	menuPanel.BackgroundTransparency = 1
+	menuPanel.Size = UDim2.fromScale(1, 1)
+	menuPanel.Image = UIImages.get("menu_panel") or ""
+	menuPanel.ScaleType = Enum.ScaleType.Slice
+	menuPanel.SliceCenter = Rect.new(24, 24, 288, 428)
+	menuPanel.ZIndex = 1
+	menuPanel.Parent = menu
 	-- Mobile : une cellule fait au moins 64 px réels (§ 10) ; le menu grossit depuis son coin haut gauche.
 	local menuScale = Instance.new("UIScale")
 	menuScale.Parent = menu
@@ -322,12 +334,8 @@ function Hud.mount(playerGui: PlayerGui): Hud
 	local roots = {} :: { [ButtonId]: Frame }
 	local icons = {} :: { [ButtonId]: ImageLabel }
 	local callbacks: { (id: ButtonId) -> () } = {}
-	for index, def in CELLS do
-		local col = (index - 1) % 2
-		local rowIndex = math.floor((index - 1) / 2)
-		local x = col * (CELL_SIZE + CELL_GAP)
-		local y = rowIndex * (CELL_SIZE + CELL_GAP)
-		local button, cellRoot, icon = makeCell(menu, x, y, def)
+	for _, def in CELLS do
+		local button, cellRoot, icon = makeCell(menu, 12, 12, def)
 		buttons[def.id] = button
 		roots[def.id] = cellRoot
 		icons[def.id] = icon
@@ -342,11 +350,51 @@ function Hud.mount(playerGui: PlayerGui): Hud
 
 	-- ─── Action du moment (bas droite, cyan) ─────────────────────────────
 	local mode: Mode = "Office"
-	-- PressButton cyan 236×64 en (986, 622) de la maquette → 38 px du bord droit, 28 du bas.
-	-- Maquette Arene_HUD : bouton 247×69, double chevron.
-	local primaryAction =
-		C.pressButton(groups.BottomRight, Vector2.new(247, 69), color.cyan, color.cyanDeep, "")
-	L.place("BottomRight", primaryAction.frame, 38, 28)
+	-- Bouton contextuel (§ 9.4) : `btn_contexte_<état>` 557 × 123 à (1350, 925) ; texte (140, 14, 380, 90) 33, +7 px pressé.
+	local actionFace = HudV2.image(bottomRight, "hub_btn_contexte_normal", 1350, 925, 557, 123, 3)
+	actionFace.Name = "PressButton"
+	local actionText =
+		HudV2.zone(actionFace, "", 140, 14, 380, 90, 33, font.title, HudV2.INK, Enum.TextXAlignment.Left, 4)
+	local actionHit = HudV2.hit(actionFace, 5)
+	local actionEnabled, actionHover, actionPressed = true, false, false
+	local function paintAction()
+		local state = if not actionEnabled
+			then "grise"
+			elseif actionPressed then "presse"
+			elseif actionHover then "survol"
+			else "normal"
+		actionFace.Image = UIImages.get("hub_btn_contexte_" .. state) or ""
+		actionText.Position = UDim2.fromOffset(140, if actionPressed then 21 else 14)
+		actionText.TextTransparency = if actionEnabled then 0 else 0.5
+	end
+	actionHit.MouseEnter:Connect(function()
+		actionHover = true
+		paintAction()
+	end)
+	actionHit.MouseLeave:Connect(function()
+		actionHover, actionPressed = false, false
+		paintAction()
+	end)
+	actionHit.MouseButton1Down:Connect(function()
+		actionPressed = true
+		paintAction()
+	end)
+	actionHit.MouseButton1Up:Connect(function()
+		actionPressed = false
+		paintAction()
+	end)
+	local primaryAction = {
+		button = actionHit,
+		setAction = function(text: string)
+			actionText.Text = text
+		end,
+		setEnabled = function(value: boolean)
+			actionEnabled = value
+			actionHit.Active = value
+			actionHit.Interactable = value
+			paintAction()
+		end,
+	}
 	primaryAction.button.Activated:Connect(function()
 		if not primaryAction.button.Active then
 			return
@@ -380,12 +428,38 @@ function Hud.mount(playerGui: PlayerGui): Hud
 	local locked: string? = nil
 	local enabled = true
 
+	-- Le menu tient toujours dans la hauteur du repère 1080 (sous la plaque).
+	local function fitMenu()
+		menuScale.Scale = math.min(1, (HudV2.REF_H - 150 - 12) / math.max(1, menu.Size.Y.Offset))
+	end
+
 	local function refreshButtons()
+		-- Grille recalculée sur les cellules VISIBLES (§ 9.1) : 2 colonnes, dernière centrée si n impair.
+		local visible = {}
+		for _, def in CELLS do
+			if def.modes[mode] == true then
+				table.insert(visible, def)
+			end
+		end
+		local n = #visible
+		local rows = math.ceil(n / 2)
+		menu.Size = UDim2.fromOffset(312, rows * CELL_STEP + 48)
+		fitMenu()
+		for i, def in visible do
+			local c, r = (i - 1) % 2, math.floor((i - 1) / 2)
+			local x = 12 + c * CELL_STEP + (if n % 2 == 1 and i == n then 72 else 0)
+			local cellRoot = roots[def.id]
+			cellRoot.Position = UDim2.fromOffset(x, 12 + r * CELL_STEP)
+			local tooltip = cellRoot:FindFirstChild("Tooltip")
+			if tooltip and tooltip:IsA("GuiObject") then
+				tooltip.Position = UDim2.fromOffset(322 - x, 37)
+			end
+		end
 		for _, def in CELLS do
 			local cellRoot = roots[def.id]
 			local shown = def.modes[mode] == true
 			cellRoot.Visible = shown
-			local active = shown and enabled and (locked == nil or locked == def.id)
+			local active = shown and enabled and (def.always == true or locked == nil or locked == def.id)
 			buttons[def.id].Active = active
 			buttons[def.id].Interactable = active
 			icons[def.id].ImageTransparency = if active then 0 else 0.5
@@ -402,10 +476,7 @@ function Hud.mount(playerGui: PlayerGui): Hud
 		local s = L.scale
 		shadeLeft.Size = UDim2.new(0, 420 * s, 1, 0)
 		shadeTop.Size = UDim2.new(1, 0, 0, 110 * s)
-		menuScale.Scale = math.max(1, 64 / (CELL_SIZE * s))
-		local hitHeight = math.max(70, 56 / s)
-		primaryAction.button.Size = UDim2.new(1, 0, 0, hitHeight)
-		primaryAction.button.Position = UDim2.fromOffset(0, (70 - hitHeight) / 2)
+		fitMenu()
 	end
 	L.onChanged(relayout)
 	relayout()
@@ -428,17 +499,29 @@ function Hud.mount(playerGui: PlayerGui): Hud
 			mode = newMode
 			refreshButtons()
 		end,
-		setClub = function(club, coach, palette, crestDef)
+		setClub = function(club, coach, palette, crestDef, crestImageId)
 			clubName.Text = string.upper(club) -- charte Arène : capitales
 			coachName.Text = string.upper(coach)
-			crest.set(palette, crestDef)
+			if crestImageId then
+				crestImage.Image = crestImageId
+				crestImage.Visible = true
+				crest.frame.Visible = false
+			else
+				crestImage.Visible = false
+				crest.frame.Visible = true
+				crest.set(palette, crestDef)
+			end
 			if palette and palette.primary then
-				schoolBlock.BackgroundColor3 = palette.primary
+				schoolBlock.ImageColor3 = palette.primary
 			end
 		end,
 		setWallet = function(prestige, notoriety)
-			prestigeCapsule.set(prestige)
-			notorietyCapsule.set(notoriety)
+			local function amount(text: string): string
+				local n = tonumber((text:gsub("[^%d]", "")))
+				return if n then HudV2.thousands(n) else text
+			end
+			prestigeAmount.Text = amount(prestige)
+			notorietyAmount.Text = amount(notoriety)
 		end,
 		toast = function(message, isError)
 			toastToken += 1

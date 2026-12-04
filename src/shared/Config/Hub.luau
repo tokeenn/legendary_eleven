@@ -20,12 +20,14 @@ export type Station = {
 
 local Hub = {}
 
-Hub.MAP_NAME = "Tilleuls"
+Hub.MAP_NAME = "Lobby"
 Hub.GEOMETRY = "Hub"
 Hub.HOLO = "HubHolo"
 Hub.SPAWN_MARKER = "HubSpawn"
 Hub.PLAZA = "Hub_Plaza"
 Hub.METER = 3.571 -- studs par mètre Blender
+-- Origine du lobby de nuit « Place des Légendes » (place 60 × 40 m, loin du collège des Tilleuls).
+Hub.LOBBY_ORIGIN = Vector3.new(4000, 54.582, 4000)
 
 -- Pôles de build_hub.py : les pièces importées servent de repère (nord = côté Invocation / Tactiques).
 Hub.POLE_INVOCATION = "Hub_Invocation"
@@ -77,18 +79,22 @@ for _, station in Hub.STATIONS do
 	Hub.BY_ID[station.id] = station
 end
 
+-- Icônes v2 des stations (Config/UIImages, clés station_*) ; le bus n'est pas une Station.
+Hub.STATION_ICON = {
+	invocation = "station_invocation",
+	tactics = "station_tactiques",
+	cosmetics = "station_cosmetiques",
+	match = "station_match_amical",
+	training = "station_entrainement",
+	bus = "station_bus",
+} :: { [string]: string }
+
 -- Zones des stations : y entrer déclenche l'action (plus de touche E).
 Hub.ZONE_RADIUS = 8 -- studs
 Hub.BUS_ZONE_RADIUS = 6 -- studs, devant la porte du bus
 
--- Lampadaires de la place (build_hub.py : un emplacement sur deux du pourtour, hors allée d'entrée).
+-- Plus de lampadaires générés : le lobby de nuit a ses 96 lumières (Config/LobbyLights).
 Hub.LAMPS = {} :: { Vector3 }
-for i = 0, 11 do
-	local a = 2 * math.pi * (i + 0.5) / 12
-	if i % 2 == 1 and math.sin(a) >= -0.9 then
-		table.insert(Hub.LAMPS, Vector3.new(22.6 * math.cos(a), 22.6 * math.sin(a), 4.35))
-	end
-end
 
 local function geometry(): Instance?
 	local map = workspace:FindFirstChild(Hub.MAP_NAME)
@@ -106,13 +112,20 @@ function Hub.frame(): CFrame?
 	local plaza = Hub.part(Hub.PLAZA)
 	local north, cosmetics, match =
 		Hub.part(Hub.POLE_INVOCATION), Hub.part(Hub.POLE_COSMETICS), Hub.part(Hub.POLE_MATCH)
-	if not plaza or not north or not cosmetics or not match then
-		return nil
+	if plaza and north and cosmetics and match then
+		local origin = plaza.Position + Vector3.new(0, plaza.Size.Y / 2, 0)
+		local eastVector = match.Position - cosmetics.Position
+		local east = Vector3.new(eastVector.X, 0, eastVector.Z).Unit
+		return CFrame.fromMatrix(origin, east, Vector3.yAxis)
 	end
-	local origin = plaza.Position + Vector3.new(0, plaza.Size.Y / 2, 0)
-	local eastVector = match.Position - cosmetics.Position
-	local east = Vector3.new(eastVector.X, 0, eastVector.Z).Unit
-	return CFrame.fromMatrix(origin, east, Vector3.yAxis)
+	-- Nouveau lobby (import Coeur/Ville/Fond) : les repères d'origine ne sont plus dans la map,
+	-- on retombe sur l'origine connue pour que HubService construise les stations.
+	-- Repli = centre de la place (repère Hub_Plaza du lobby réimporté, 71 studs au nord de l'origine), pour que
+	-- l'arrivée regarde la place même si les repères ne sont pas encore streamés chez le client.
+	if Hub.MAP_NAME == "Lobby" and workspace:FindFirstChild("Lobby") then
+		return CFrame.new(Hub.LOBBY_ORIGIN + Vector3.new(0, 0, 71))
+	end
+	return nil
 end
 
 -- Position hub (mètres Blender relatifs au centre : x est, y nord, z haut) → monde.
@@ -131,12 +144,15 @@ Hub.BUS_POINT = "Bus_TravelPoint" -- repère devant la porte du bus (bouton « M
 -- Arrivée au terrain : devant la porte du bus garé au centre de la place, dos au bus (face à l'allée).
 function Hub.arrivalCFrame(): CFrame?
 	local frame = Hub.frame()
-	local marker = Hub.part(Hub.SPAWN_MARKER)
-	if not frame or not marker then
+	if not frame then
 		return nil
 	end
-	local position = marker.Position + Vector3.new(0, 3, 0)
-	return CFrame.lookAt(position, position + frame.ZVector)
+	local marker = Hub.part(Hub.SPAWN_MARKER)
+	local position = if marker
+		then marker.Position + Vector3.new(0, 3, 0)
+		else frame.Position + Vector3.new(14, 3, 3)
+	-- Face à la place (le spawn est au bord sud, la place au nord) : le joueur voit le lobby en arrivant.
+	return CFrame.lookAt(position, Vector3.new(frame.Position.X, position.Y, frame.Position.Z))
 end
 
 return Hub

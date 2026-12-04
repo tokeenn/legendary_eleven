@@ -19,7 +19,8 @@ export type Pack = {
 	highlight: string, -- ligne d'avantage au-dessus des étoiles
 	description: string,
 	accent: string, -- clé de Theme.Accent (un seul accent par écran)
-	image: string, -- clé de Config/UIImages (fond de bannière)
+	image: string, -- clé de Config/UIImages (emblème du pack)
+	banner: string, -- clé de Config/UIImages (bannière plein cadre)
 	rates: { [Rarity]: number }, -- pourcentages, total = 100
 	showcase: { Rarity }, -- raretés mises en avant à gauche (les plus hautes)
 	featured: Rarity, -- « Recrue vedette »
@@ -49,6 +50,7 @@ RecruitPacks.LIST = {
 		description = "Le dossier de base du collège : des recrues de tous les postes et de tous les clubs.",
 		accent = "tilleuls",
 		image = "pack_tilleuls",
+		banner = "banner_tilleuls",
 		rates = { Common = 70, Rare = 22, Epic = 6.5, Legendary = 1.5 },
 		showcase = { "Legendary" },
 		featured = "Legendary",
@@ -68,6 +70,7 @@ RecruitPacks.LIST = {
 		description = "Des recrues formées dans la halle royale de l'Académie. Débloqué au palier de notoriété National.",
 		accent = "elite",
 		image = "pack_elite",
+		banner = "banner_elite",
 		rates = { Common = 40, Rare = 38, Epic = 15, Legendary = 6, Mythic = 1 },
 		showcase = { "Mythic", "Legendary" },
 		featured = "Mythic",
@@ -88,6 +91,7 @@ RecruitPacks.LIST = {
 		description = "Le pack du tournoi, révélé au Grand Stade National de nuit, devant 35 000 supporters.",
 		accent = "tournoi",
 		image = "pack_tournoi",
+		banner = "banner_tournoi",
 		rates = { Common = 50, Rare = 30, Epic = 14, Legendary = 5, Mythic = 0.9, Secret = 0.1 },
 		showcase = { "Secret", "Mythic", "Legendary" },
 		featured = "Secret",
@@ -108,6 +112,7 @@ RecruitPacks.LIST = {
 		description = "Bientôt : recrute un joueur précis contre de la Notoriété.",
 		accent = "stadium",
 		image = "pack_cible",
+		banner = "banner_cible",
 		rates = { Common = 100 },
 		showcase = {},
 		featured = "Common",

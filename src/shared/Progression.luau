@@ -53,29 +53,41 @@ local function zero(): StatBlock
 	return { kick = 0, body = 0, control = 0, guard = 0, speed = 0, stamina = 0, guts = 0 }
 end
 
--- Stats effectives = base + croissance (niveau × poste × rareté) [+ titres, à venir].
--- `trained` et `equipment` restent acceptés pour compatibilité ; depuis GD-001 (2026-11-29), les points
--- d'entraînement sont convertis en objets d'XP et l'équipement est remplacé par les titres : ne plus les passer.
+-- Stats effectives. Avec `cap` (DATA-002, plafond niveau 99 du personnage) : la valeur de niveau monte
+-- linéairement de `base` (niveau 1) à 75 % du plafond au niveau max de la rareté ; `trained` ajoute les points
+-- d'entraînement, puis la stat est bornée par `cap`. Sans `cap` : ancienne courbe (base + croissance × niveau).
+-- `equipment` reste accepté pour compatibilité (remplacé par les titres).
 function Progression.computeStats(
 	base: StatBlock,
 	role: Techniques.Role,
 	rarity: Rarities.Rarity,
 	level: number,
 	trained: StatBlock?,
-	equipment: { { [PlayerStats.StatId]: number } }?
+	equipment: { { [PlayerStats.StatId]: number } }?,
+	cap: StatBlock?
 ): StatBlock
 	local growth = PlayerStats.GROWTH_BY_ROLE[role]
 	local rarityGrowth = Rarities.INFO[rarity].growth
+	local maxLevel = Progression.maxLevel(rarity)
+	local levelFraction = if maxLevel > 1 then math.clamp((level - 1) / (maxLevel - 1), 0, 1) else 1
 	local result = zero()
 	for _, stat in PlayerStats.ORDER do
-		local value = base[stat] + growth[stat] * rarityGrowth * (level - 1)
+		local value
+		if cap and cap[stat] then
+			value = base[stat] + (cap[stat] * 0.75 - base[stat]) * levelFraction
+		else
+			value = base[stat] + growth[stat] * rarityGrowth * (level - 1)
+		end
 		if trained then
-			value += trained[stat]
+			value += trained[stat] or 0
 		end
 		if equipment then
 			for _, bonus in equipment do
 				value += bonus[stat] or 0
 			end
+		end
+		if cap and cap[stat] then
+			value = math.min(value, cap[stat])
 		end
 		result[stat] = math.floor(value)
 	end

@@ -29,7 +29,10 @@ function MatchDecisionAuto.start()
 		local decision = payload :: any
 		local ok, attack, defense = pcall(Possession.autoDecide, decision)
 		if ok then
-			MatchDecision:FireServer(decision.promptId, attack, defense)
+			-- Laisse la vue 3D montrer l'approche au ralenti avant de résoudre (test Studio).
+			task.delay(2.5, function()
+				MatchDecision:FireServer(decision.promptId, attack, defense)
+			end)
 		end
 	end)
 end

@@ -70,8 +70,11 @@ local BOOT_COLOR = Color3.fromRGB(25, 25, 30)
 
 -- Clone le gabarit fourni par le serveur (ReplicatedStorage.MatchRigs.<R6|R15>, MatchRigService) et l'habille.
 local function fromTemplate(kit: Kit, name: string?, rig: string): Model?
+	-- Attendre le gabarit (créé par le serveur au démarrage) au lieu de retomber en silence sur un R6 fait main :
+	-- les animations du match sont toutes en R15 et ne jouent pas sur un R6.
 	local folder = ReplicatedStorage:FindFirstChild("MatchRigs")
-	local template = folder and folder:FindFirstChild(rig)
+		or ReplicatedStorage:WaitForChild("MatchRigs", 10)
+	local template = folder and (folder:FindFirstChild(rig) or folder:WaitForChild(rig, 5))
 	if not (template and template:IsA("Model")) then
 		return nil
 	end
@@ -128,6 +131,11 @@ function MatchRig.build(kit: Kit, name: string?, rig: string?): Model
 	if cloned then
 		return cloned
 	end
+	warn(
+		("[MatchRig] gabarit %s introuvable dans ReplicatedStorage.MatchRigs : repli R6 fait main, les animations R15 ne joueront PAS"):format(
+			rig or "R6"
+		)
+	)
 	local skin = kit.skin or DEFAULT_SKIN
 	local model = Instance.new("Model")
 	model.Name = name or "MatchPlayer"

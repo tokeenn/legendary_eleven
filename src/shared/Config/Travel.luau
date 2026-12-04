@@ -4,7 +4,7 @@
 -- `requiredTier` = palier de Notoriété minimal (Config/Notoriety) ; nil = toujours ouvert.
 -- `location` = valeur envoyée au serveur (Remotes.GoTo).
 
-export type DestinationId = "Field" | "Academy" | "Stadium" | "Office"
+export type DestinationId = "Field" | "College" | "Academy" | "Stadium" | "Office"
 
 export type Destination = {
 	id: DestinationId,
@@ -20,8 +20,15 @@ local Travel = {}
 Travel.LIST = {
 	{
 		id = "Field",
+		label = "PLACE DES LÉGENDES",
+		subtitle = "Le hub de nuit du club",
+		image = "travel_lobby",
+		accent = "tilleuls",
+	},
+	{
+		id = "College",
 		label = "COLLÈGE DES TILLEULS",
-		subtitle = "Le terrain du club",
+		subtitle = "Le terrain d'entraînement",
 		image = "travel_tilleuls",
 		accent = "tilleuls",
 	},

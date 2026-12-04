@@ -8,6 +8,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Config = ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config")
 local Teams = require(Config:WaitForChild("Teams"))
+local UIImages = require(Config:WaitForChild("UIImages"))
 
 local Theme = require(script.Parent.Theme)
 local C = require(script.Parent.Components)
@@ -221,7 +222,8 @@ function MatchMenu.mount(playerGui: PlayerGui): Menu
 		return holder, content
 	end)()
 	fastHolder.LayoutOrder = 1
-	label(fastContent, "MATCH RAPIDE", font.ui, 20, color.white, Vector2.new(0, 0), innerW, 26)
+	C.icon(fastContent, "match_quick", 32, { position = UDim2.fromOffset(0, -3) }).ZIndex = 4
+	label(fastContent, "MATCH RAPIDE", font.ui, 20, color.white, Vector2.new(40, 0), innerW - 40, 26)
 	label(
 		fastContent,
 		"Ton équipe affronte une sélection aléatoire en 4 contre 4. Sans enjeu d'histoire : idéal pour gagner du Prestige et tester tes tactiques.",
@@ -264,13 +266,25 @@ function MatchMenu.mount(playerGui: PlayerGui): Menu
 		return holder, content
 	end)()
 	storyHolder.LayoutOrder = 2
-	label(storyContent, "HISTOIRE", font.ui, 20, color.white, Vector2.new(0, 0), innerW, 26)
+	C.icon(storyContent, "match_story", 32, { position = UDim2.fromOffset(0, -3) }).ZIndex = 4
+	label(storyContent, "HISTOIRE", font.ui, 20, color.white, Vector2.new(40, 0), innerW - 40, 26)
 	local arcTag = C.tag(storyContent, "ARC 1", 0)
 	arcTag.AnchorPoint = Vector2.new(1, 0)
 	arcTag.Position = UDim2.new(1, 0, 0, 0)
 	arcTag.ZIndex = 5
-	local teamName = label(storyContent, "", font.ui, 16, color.white, Vector2.new(0, 34), innerW, 40)
-	local teamTheme = label(storyContent, "", font.body, 13, color.dim, Vector2.new(0, 78), innerW, 56)
+	local teamName = label(storyContent, "", font.ui, 16, color.white, Vector2.new(0, 34), innerW - 72, 40)
+	local teamTheme = label(storyContent, "", font.body, 13, color.dim, Vector2.new(0, 78), innerW - 72, 56)
+	-- Écusson de l'équipe adverse (v2, 64 px) à droite du nom.
+	local teamCrest = Instance.new("ImageLabel")
+	teamCrest.Name = "TeamCrest"
+	teamCrest.BackgroundTransparency = 1
+	teamCrest.AnchorPoint = Vector2.new(1, 0)
+	teamCrest.Position = UDim2.new(1, 0, 0, 34)
+	teamCrest.Size = UDim2.fromOffset(64, 64)
+	teamCrest.ScaleType = Enum.ScaleType.Fit
+	teamCrest.Visible = false
+	teamCrest.ZIndex = 4
+	teamCrest.Parent = storyContent
 	local badgeRow = frame(storyContent, {
 		BackgroundTransparency = 1,
 		Position = UDim2.fromOffset(0, 140),
@@ -314,6 +328,7 @@ function MatchMenu.mount(playerGui: PlayerGui): Menu
 			teamName.Text = "ARC 1 TERMINÉ"
 			teamTheme.Text =
 				"Toutes les équipes de l'histoire sont battues. En attendant l'arc 2, joue des matchs rapides."
+			teamCrest.Visible = false
 			badgeRow.Visible = false
 			levelLine.Text = ""
 			verdict.Text = "BRAVO, COACH !"
@@ -327,6 +342,9 @@ function MatchMenu.mount(playerGui: PlayerGui): Menu
 		local maxLevel = team.levelMax or required
 		teamName.Text = team.displayName
 		teamTheme.Text = team.theme
+		local crestId = if team.crest then UIImages.get(team.crest) else nil
+		teamCrest.Image = crestId or ""
+		teamCrest.Visible = crestId ~= nil
 		reqTag.Text = ("NIVEAU REQUIS %d–%d"):format(required, maxLevel)
 		badgeRow.Visible = true
 		bossTag.Visible = team.isBoss

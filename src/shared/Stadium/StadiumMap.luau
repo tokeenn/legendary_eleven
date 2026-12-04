@@ -24,11 +24,12 @@ StadiumMap.WAVE_HEIGHT = 0.9 -- studs
 StadiumMap.JUMP_HEIGHT = 0.3 -- studs
 
 -- ART-005 : crépuscule, projecteurs comme source principale (ciel plus bas, ambiance bleutée).
+-- Créateur (2026-12-02) : tout le terrain éclairé de façon égale (plus de tache au centre) → ambiance relevée et neutre.
 StadiumMap.LIGHTING = {
 	ClockTime = 19.6,
-	Brightness = 2.0,
-	Ambient = Color3.fromRGB(70, 80, 110),
-	OutdoorAmbient = Color3.fromRGB(110, 115, 135),
+	Brightness = 2.6,
+	Ambient = Color3.fromRGB(120, 125, 140),
+	OutdoorAmbient = Color3.fromRGB(165, 168, 180),
 	EnvironmentDiffuseScale = 0.6,
 	EnvironmentSpecularScale = 0.6,
 	ExposureCompensation = 0,
@@ -45,9 +46,11 @@ StadiumMap.ATMOSPHERE = {
 }
 StadiumMap.BLOOM = { Intensity = 0.5, Size = 24, Threshold = 0.95 }
 
-function StadiumMap.find(): Model?
+-- `name` : carte à chercher (défaut NationalStadium). Invasion Nova utilise la même conversion
+-- (attributs Origin / Scale posés à l'import).
+function StadiumMap.find(name: string?): Model?
 	local maps = workspace:FindFirstChild("Maps")
-	local map = if maps then maps:FindFirstChild(StadiumMap.MAP_NAME) else nil
+	local map = if maps then maps:FindFirstChild(name or StadiumMap.MAP_NAME) else nil
 	return if map and map:IsA("Model") then map else nil
 end
 

@@ -97,23 +97,18 @@ local function makeTrophy(geometry: Instance, frame: StadiumMap.Frame): (t: numb
 			table.insert(rings, r)
 		end
 	end
-	local beam = get("Holo_Trophy_Beam")
-	if beam then
-		neon(beam.part, GOLD, 0.92)
+	-- Créateur (2026-12-02) : plus de faisceau lumineux sur le milieu de terrain ; le terrain est éclairé en entier.
+	local beamPart = get("Holo_Trophy_Beam")
+	if beamPart then
+		beamPart.part.Transparency = 1
 	end
+	local beam: any = nil
 	local emitter = get("Holo_Trophy_Emitter")
 	if emitter then
 		neon(emitter.part, CYAN, 0.2)
 	end
 	local pivot = StadiumMap.toWorld(frame, Vector3.new(0, 0, 16))
-	local light = Instance.new("PointLight")
-	light.Color = GOLD
-	light.Range = 40
-	light.Brightness = 2
-	light.Shadows = false
-	if body[1] then
-		light.Parent = body[1].part
-	end
+	-- (Lumière dorée du trophée retirée : elle faisait une tache sur le rond central.)
 
 	return function(t)
 		local turn = 2 * math.pi * (t % LOOP) / LOOP
@@ -321,6 +316,8 @@ function StadiumFX.start()
 		local led = geometry:FindFirstChild("LED_Boards")
 		if led and led:IsA("BasePart") then
 			neon(led, LED_COLORS[1], 0)
+			-- Mat, pas néon : le bloom les rendait aveuglants au niveau du terrain (créateur : « pas de lumière aveuglante »).
+			led.Material = Enum.Material.SmoothPlastic
 		end
 		-- Le public est créé par le serveur : on le relève quand il est arrivé chez ce client.
 		local crowd: { CrowdPart }? = nil

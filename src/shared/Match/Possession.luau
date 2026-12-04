@@ -34,7 +34,13 @@ export type State = {
 	rng: Random,
 }
 
-local ENGAGE = 7 -- distance de contact (unités du repère 0-100) qui déclenche une interaction
+-- MATCH-006 : le défenseur s'arrête à gapTrigger = 10 studs du porteur (10 / 3,571 / 1,05 ≈ 2,7 unités
+-- le long du terrain) et l'interaction démarre à cette distance, jamais au contact.
+local GAP_TRIGGER_UNITS = 2.7
+-- Rayon de DÉTECTION du duel (logique) ≠ écart VISUEL (gapTrigger, posé par le client et `shiftBlocks`).
+-- 2,9 (= gapTrigger + 0,2) avec un porteur qui avance de 16 unités par pas : aucun défenseur n'était jamais
+-- rattrapé → 0 duel, 0 passe sur une mi-temps (vérif Opus 2026-12-02). Valeur simulée d'origine : 7.
+local ENGAGE = 7
 -- Simulation Studio (2026-12-01, 300 pas, 2 équipes égales de niveau 30) : CARRIER_STEP 6 / SHOT_ZONE 78 donnait
 -- 1,4 but en moyenne ; 12 / 74 → 2,4 ; 14 / 72 → 2,8 ; 16 / 70 → 3,3 (cible 2-6). Favori ×1,3 : 80/80 victoires.
 local CARRIER_STEP = 16 -- avancée du porteur par pas (avant bonus de vitesse)
@@ -91,12 +97,16 @@ local function shiftBlocks(state: State)
 			end
 		end
 	end
-	-- Le défenseur le plus proche du porteur vient au contact.
+	-- Le défenseur le plus proche ferme l'angle mais s'arrête à gapTrigger : jamais au contact.
 	local defender = nearestOpponent(state, state.carrierSide, state.carrier.x, state.carrier.y)
 	if defender then
-		local tx, ty = 100 - state.carrier.x, 100 - (state.carrier.y + 4)
-		defender.x += (tx - defender.x) * 0.5
-		defender.y += (ty - defender.y) * 0.5
+		-- Le défenseur se place DEVANT le porteur (entre lui et le but), à gapTrigger : le porteur, en avançant,
+		-- vient à lui et le duel se déclenche. (Viser la position actuelle du défenseur le laissait derrière le
+		-- porteur : aucun duel sur une mi-temps entière.) Repère du défenseur : « devant le porteur » = cy − écart.
+		local cx, cy = mirrored(state.carrier)
+		local targetX, targetY = cx, cy - GAP_TRIGGER_UNITS
+		defender.x += (targetX - defender.x) * 0.6
+		defender.y += (targetY - defender.y) * 0.6
 	end
 end
 

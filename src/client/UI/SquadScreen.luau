@@ -11,8 +11,10 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = Shared:WaitForChild("Config")
 local PlayerCatalog = require(Config:WaitForChild("PlayerCatalog"))
+local Techniques = require(Config:WaitForChild("Techniques"))
 local MatchFormats = require(Config:WaitForChild("MatchFormats"))
 local Formations = require(Config:WaitForChild("Formations"))
+local CharacterStats = require(Config:WaitForChild("CharacterStats"))
 local PlayerStats = require(Config:WaitForChild("PlayerStats"))
 local XpItems = require(Config:WaitForChild("XpItems"))
 local UIImages = require(Config:WaitForChild("UIImages"))
@@ -32,6 +34,14 @@ local UseXpItem = Remotes:WaitForChild("UseXpItem") :: RemoteFunction
 
 local color = Theme.Color
 local font = Theme.Font
+
+-- Style de jeu → suffixe d'icône d'élément (les icônes `elem_*`).
+local ELEMENT_SUFFIX = {
+	Power = "feu",
+	Technique = "foret",
+	Speed = "vent",
+	Mind = "montagne",
+} :: { [string]: string }
 
 local ROLE_SHORT = { GK = "GB", DF = "DÉF", MF = "MIL", FW = "ATT" }
 local ROLE_COLOR: { [string]: Color3 } = {
@@ -719,6 +729,12 @@ function SquadScreen.mount(playerGui: PlayerGui): Screen
 		roleLabel.Size = UDim2.fromScale(1, 1)
 		roleLabel.TextYAlignment = Enum.TextYAlignment.Center
 		roleLabel.ZIndex = 4
+		roleLabel.Visible = false
+		local roleIcon = C.icon(roleTag, "pos_" .. string.lower(def.role), 24, {
+			anchor = Vector2.new(0.5, 0.5),
+			position = UDim2.fromScale(0.5, 0.5),
+		})
+		roleIcon.ZIndex = 4
 		local roleName = C.text({
 			text = Recruitment.ROLE_NAME[def.role] or def.role,
 			font = font.uiBold,
@@ -784,8 +800,17 @@ function SquadScreen.mount(playerGui: PlayerGui): Screen
 		style.AutomaticSize = Enum.AutomaticSize.None
 		style.Position = UDim2.fromOffset(170, 128)
 		style.Size = UDim2.fromOffset(250, 18)
-		-- Barres de stats (7 stats, 10 segments, valeur orange).
-		local stats = Squad.statsOf({ uid = entry.uid, playerId = entry.playerId, level = entry.level })
+		C.icon(detailLayer, "elem_" .. (ELEMENT_SUFFIX[def.style] or "feu"), 24, {
+			position = UDim2.fromOffset(430, 124),
+		})
+		-- Barres de stats (7 stats, 10 segments, valeur orange) ; DATA-002 : remplies sur le plafond du personnage.
+		local stats = Squad.statsOf({
+			uid = entry.uid,
+			playerId = entry.playerId,
+			level = entry.level,
+			trained = entry.trained,
+		})
+		local charStats = CharacterStats.get(entry.playerId)
 		local y = 236
 		for _, statId in PlayerStats.ORDER do
 			local row = Instance.new("Frame")
@@ -793,6 +818,14 @@ function SquadScreen.mount(playerGui: PlayerGui): Screen
 			row.Position = UDim2.fromOffset(24, y)
 			row.Size = UDim2.fromOffset(416, 24)
 			row.Parent = detailLayer
+			local statIcon = Instance.new("ImageLabel")
+			statIcon.Name = "StatIcon"
+			statIcon.BackgroundTransparency = 1
+			statIcon.Position = UDim2.fromOffset(0, 2)
+			statIcon.Size = UDim2.fromOffset(20, 20)
+			statIcon.ScaleType = Enum.ScaleType.Fit
+			statIcon.Image = UIImages.get("stat_" .. statId) or ""
+			statIcon.Parent = row
 			local statName = C.text({
 				text = string.upper(PlayerStats.DISPLAY_NAME[statId] or statId),
 				font = font.title,
@@ -801,10 +834,12 @@ function SquadScreen.mount(playerGui: PlayerGui): Screen
 				parent = row,
 			})
 			statName.AutomaticSize = Enum.AutomaticSize.None
-			statName.Size = UDim2.fromOffset(96, 24)
+			statName.Position = UDim2.fromOffset(24, 0)
+			statName.Size = UDim2.fromOffset(80, 24)
 			statName.TextYAlignment = Enum.TextYAlignment.Center
 			local value = stats[statId] or 0
-			local filled = math.clamp(math.floor(value / 10 + 0.5), 0, 10)
+			local cap = if charStats and charStats.cap then charStats.cap[statId] else nil
+			local filled = math.clamp(math.floor(value / math.max(1, cap or 100) * 10 + 0.5), 0, 10)
 			for i = 0, 9 do
 				local seg = C.slant(
 					row,
@@ -815,7 +850,7 @@ function SquadScreen.mount(playerGui: PlayerGui): Screen
 				seg.frame.Position = UDim2.fromOffset(104 + i * 24, 7)
 			end
 			local number = C.text({
-				text = tostring(value),
+				text = if cap then ("%d / %d"):format(value, cap) else tostring(value),
 				font = font.title,
 				size = 14,
 				color = color.orange,
@@ -825,9 +860,48 @@ function SquadScreen.mount(playerGui: PlayerGui): Screen
 			number.AutomaticSize = Enum.AutomaticSize.None
 			number.AnchorPoint = Vector2.new(1, 0)
 			number.Position = UDim2.fromOffset(416, 0)
-			number.Size = UDim2.fromOffset(60, 24)
+			number.Size = UDim2.fromOffset(90, 24)
 			number.TextYAlignment = Enum.TextYAlignment.Center
 			y += 28
+		end
+		-- Techniques du joueur : type + élément (24 px) et coût MP (16 px).
+		local techniqueTitle = C.text({
+			text = "TECHNIQUES",
+			font = font.title,
+			size = 11,
+			color = color.dim,
+			parent = detailLayer,
+		})
+		techniqueTitle.AutomaticSize = Enum.AutomaticSize.None
+		techniqueTitle.Position = UDim2.fromOffset(24, y + 4)
+		techniqueTitle.Size = UDim2.fromOffset(120, 16)
+		local techniqueX = 24
+		for index, learn in ipairs(def.learnset) do
+			if index > 4 then
+				break
+			end
+			local technique = Techniques.get(learn.technique)
+			if technique then
+				local suffix = ELEMENT_SUFFIX[technique.style] or "feu"
+				local variant = "tech_" .. string.lower(technique.kind) .. "_" .. suffix
+				local key = if UIImages.get(variant) then variant else "tech_" .. string.lower(technique.kind)
+				C.icon(detailLayer, key, 24, { position = UDim2.fromOffset(techniqueX, y + 22) })
+				C.icon(detailLayer, "tech_cost_mp", 16, {
+					position = UDim2.fromOffset(techniqueX + 26, y + 28),
+				})
+				local cost = C.text({
+					text = tostring(technique.mpCost),
+					font = font.title,
+					size = 11,
+					color = color.orange,
+					parent = detailLayer,
+				})
+				cost.AutomaticSize = Enum.AutomaticSize.None
+				cost.Position = UDim2.fromOffset(techniqueX + 44, y + 24)
+				cost.Size = UDim2.fromOffset(20, 20)
+				cost.TextYAlignment = Enum.TextYAlignment.Center
+				techniqueX += 56
+			end
 		end
 		local listButton = C.button(detailLayer, "VOIR L'EFFECTIF", color.nightLight, 30)
 		local listHolder = listButton.Parent :: Frame

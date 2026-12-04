@@ -19,6 +19,7 @@ local Crests = require(Config:WaitForChild("Crests"))
 local ClubNames = require(Config:WaitForChild("ClubNames"))
 local Tutorial = require(Config:WaitForChild("Tutorial"))
 local StoryMatch = require(Config:WaitForChild("StoryMatch"))
+local Training = require(Config:WaitForChild("Training"))
 
 local PlayerData = require(script.Parent.PlayerData)
 local Remotes = require(script.Parent.Remotes)
@@ -82,7 +83,7 @@ local function schoolRerollUnlocked(data: PlayerData.Data): boolean
 end
 
 -- Copie des données envoyée au client (lecture seule : il ne peut rien modifier côté serveur).
-local function snapshot(data: PlayerData.Data)
+local function snapshot(player: Player, data: PlayerData.Data)
 	local nextStory = StoryMatch.nextTeam(data.storyBeaten)
 	return {
 		firstName = data.firstName,
@@ -129,11 +130,28 @@ local function snapshot(data: PlayerData.Data)
 		insignes = data.insignes,
 		titles = table.clone(data.titles),
 		titlePity = data.titlePity,
+		-- TRAIN-001 : séances d'atelier en cours + créneaux (gamepass/VIP lus par TrainingService).
+		training = (function()
+			local list: { PlayerData.TrainingSession } = {}
+			for _, session in data.training do
+				table.insert(list, {
+					uid = session.uid,
+					drillId = session.drillId,
+					sessionId = session.sessionId,
+					endsAt = session.endsAt,
+					duration = session.duration,
+					xp = session.xp,
+					statPoints = session.statPoints or 0,
+				})
+			end
+			return list
+		end)(),
+		trainingSlots = player:GetAttribute("TrainingSlots") or Training.BASE_SLOTS,
 	}
 end
 
 local function push(player: Player, data: PlayerData.Data)
-	Remotes.ProfileUpdated:FireClient(player, snapshot(data))
+	Remotes.ProfileUpdated:FireClient(player, snapshot(player, data))
 	OfficeService.refresh(player) -- plaque et fanion du bureau
 end
 
@@ -178,7 +196,7 @@ function CoachService.start()
 
 	Remotes.GetProfile.OnServerInvoke = function(player: Player)
 		local data = PlayerData.get(player)
-		return if data then snapshot(data) else nil
+		return if data then snapshot(player, data) else nil
 	end
 
 	Remotes.RollIdentity.OnServerInvoke = function(player: Player, kind: unknown)

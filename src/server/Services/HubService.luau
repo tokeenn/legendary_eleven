@@ -11,6 +11,8 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Hub = require(Shared:WaitForChild("Config"):WaitForChild("Hub"))
 local WorldStyle = require(Shared:WaitForChild("Config"):WaitForChild("WorldStyle"))
+local UIImages = require(Shared:WaitForChild("Config"):WaitForChild("UIImages"))
+local LobbyLights = require(Shared:WaitForChild("Config"):WaitForChild("LobbyLights"))
 local AcademyMap = require(Shared:WaitForChild("Academy"):WaitForChild("AcademyMap"))
 local StadiumMap = require(Shared:WaitForChild("Stadium"):WaitForChild("StadiumMap"))
 
@@ -61,7 +63,9 @@ local function addPrompt(part: BasePart, station: Hub.Station, labelOffset: Vect
 	billboard.Size = UDim2.fromOffset(200, 44)
 	-- Décalage voulu dans le monde (au-dessus de la pièce).
 	billboard.StudsOffsetWorldSpace = labelOffset
-	billboard.MaxDistance = 110
+	billboard.MaxDistance = 120
+	billboard.AlwaysOnTop = true
+	billboard.LightInfluence = 0
 	billboard.Parent = part
 	local label = Instance.new("TextLabel")
 	label.Size = UDim2.fromScale(1, 1)
@@ -74,6 +78,22 @@ local function addPrompt(part: BasePart, station: Hub.Station, labelOffset: Vect
 	label.TextStrokeTransparency = 0.2
 	label.Text = if station.soon then station.label .. " · BIENTÔT" else station.label
 	label.Parent = billboard
+	-- Icône v2 de la station (64 px dans le monde), au-dessus du libellé.
+	local stationIcon = UIImages.get(Hub.STATION_ICON[station.id] or "")
+	if stationIcon then
+		billboard.Size = UDim2.fromOffset(200, 116)
+		local icon = Instance.new("ImageLabel")
+		icon.Name = "StationIcon"
+		icon.BackgroundTransparency = 1
+		icon.AnchorPoint = Vector2.new(0.5, 0)
+		icon.Position = UDim2.new(0.5, 0, 0, 0)
+		icon.Size = UDim2.fromOffset(64, 64)
+		icon.ScaleType = Enum.ScaleType.Fit
+		icon.Image = stationIcon
+		icon.Parent = billboard
+		label.Position = UDim2.fromOffset(0, 66)
+		label.Size = UDim2.new(1, 0, 0, 44)
+	end
 
 	-- Zone d'activation (côté client : StationZones) : nom et identifiant de la station.
 	part:SetAttribute("StationLabel", station.label)
@@ -103,7 +123,7 @@ local function buildPole(folder: Folder, station: Hub.Station, frame: CFrame)
 
 	-- Lumière colorée douce du pôle (10 studs de haut).
 	local glow = anchorPart(station.id .. "_Glow", CFrame.new(center + Vector3.new(0, 10, 0)))
-	pointLight(glow, station.color, 18, 1.2)
+	pointLight(glow, station.color, 14, 0.6) -- discret : teintait tout le décor
 	glow.Parent = folder
 end
 
@@ -111,6 +131,15 @@ end
 -- L'anneau doré et le libellé de zone sont dessinés côté client par StationZones (DA Gala).
 local function buildRing(folder: Folder, station: Hub.Station, frame: CFrame)
 	local base = Hub.toWorld(frame, station.offset or Vector3.zero)
+	-- Lobby réimporté : le décalage d'origine tombait DANS un bâtiment (pôle Entraînement inaccessible). Le nouveau
+	-- lobby n'a pas de socle pour lui → place libre symétrique du pôle Tactiques (côté Match amical), au sol.
+	local tactics = Hub.part(Hub.POLE_TACTICS)
+	if station.id == "training" and tactics then
+		local mirroredX = 2 * frame.Position.X - tactics.Position.X
+		local spot = Vector3.new(mirroredX, frame.Position.Y + 60, tactics.Position.Z)
+		local hit = workspace:Raycast(spot, Vector3.new(0, -120, 0))
+		base = Vector3.new(mirroredX, if hit then hit.Position.Y else tactics.Position.Y, tactics.Position.Z)
+	end
 	local flat = CFrame.Angles(0, 0, math.rad(90)) -- cylindre couché = disque au sol
 
 	local pad = Instance.new("Part")
@@ -133,6 +162,10 @@ end
 -- restent émissifs, ~30 % moins lumineux.
 local PLAZA_SAND = Color3.fromRGB(201, 177, 138)
 local function dressPlaza()
+	-- Ancienne place des Tilleuls uniquement : le lobby de nuit garde ses enseignes Neon.
+	if Hub.MAP_NAME ~= "Tilleuls" then
+		return
+	end
 	local map = workspace:FindFirstChild("Tilleuls")
 	local hubMap = map and map:FindFirstChild("Hub")
 	if not hubMap then
@@ -159,7 +192,12 @@ end
 local function buildHub()
 	local frame = Hub.frame()
 	if not frame then
-		warn("[Hub] place du hub introuvable (Workspace.Tilleuls.Hub) : pas de stations.")
+		warn(
+			("[Hub] place du hub introuvable (Workspace.%s.%s) : pas de stations."):format(
+				Hub.MAP_NAME,
+				Hub.GEOMETRY
+			)
+		)
 		return
 	end
 	local folder = Instance.new("Folder")
@@ -192,7 +230,8 @@ local function buildHub()
 	local spawnMarker = Hub.part(Hub.SPAWN_MARKER)
 	local glowAt = if spawnMarker then spawnMarker.Position else frame.Position
 	local spawnGlow = anchorPart("Spawn_Glow", CFrame.new(glowAt + Vector3.new(0, 9, 0)))
-	pointLight(spawnGlow, SPAWN_COLOR, 18, 1.2)
+	-- Pas de lumière : posée sur le personnage, elle le teintait en cyan avec tout le sol (créateur : lobby « bugge »).
+	pointLight(spawnGlow, SPAWN_COLOR, 10, 0.25)
 	spawnGlow.Parent = folder
 
 	folder.Parent = workspace
@@ -303,9 +342,50 @@ local function fieldDestination(player: Player): CFrame?
 	return destination
 end
 
+-- Lumières du lobby de nuit (lobby_lights.json, positions en studs relatifs à l'origine du lobby).
+local function buildLights()
+	local map = workspace:FindFirstChild(Hub.MAP_NAME)
+	if not map then
+		warn("[Hub] carte du lobby introuvable : pas de lumières.")
+		return
+	end
+	local old = map:FindFirstChild("Lights")
+	if old then
+		old:Destroy()
+	end
+	local folder = Instance.new("Folder")
+	folder.Name = "Lights"
+	folder.Parent = map
+	for _, def in LobbyLights.LIGHTS do
+		-- lobby_lights.json est exprimé dans le repère de l'ancien import (tourné de 180°) ; le lobby réimporté
+		-- (pivots LobbyPivot_*) ne l'est pas → demi-tour autour de l'origine : (x, z) → (−x, −z). Vérifié sur les
+		-- socles des stations (Coeur_PadHolo_*), 2026-12-03.
+		local offset = Vector3.new(-def.pos.X, def.pos.Y, -def.pos.Z)
+		local direction = Vector3.new(-def.dir.X, def.dir.Y, -def.dir.Z)
+		local position = Hub.LOBBY_ORIGIN + offset
+		local holder = anchorPart("Light_" .. def.name, CFrame.new(position))
+		if def.kind == "SpotLight" then
+			holder.CFrame = CFrame.lookAt(position, position + direction)
+		end
+		holder.Parent = folder
+		local light = Instance.new(def.kind)
+		light.Color = def.color
+		-- Valeurs Blender trop fortes en Roblox (murs blancs brûlés, sol saturé) : atténuées et portée bornée.
+		light.Range = math.min(def.range, 34)
+		light.Brightness = math.min(def.brightness * 0.4, 1.8)
+		light.Shadows = false
+		if light:IsA("SpotLight") then
+			light.Face = Enum.NormalId.Front
+			light.Angle = 90
+		end
+		light.Parent = holder
+	end
+end
+
 function HubService.start()
 	dressPlaza()
 	buildHub()
+	buildLights()
 	placeReturnBus(AcademyMap.MAP_NAME, AcademyMap.busTravelCFrame())
 	placeReturnBus(StadiumMap.MAP_NAME, StadiumMap.busTravelCFrame())
 
@@ -315,6 +395,7 @@ function HubService.start()
 			and location ~= "Office"
 			and location ~= "Academy"
 			and location ~= "Stadium"
+			and location ~= "College"
 		then
 			return { ok = false, error = "invalid" }
 		end
@@ -323,6 +404,22 @@ function HubService.start()
 			return { ok = false, error = "cooldown" }
 		end
 		lastMove[player] = now
+		if location == "College" then
+			-- Terrain d'entraînement du Collège des Tilleuls (bus + bouton du bureau), face à la pelouse.
+			local tilleuls = workspace:FindFirstChild("Tilleuls")
+			local marker = tilleuls and tilleuls:FindFirstChild("CollegeSpawn")
+			if not (marker and marker:IsA("BasePart")) then
+				return { ok = false, error = "no_college" }
+			end
+			local position = marker.Position + Vector3.new(0, 3, 0)
+			local destination =
+				CFrame.lookAt(position, position + marker.CFrame.LookVector * Vector3.new(1, 0, 1))
+			if player.Character then
+				leaveSeat(player.Character)
+			end
+			player:SetAttribute("Location", "College")
+			return { ok = true, destination = destination }
+		end
 		if location == "Academy" or location == "Stadium" then
 			local destination = if location == "Academy"
 				then AcademyMap.spawnCFrame()

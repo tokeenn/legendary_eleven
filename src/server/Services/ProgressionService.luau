@@ -24,26 +24,15 @@ local ProgressionService = {}
 
 local lastUse: { [Player]: number } = {}
 
--- Anciens points d'entraînement → Étincelles (une seule fois : les points sont remis à zéro).
+-- DATA-002 : les points d'entraînement par stat sont conservés (ils montent la stat travaillée, plafonds
+-- CharacterStats). On ne fait plus la conversion en Étincelles de GD-001 ; on borne seulement le niveau à la rareté.
 local function migrateTraining(data: PlayerData.Data)
-	local converted = 0
 	for _, owned in data.roster do
-		-- Plafond de rareté (GD-001) : un joueur au-dessus y est ramené.
 		local def = PlayerCatalog.get(owned.playerId)
 		if def and owned.level > Progression.maxLevel(def.rarity) then
 			owned.level = Progression.maxLevel(def.rarity)
 			owned.xp = 0
 		end
-		for stat, points in owned.trained do
-			if type(points) == "number" and points > 0 then
-				converted += math.floor(points)
-			end
-			owned.trained[stat] = nil
-		end
-	end
-	if converted > 0 then
-		local id = XpItems.TRAINING_POINT_ITEM
-		data.inventory[id] = (data.inventory[id] or 0) + converted
 	end
 end
 

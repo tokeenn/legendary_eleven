@@ -1395,10 +1395,11 @@ end
 
 function HubHologram.start()
 	task.spawn(function()
-		local map = workspace:WaitForChild(Hub.MAP_NAME, 60)
-		local holo = if map then map:WaitForChild(Hub.HOLO, 60) else nil
+		-- Le lobby de nuit est loin du bureau : attendre qu'il soit streamé, sans délai court.
+		local map = workspace:WaitForChild(Hub.MAP_NAME)
+		local holo = if map then map:WaitForChild(Hub.HOLO) else nil
 		if not holo then
-			warn("[Hub] hologrammes introuvables (Workspace.Tilleuls.HubHolo).")
+			warn(("[Hub] hologrammes introuvables (Workspace.%s.%s)."):format(Hub.MAP_NAME, Hub.HOLO))
 			return
 		end
 		folder = holo

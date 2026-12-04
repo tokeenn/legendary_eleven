@@ -5,12 +5,16 @@
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
+local ClubName = require(Shared:WaitForChild("ClubName"))
 local Config = Shared:WaitForChild("Config")
 local Rarities = require(Config:WaitForChild("Rarities"))
 local Schools = require(Config:WaitForChild("Schools"))
+local Crests = require(Config:WaitForChild("Crests"))
 local Features = require(Config:WaitForChild("Features"))
+local PlayerStats = require(Config:WaitForChild("PlayerStats"))
 local RecruitPacks = require(Config:WaitForChild("RecruitPacks"))
 local Surnames = require(Config:WaitForChild("Surnames"))
 local Notoriety = require(Config:WaitForChild("Notoriety"))
@@ -25,9 +29,14 @@ local IntroCinematic = require(script.Parent:WaitForChild("Intro"):WaitForChild(
 local AcademyIntro = require(script.Parent:WaitForChild("Intro"):WaitForChild("AcademyIntro"))
 local ZoneLighting = require(script.Parent:WaitForChild("ZoneLighting"))
 local HubHologram = require(script.Parent:WaitForChild("HubHologram"))
+local LobbyHolo = require(script.Parent:WaitForChild("LobbyHolo"))
 local StadiumFX = require(script.Parent:WaitForChild("StadiumFX"))
 local BusTravel = require(script.Parent:WaitForChild("BusTravel"))
 local StationZones = require(script.Parent:WaitForChild("StationZones"))
+local TrainingZones = require(script.Parent:WaitForChild("Training"):WaitForChild("TrainingZones"))
+local TrainingNPCs = require(script.Parent:WaitForChild("Training"):WaitForChild("TrainingNPCs"))
+local FieldNPCs = require(script.Parent:WaitForChild("FieldNPCs"))
+local CoachControls = require(script.Parent:WaitForChild("CoachControls"))
 local RecruitCinematic = require(script.Parent:WaitForChild("Recruit"):WaitForChild("RecruitCinematic"))
 local RecruitParade = require(script.Parent:WaitForChild("Recruit"):WaitForChild("RecruitParade"))
 local StadiumMap = require(Shared:WaitForChild("Stadium"):WaitForChild("StadiumMap"))
@@ -39,11 +48,15 @@ local PackOpening = require(UI:WaitForChild("PackOpening"))
 local RecruitMenu = require(UI:WaitForChild("RecruitMenu"))
 local SquadScreen = require(UI:WaitForChild("SquadScreen"))
 local Hud = require(UI:WaitForChild("Hud"))
+local NavigationMap = require(UI:WaitForChild("NavigationMap"))
 local Tutorial = require(UI:WaitForChild("Tutorial"))
 local MatchScreen = require(UI:WaitForChild("MatchScreen"))
+local AdminPanel = require(UI:WaitForChild("AdminPanel"))
+local TrainingPanel = require(UI:WaitForChild("TrainingPanel"))
+local Onboarding = require(UI:WaitForChild("Onboarding"))
 local MatchMenu = require(UI:WaitForChild("MatchMenu"))
 local Music = require(script.Parent:WaitForChild("Music"))
-local MatchDecisionAuto = require(script.Parent:WaitForChild("MatchDecisionAuto"))
+local MatchDecisionUI = require(UI:WaitForChild("MatchDecisionUI"))
 local LoadingScreen = require(UI:WaitForChild("LoadingScreen"))
 
 local Remotes = ReplicatedStorage:WaitForChild("Remotes")
@@ -56,8 +69,12 @@ local RecruitGranted = Remotes:WaitForChild("RecruitGranted") :: RemoteEvent
 local SetFirstName = Remotes:WaitForChild("SetFirstName") :: RemoteFunction
 local StartMatch = Remotes:WaitForChild("StartMatch") :: RemoteFunction
 local GoTo = Remotes:WaitForChild("GoTo") :: RemoteFunction
+local Navigate = Remotes:WaitForChild("Navigate") :: RemoteFunction
+local GetRoster = Remotes:WaitForChild("GetRoster") :: RemoteFunction
 local IntroSeen = Remotes:WaitForChild("IntroSeen") :: RemoteEvent
 local ProfileUpdated = Remotes:WaitForChild("ProfileUpdated") :: RemoteEvent
+local TrainingDone = Remotes:WaitForChild("TrainingDone") :: RemoteEvent
+local MatchReturn = Remotes:WaitForChild("MatchReturn") :: RemoteFunction
 
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui") :: PlayerGui
@@ -93,6 +110,8 @@ local ERRORS = {
 	no_field = "Le terrain n'est pas disponible pour l'instant.",
 	no_stadium = "Le Stade National n'est pas disponible pour l'instant.",
 	no_academy = "L'Académie d'élite n'est pas disponible pour l'instant.",
+	level_low = "Niveau d'équipe insuffisant pour ce lieu.",
+	no_destination = "Ce lieu n'est pas encore accessible.",
 	too_short = CoachName.REASON_TEXT.too_short,
 	too_long = CoachName.REASON_TEXT.too_long,
 	invalid_chars = CoachName.REASON_TEXT.invalid_chars,
@@ -107,8 +126,18 @@ local loading = LoadingScreen.mount(playerGui)
 
 OfficeView.start()
 HubHologram.start()
+LobbyHolo.start()
 StadiumFX.start()
-MatchView.start() -- match en 3D (MATCH-001), inactif tant que Features.MATCH_3D = false
+MatchView.start() -- match en 3D (MATCH-001), seule vue de match
+-- Studio uniquement : console de debug du match (F8) et labo de match scripté (MatchLabControl).
+do
+	local MatchDebug = require(script.Parent:WaitForChild("Match"):WaitForChild("MatchDebug"))
+	local MatchLab = require(script.Parent:WaitForChild("Match"):WaitForChild("MatchLab"))
+	MatchDebug.start(MatchView)
+	MatchLab.start(MatchView, MatchDebug)
+end
+-- Mini-carte + journal du match pour le spectateur (en ligne aussi).
+require(script.Parent:WaitForChild("Match"):WaitForChild("MatchRadar")).start(MatchView)
 
 -- ─── Calques ───────────────────────────────────────────────────────────────
 
@@ -577,10 +606,39 @@ gui.Parent = playerGui
 gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(refit)
 local squad = SquadScreen.mount(playerGui)
 local matchScreen = MatchScreen.mount(playerGui)
+AdminPanel.mount(playerGui) -- ADMIN-001 : panneau F2, créé côté client (ouvert seulement si IsAdmin)
+local onboarding = Onboarding.mount(playerGui) -- ONBOARD-001 : création du club en 4 étapes
 local matchMenu = MatchMenu.mount(playerGui)
 local recruitMenu = RecruitMenu.mount(playerGui)
 Music.start() -- AUDIO-001 : musique par lieu, coupée au chargement, baissée sous les cinématiques
-MatchDecisionAuto.start() -- MATCH-003 v2 : réponse IA de test en Studio, sans interface
+MatchDecisionUI.start(playerGui) -- UI-018/MATCH-005 : décision du coach (remplace l'IA automatique)
+TrainingNPCs.start() -- TRAIN-001 : joueurs animés des ateliers (créés quand la carte des Tilleuls est là)
+local trainingPanel = TrainingPanel.mount(playerGui, {
+	getRoster = function()
+		return GetRoster:InvokeServer()
+	end,
+	notify = function(message, isError)
+		hud.toast(message, isError)
+	end,
+	onRoster = function(list)
+		TrainingNPCs.setRoster(list)
+	end,
+})
+TrainingDone.OnClientEvent:Connect(function(report)
+	if type(report) ~= "table" then
+		return
+	end
+	TrainingNPCs.celebrate(tostring(report.drillId))
+	local xp = tonumber(report.xp) or 0
+	local statGain = tonumber(report.statGain) or 0
+	local statText = ""
+	if statGain > 0 and type(report.stat) == "string" then
+		statText = (" · +%d %s"):format(statGain, PlayerStats.DISPLAY_NAME[report.stat] or report.stat)
+	end
+	hud.toast(
+		("Entraînement terminé : %s +%d XP%s"):format(tostring(report.name or "Joueur"), xp, statText)
+	)
+end)
 
 -- ─── Gestion des fiches ────────────────────────────────────────────────────
 
@@ -589,6 +647,7 @@ local openPanelId: PanelId? = nil
 local tutorial: Tutorial.Controller
 
 local function closePanels()
+	trainingPanel.close()
 	for _, panel in panels do
 		panel.column.Visible = false
 	end
@@ -661,6 +720,7 @@ local function thousands(n: number): string
 	return (formatted:gsub("^ ", ""))
 end
 
+local navigationMap: any = nil
 local lastSchoolId: string? = nil
 local lastSurnameId: string? = nil
 local openKind: Kind? = nil
@@ -671,12 +731,21 @@ local tutorialLock: { active: boolean, target: string? } = { active = false, tar
 
 -- État du HUD : bloqué pendant l'inscription et les animations, verrouillé par le tutoriel.
 local function refreshHud()
+	if profileState and type(profileState.matchCamera) == "string" then
+		player:SetAttribute("MatchCamera", profileState.matchCamera)
+	end
 	local blocked = creationOverlay.Visible
+		or onboarding.isOpen()
 		or packOpen
 		or recruitMenu.isOpen()
 		or matchMenu.isOpen()
+		or matchScreen.isOpen()
+		or trainingPanel.isOpen()
 		or (tutorialLock.active and tutorialLock.target == nil)
 	hud.setEnabled(not blocked)
+	-- Pendant un match (2D ou 3D) et une ouverture de pack, le HUD du hub (plaque, monnaies, menu, fond) disparaît.
+	local in3D = player:GetAttribute("Match3DActive") == true
+	hud.gui.Enabled = not (matchScreen.isOpen() or in3D or packOpen)
 	hud.setLocked(if tutorialLock.active then tutorialLock.target else nil)
 end
 
@@ -684,6 +753,9 @@ end
 recruitMenu.onClosed(refreshHud)
 -- Fermer le menu de match (station Match) rend le HUD.
 matchMenu.onClosed(refreshHud)
+-- Fermer le panneau d'atelier rend le HUD.
+trainingPanel.onClosed(refreshHud)
+player:GetAttributeChangedSignal("Match3DActive"):Connect(refreshHud)
 
 local function openFolder(kind: Kind, pendingId: string, currentId: string?)
 	local entry = entryOf(kind, pendingId)
@@ -766,6 +838,8 @@ local function render(profile: any)
 	end
 	profileState = profile
 	squad.setProfile(profile)
+	TrainingNPCs.setProfile(profile)
+	trainingPanel.setProfile(profile)
 	local coach = Coach.compute(profile.schoolId, profile.surnameId)
 
 	-- École : couleurs de l'interface et écusson
@@ -775,7 +849,11 @@ local function render(profile: any)
 		Theme.applySchool(schoolDef.palette.primary, schoolDef.palette.secondary)
 		bannerCrest.set(schoolDef.palette, schoolDef.crest)
 	end
-	clubTitle.Text = coach.clubName
+	-- ONBOARD-001 : le nom choisi par le coach prime sur celui de l'école de départ.
+	local clubDisplay = if type(profile.clubName) == "string" and profile.clubName ~= ""
+		then ClubName.upper(profile.clubName)
+		else coach.clubName
+	clubTitle.Text = clubDisplay
 	schoolSubtitle.Text = if school then school.name else "Sans école"
 
 	-- Identité
@@ -800,11 +878,26 @@ local function render(profile: any)
 	lastSurnameId = profile.surnameId
 	lastSchoolId = profile.schoolId
 
-	-- Fiche d'inscription tant que le prénom n'est pas choisi.
-	if not hasName and not creationOverlay.Visible then
-		C.popIn(creationHolder)
+	-- ONBOARD-001 : création du club en 4 étapes tant que l'identité n'est pas complète.
+	local needsIdentity = not hasName
+		or profile.clubName == nil
+		or profile.crestId == nil
+		-- Attributs de test : Studio seulement (sinon un attribut oublié dans la place bloquerait tous les joueurs).
+		or (
+			game:GetService("RunService"):IsStudio()
+			and (
+				player:GetAttribute("DevOnboarding") == true
+				or workspace:GetAttribute("DevOnboarding") == true
+			)
+		)
+	if needsIdentity then
+		if not onboarding.isOpen() then
+			onboarding.open(profile)
+		end
+	elseif onboarding.isOpen() then
+		onboarding.close()
 	end
-	creationOverlay.Visible = not hasName
+	creationOverlay.Visible = false
 	surnameHint.Text = if surname
 		then ("Nom de famille tiré au sort : %s (%s). Tu pourras le retirer depuis ta fiche de coach."):format(
 			surname.name,
@@ -838,11 +931,14 @@ local function render(profile: any)
 
 	-- HUD
 	local surnameText = if surname then surname.name else ""
+	local clubCrest = if profile.crestId then Crests.get(profile.crestId) else nil
+	local crestImageId = if clubCrest and clubCrest.image ~= "" then clubCrest.image else nil
 	hud.setClub(
-		coach.clubName,
+		clubDisplay,
 		if hasName then ("Coach %s %s"):format(profile.firstName, surnameText) else "Nouveau coach",
 		if schoolDef then schoolDef.palette else nil,
-		if schoolDef then schoolDef.crest else nil
+		if schoolDef then schoolDef.crest else nil,
+		crestImageId
 	)
 	hud.setWallet(thousands(profile.prestige), thousands(profile.notoriety))
 
@@ -895,7 +991,7 @@ end
 -- ─── Tutoriel ──────────────────────────────────────────────────────────────
 
 -- Repères des stations pour la flèche du tutoriel : inventaire construit depuis les dossiers connus
--- (Workspace.Hub, bus du hub des Tilleuls, TeamBus des cartes), refait quand le lieu change.
+-- (Workspace.Hub, bus du lobby, TeamBus des cartes), refait quand le lieu change.
 -- Aucun parcours complet de Workspace (coût évité sur les grandes cartes).
 local stationRegistry: { BasePart } = {}
 local function collectStationRegistry()
@@ -918,10 +1014,9 @@ local function collectStationRegistry()
 			add(child)
 		end
 	end
-	local tilleuls = workspace:FindFirstChild("Tilleuls")
-	local hubMap = tilleuls and tilleuls:FindFirstChild("Hub")
-	if hubMap then
-		add(hubMap:FindFirstChild(Hub.BUS_POINT))
+	local busPoint = Hub.part(Hub.BUS_POINT)
+	if busPoint then
+		add(busPoint)
 	end
 	local maps = workspace:FindFirstChild("Maps")
 	if maps then
@@ -940,7 +1035,16 @@ task.spawn(function()
 	workspace:WaitForChild("Hub", 20)
 	collectStationRegistry()
 end)
-player:GetAttributeChangedSignal("Location"):Connect(collectStationRegistry)
+player:GetAttributeChangedSignal("Location"):Connect(function()
+	task.wait(1) -- laisser le streamer charger les ancres du nouveau lieu
+	collectStationRegistry()
+end)
+workspace.ChildAdded:Connect(function(instance)
+	if instance.Name == "Hub" then
+		task.wait(0.5)
+		collectStationRegistry()
+	end
+end)
 
 tutorial = Tutorial.mount(playerGui, {
 	resolveTarget = function(target)
@@ -1019,6 +1123,8 @@ playReveal = function(results: { any }, packId: string?)
 	end
 	revealing = true
 	packOpen = true
+	refreshHud()
+	refreshHud()
 	tutorial.setSuspended(true)
 	recruitMenu.setBusy(true)
 	render(profileState)
@@ -1038,12 +1144,14 @@ playReveal = function(results: { any }, packId: string?)
 		results,
 		RecruitCinematic.play,
 		RecruitParade.play,
-		{ packId = packId, canAgain = canAgain }
+		{ packId = packId, canAgain = canAgain, profile = profileState }
 	)
 	if not ok then
 		warn("[PackOpening]", again)
 	end
 	packOpen = false
+	refreshHud()
+	refreshHud()
 	recruitMenu.setBusy(false)
 	tutorial.setSuspended(false)
 	if tutorial.isActive() then
@@ -1074,9 +1182,13 @@ recruit = function(packId: string, count: number)
 	playReveal(result.results, packId)
 end
 
+-- Déplacements du personnage (déclarés avant startMatch : le serveur renvoie la destination du stade).
+local moveCharacter: (CFrame) -> ()
+local followCharacter: () -> ()
+
 -- Lance un match (l'écran s'ouvre à l'événement « start » envoyé par le serveur).
 -- Les erreurs d'histoire sont expliquées précisément (niveau requis, composition à 11, verrou de l'arc).
-local function startMatch(mode: "official" | "training" | "story", teamId: string?)
+local function startMatch(mode: "official" | "training" | "story" | "field", teamId: string?)
 	closePanels()
 	if busy or matchScreen.isOpen() then
 		return
@@ -1105,11 +1217,19 @@ local function startMatch(mode: "official" | "training" | "story", teamId: strin
 		hud.toast(message, true)
 		return
 	end
+	-- Match 3D : le serveur a changé le lieu et renvoie la destination du stade ; on y place le personnage
+	-- (le streaming et la caméra suivent alors le stade pour tous les matchs d'histoire).
+	if typeof(result.destination) == "CFrame" then
+		moveCharacter(result.destination)
+	end
 	tutorial.setSuspended(true)
+	-- L'écran de match s'ouvre à l'événement « start » : on masque le HUD du hub (bouton, cellules) pendant le match.
+	task.delay(0.4, refreshHud)
+	task.delay(1.2, refreshHud)
 end
 
 -- Place son propre personnage (le client en a la maîtrise physique) : quitte le fauteuil puis se déplace.
-local function moveCharacter(destination: CFrame)
+moveCharacter = function(destination: CFrame)
 	local character = player.Character
 	local humanoid = if character then character:FindFirstChildOfClass("Humanoid") else nil
 	if not character or not humanoid then
@@ -1124,7 +1244,7 @@ local function moveCharacter(destination: CFrame)
 end
 
 -- Caméra normale qui suit le personnage (après une intro).
-local function followCharacter()
+followCharacter = function()
 	local camera = workspace.CurrentCamera
 	camera.CameraType = Enum.CameraType.Custom
 	camera.FieldOfView = 70
@@ -1140,10 +1260,7 @@ end
 -- Chaque entrée dans l'Académie joue son intro, puis le joueur apparaît sur le repère PlayerSpawn.
 -- Le décor autour de la destination est-il déjà chargé côté client ? (streaming de la carte / du bureau)
 -- On ne montre l'écran de chargement que si ce n'est pas le cas.
-local function destinationReady(
-	location: "Field" | "Office" | "Academy" | "Stadium",
-	position: Vector3
-): boolean
+local function destinationReady(location: string, position: Vector3): boolean
 	if location == "Office" then
 		local name = player:GetAttribute("OfficeName")
 		local offices = workspace:FindFirstChild("Offices")
@@ -1161,41 +1278,61 @@ local function destinationReady(
 end
 
 local travelling = false
-local function goTo(location: "Field" | "Office" | "Academy" | "Stadium")
+
+local function applyDestination(location: string, result: any, withAcademyIntro: boolean)
+	if not (result and typeof(result.destination) == "CFrame") then
+		return
+	end
+	local destination = result.destination :: CFrame
+	if location == "Academy" and withAcademyIntro then
+		-- L'intro de l'Académie couvre elle-même le voyage.
+		AcademyIntro.play(playerGui)
+		moveCharacter(destination)
+		followCharacter()
+		return
+	end
+	-- Chargement uniquement si les ressources de la destination ne sont pas déjà là.
+	local ready = destinationReady(location, destination.Position)
+	if not ready then
+		loading.show()
+	end
+	moveCharacter(destination)
+	if location ~= "Office" then
+		-- La caméra du bureau reste Scriptable quand on sort : on rend la caméra qui suit le personnage.
+		followCharacter()
+	end
+	if not ready then
+		-- Attendre le streaming autour de la destination (6 s max), puis rendre la main.
+		local deadline = os.clock() + 6
+		while os.clock() < deadline and not destinationReady(location, destination.Position) do
+			task.wait(0.1)
+		end
+		task.wait(0.1)
+		loading.hide()
+	end
+end
+
+local function goTo(location: "Field" | "College" | "Office" | "Academy" | "Stadium")
 	if busy or travelling or matchScreen.isOpen() or BusTravel.isMenuOpen() then
 		return
 	end
 	closePanels()
 	travelling = true
 	local result = call(GoTo, location)
-	if result and typeof(result.destination) == "CFrame" then
-		local destination = result.destination :: CFrame
-		if location == "Academy" then
-			-- L'intro de l'Académie couvre elle-même le voyage.
-			AcademyIntro.play(playerGui)
-			moveCharacter(destination)
-			followCharacter()
-		else
-			-- Chargement uniquement si les ressources de la destination ne sont pas déjà là.
-			local ready = destinationReady(location, destination.Position)
-			if not ready then
-				loading.show()
-			end
-			moveCharacter(destination)
-			if location ~= "Office" then
-				-- La caméra du bureau reste Scriptable quand on sort : on rend la caméra qui suit le personnage.
-				followCharacter()
-			end
-			if not ready then
-				-- Attendre le streaming autour de la destination (6 s max), puis rendre la main.
-				local deadline = os.clock() + 6
-				while os.clock() < deadline and not destinationReady(location, destination.Position) do
-					task.wait(0.1)
-				end
-				task.wait(0.1)
-				loading.hide()
-			end
-		end
+	applyDestination(location, result, true)
+	travelling = false
+end
+
+-- Carte de navigation : le serveur valide le niveau ; même voyage, sans cinématique d'histoire.
+local function navigate(pin: any)
+	if busy or travelling or matchScreen.isOpen() or BusTravel.isMenuOpen() then
+		return
+	end
+	closePanels()
+	travelling = true
+	local result = call(Navigate, pin.id)
+	if result then
+		applyDestination(tostring(result.location), result, false)
 	end
 	travelling = false
 end
@@ -1203,12 +1340,32 @@ end
 -- Réapparition pendant qu'on est au terrain : on y revient directement.
 player.CharacterAdded:Connect(function(character)
 	local location = player:GetAttribute("Location")
-	if location == "Field" or location == "Academy" or location == "Stadium" then
+	if location == "Field" or location == "College" or location == "Academy" or location == "Stadium" then
 		character:WaitForChild("HumanoidRootPart", 10)
-		local arrival = if location == "Field"
-			then Hub.arrivalCFrame()
-			elseif location == "Academy" then AcademyMap.spawnCFrame()
-			else StadiumMap.spawnCFrame()
+		local arrival: CFrame? = nil
+		if location == "Field" then
+			arrival = Hub.arrivalCFrame()
+		elseif location == "College" then
+			local tilleuls = workspace:FindFirstChild("Tilleuls")
+			local marker = tilleuls
+				and (tilleuls:FindFirstChild("CollegeSpawn") or tilleuls:FindFirstChild("PlayerSpawn"))
+			local position = if marker and marker:IsA("BasePart")
+				then marker.Position + Vector3.new(0, 3, 0)
+				else Vector3.new(-13, 56.88, 900)
+			arrival = CFrame.lookAt(
+				position,
+				position
+					+ (
+						if marker and marker:IsA("BasePart")
+							then marker.CFrame.LookVector * Vector3.new(1, 0, 1)
+							else Vector3.new(0, 0, -1)
+					)
+			)
+		elseif location == "Academy" then
+			arrival = AcademyMap.spawnCFrame()
+		else
+			arrival = StadiumMap.spawnCFrame()
+		end
 		if arrival then
 			moveCharacter(arrival)
 		end
@@ -1228,7 +1385,8 @@ hud.onPressed(function(id)
 		showPanel("coach")
 		tutorial.notify("coachOpened")
 	elseif id == "field" then
-		goTo("Field")
+		-- Depuis le bureau : terrain d'entraînement du collège (le lobby passe par le bus ou la carte).
+		goTo(if player:GetAttribute("Location") == "Office" then "College" else "Field")
 	elseif id == "office" then
 		goTo("Office")
 	elseif id == "training" then
@@ -1245,6 +1403,13 @@ hud.onPressed(function(id)
 		end
 	elseif id == "shop" then
 		hud.toast("La boutique arrive bientôt.")
+	elseif id == "map" then
+		closePanels()
+		if navigationMap then
+			navigationMap.open()
+		else
+			hud.toast("Carte en chargement…")
+		end
 	end
 end)
 
@@ -1259,6 +1424,7 @@ local function interactionBlocked(): boolean
 		or BusTravel.isTravelling()
 		or openPanelId ~= nil
 		or recruitMenu.isOpen()
+		or trainingPanel.isOpen()
 		or travelling
 		or creationOverlay.Visible
 		or (humanoid ~= nil and humanoid.SeatPart ~= nil)
@@ -1296,11 +1462,27 @@ StationZones.start(function(stationId)
 	end
 end, interactionBlocked)
 
+-- Ateliers d'entraînement des Tilleuls (TRAIN-001) : entrer dans une zone ouvre le panneau de l'atelier.
+TrainingZones.start(function(drillId)
+	if interactionBlocked() then
+		return
+	end
+	closePanels()
+	trainingPanel.open(drillId)
+	refreshHud()
+end, interactionBlocked)
+
 -- Le HUD suit le lieu du joueur ; arriver au terrain fait avancer le tutoriel.
 local function onLocationChanged()
 	local location = player:GetAttribute("Location")
 	hud.setMode(
-		if location == "Field" or location == "Academy" or location == "Stadium" then location else "Office"
+		if location == "Field"
+				or location == "College"
+				or location == "Academy"
+				or location == "Stadium"
+			then location
+			elseif location == "Nova" then "Stadium"
+			else "Office"
 	)
 	if location == "Field" then
 		tutorial.notify("fieldReached")
@@ -1309,8 +1491,68 @@ end
 player:GetAttributeChangedSignal("Location"):Connect(onLocationChanged)
 onLocationChanged()
 
+-- Carte de navigation : niveau d'équipe (11 titulaires) pour griser les destinations verrouillées.
+local function teamLevelForMap(): number?
+	if not profileState or type(profileState.lineups) ~= "table" then
+		return nil
+	end
+	local slots = (profileState.lineups :: any).full
+	if type(slots) ~= "table" then
+		return nil
+	end
+	local ok, result = pcall(GetRoster.InvokeServer, GetRoster)
+	if not ok or type(result) ~= "table" then
+		return nil
+	end
+	local levels: { [string]: number } = {}
+	for _, raw in ipairs(result) do
+		if type(raw) == "table" and type(raw.uid) == "string" then
+			levels[raw.uid] = tonumber(raw.level) or 1
+		end
+	end
+	local total, count = 0, 0
+	for index = 1, 11 do
+		local uid = slots[index]
+		local level = if type(uid) == "string" then levels[uid] else nil
+		if level then
+			total += level
+			count += 1
+		end
+	end
+	if count < 11 then
+		return nil
+	end
+	return math.max(1, math.floor(total / count + 0.5))
+end
+
+navigationMap = NavigationMap.mount(playerGui, {
+	getTeamLevel = teamLevelForMap,
+	onNavigate = navigate,
+})
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+	if gameProcessed then
+		return
+	end
+	if input.KeyCode == Enum.KeyCode.M and not interactionBlocked() and navigationMap then
+		navigationMap.toggle()
+	end
+end)
+
 matchScreen.onFinished(function(outcome)
 	tutorial.setSuspended(false)
+	-- Retour au lieu de départ (le serveur a mémorisé le CFrame et le lieu avant le match 3D).
+	task.spawn(function()
+		local ok, result = pcall(MatchReturn.InvokeServer, MatchReturn)
+		if ok and type(result) == "table" and result.ok then
+			if typeof(result.destination) == "CFrame" then
+				moveCharacter(result.destination)
+				if result.location ~= "Office" then
+					followCharacter()
+				end
+			end
+		end
+		refreshHud()
+	end)
 	if outcome == "win" then
 		tutorial.notify("matchWon")
 	end
@@ -1320,6 +1562,13 @@ end)
 matchMenu.onPlay(function(mode, teamId)
 	startMatch(mode, teamId)
 end)
+
+-- FIELD-001 : défi d'un capitaine sur un terrain (4v4 sur place).
+FieldNPCs.onChallenge(function(id)
+	startMatch("field", id)
+end)
+FieldNPCs.start()
+CoachControls.start() -- Shift = sprint, Ctrl = caméra verrouillée sur le coach
 
 -- UI-016 : « ENTRAÎNER » de l'écran Effectif lance le match d'entraînement (le serveur vérifie la station).
 squad.onTrain(function()

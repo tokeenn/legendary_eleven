@@ -11,6 +11,8 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
 local Hub = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"):WaitForChild("Hub"))
+local UIImages =
+	require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"):WaitForChild("UIImages"))
 local Theme = require(script.Parent:WaitForChild("UI"):WaitForChild("Theme"))
 
 local player = Players.LocalPlayer
@@ -115,9 +117,23 @@ local function makeVisual(part: BasePart, radius: number, tint: Color3): Visual
 	billboard.AlwaysOnTop = true
 	billboard.Enabled = false
 	billboard.Parent = part
+	local promptIcon = UIImages.get("prompt_interagir")
+	if promptIcon then
+		billboard.Size = UDim2.fromOffset(190, 94)
+		local icon = Instance.new("ImageLabel")
+		icon.Name = "PromptIcon"
+		icon.BackgroundTransparency = 1
+		icon.AnchorPoint = Vector2.new(0.5, 0)
+		icon.Position = UDim2.new(0.5, 0, 0, 0)
+		icon.Size = UDim2.fromOffset(40, 40)
+		icon.ScaleType = Enum.ScaleType.Fit
+		icon.Image = promptIcon
+		icon.Parent = billboard
+	end
 	local label = Instance.new("TextLabel")
 	label.BackgroundTransparency = 1
-	label.Size = UDim2.new(1, 0, 0, 26)
+	label.Position = if promptIcon then UDim2.fromOffset(0, 42) else UDim2.fromOffset(0, 0)
+	label.Size = if promptIcon then UDim2.new(1, 0, 0, 26) else UDim2.new(1, 0, 0, 26)
 	label.FontFace = Theme.Font.world
 	label.TextScaled = true
 	label.TextColor3 = GOLD
@@ -171,7 +187,7 @@ local function collect(built: { [BasePart]: Visual }): { Zone }
 	if busPoint then
 		add(busPoint)
 	end
-	-- Bus de retour posés sur les autres cartes : Workspace.Maps.<carte>.TeamBus.Bus_TravelPoint.
+	-- Bus de retour posés sur les autres cartes + points de match posés dans les cartes (Nova).
 	local maps = workspace:FindFirstChild("Maps")
 	if maps then
 		for _, map in maps:GetChildren() do
@@ -179,6 +195,9 @@ local function collect(built: { [BasePart]: Visual }): { Zone }
 			local point = if bus then bus:FindFirstChild(Hub.BUS_POINT) else nil
 			if point then
 				add(point)
+			end
+			for _, child in map:GetChildren() do
+				add(child)
 			end
 		end
 	end
@@ -254,7 +273,10 @@ function StationZones.start(onEnter: (stationId: string) -> (), isBlocked: (() -
 			end
 
 			local location = player:GetAttribute("Location")
-			local atStation = location == "Field" or location == "Academy" or location == "Stadium"
+			local atStation = location == "Field"
+				or location == "Academy"
+				or location == "Stadium"
+				or location == "Nova"
 			if not atStation then
 				local leaving = {}
 				for part in inside do

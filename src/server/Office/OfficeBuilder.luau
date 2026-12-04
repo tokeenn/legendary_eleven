@@ -133,6 +133,12 @@ local function arenaNameplate(part: BasePart, face: Enum.NormalId, background: C
 	nameplate.TextWrapped = false -- une seule ligne, réduite par TextScaled
 	nameplate.ZIndex = 2
 	local gui = nameplate.Parent :: SurfaceGui
+	-- TextScaled plafonne à 100 px : sur la grande plaque du bureau v2 (×3,571) à 120 px/stud, le nom restait minuscule.
+	-- Toile calée sur la hauteur de la plaque (≈ 150 px) : le texte remplit la plaque.
+	local faceHeight = if face == Enum.NormalId.Top or face == Enum.NormalId.Bottom
+		then part.Size.Z
+		else part.Size.Y
+	gui.PixelsPerStud = math.min(120, 150 / math.max(faceHeight, 0.1))
 	if background then
 		local fill = Instance.new("Frame")
 		fill.Name = "Fill"

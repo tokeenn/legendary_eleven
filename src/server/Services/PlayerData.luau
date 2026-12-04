@@ -18,6 +18,10 @@ local Features =
 	require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"):WaitForChild("Features"))
 local Formations =
 	require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"):WaitForChild("Formations"))
+local PlayerCatalog =
+	require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"):WaitForChild("PlayerCatalog"))
+local Tutorial =
+	require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"):WaitForChild("Tutorial"))
 
 export type IdentityKind = "school" | "surname"
 
@@ -32,6 +36,19 @@ export type OwnedPlayer = {
 	-- Titre équipé (Config/Titles) et son niveau, recopié depuis `titles` pour le calcul des stats.
 	title: string?,
 	titleLevel: number?,
+}
+
+-- TRAIN-001 : séance d'atelier en cours. `endsAt` = os.time() de fin : la séance continue hors ligne.
+-- Le gain est calculé au départ (durée et XP réelles, bonus compris) ; aucun point de stat n'est appliqué
+-- tant que le créateur n'a pas validé la partie `trained[stat]`.
+export type TrainingSession = {
+	uid: string,
+	drillId: string, -- Config/TrainingDrills
+	sessionId: string, -- Config/Training.SESSIONS
+	endsAt: number,
+	duration: number,
+	xp: number,
+	statPoints: number, -- DATA-002 : points de stat gagnés à la fin (0 tant que la collecte n'est pas livrée)
 }
 
 export type Data = {
@@ -77,6 +94,9 @@ export type Data = {
 	kit: string, -- maillot porté (Config/Kits ; validé par le serveur)
 	tutorialStep: number, -- nombre d'étapes du tutoriel terminées (Config/Tutorial)
 	introSeen: boolean, -- intro de première connexion déjà vue (ou passée)
+	matchCamera: string, -- caméra de match choisie : "production" | "tactical" | "free" (MATCH-004)
+	-- Ateliers d'entraînement des Tilleuls en cours (TRAIN-001), tableau dense.
+	training: { TrainingSession },
 }
 
 -- Les tests en Studio écrivent dans une base séparée : ils ne touchent jamais aux vraies données.
@@ -103,9 +123,9 @@ local function defaultData(): Data
 		quests = { day = 0, progress = {}, claimed = {} },
 		usedCodes = {},
 		groupRewardClaimed = false,
-		firstName = nil,
-		clubName = nil,
-		crestId = nil,
+		firstName = if RunService:IsStudio() and Features.DEV_SKIP_ONBOARDING then "Test" else nil,
+		clubName = if RunService:IsStudio() and Features.DEV_SKIP_ONBOARDING then "Les Étoiles" else nil,
+		crestId = if RunService:IsStudio() and Features.DEV_SKIP_ONBOARDING then "eclair" else nil,
 		storyBeaten = {},
 		schoolId = nil,
 		surnameId = nil,
@@ -123,8 +143,50 @@ local function defaultData(): Data
 		formations = { quick = Formations.DEFAULT.quick, full = Formations.DEFAULT.full },
 		kit = "club_home", -- Config/Kits.DEFAULT
 		tutorialStep = 0,
-		introSeen = false,
+		introSeen = if RunService:IsStudio() and Features.DEV_SKIP_ONBOARDING then true else false,
+		matchCamera = "production",
+		training = {},
 	}
+end
+
+-- Profil de match de test (Studio uniquement, attribut Workspace.DevMatchProfile = true) :
+-- 11 joueurs niveau 30, tuto passé, première histoire disponible. Jamais attaché au profil ProfileStore :
+-- aucune sauvegarde, le vrai profil reste intact.
+local function devMatchData(): Data
+	local data = defaultData()
+	local roster: { OwnedPlayer } = {}
+	local uids: { string } = {}
+	for index, def in ipairs(PlayerCatalog.LIST) do
+		if index > 11 then
+			break
+		end
+		local owned: OwnedPlayer = {
+			uid = ("dev_match_%d"):format(index),
+			playerId = def.id,
+			level = 30,
+			xp = 0,
+			trained = {},
+			techniqueUses = {},
+			recruitedAt = os.time(),
+		}
+		table.insert(roster, owned)
+		table.insert(uids, owned.uid)
+	end
+	data.roster = roster
+	data.lineups.full = table.create(11, "")
+	data.lineups.quick = table.create(4, "")
+	for index = 1, math.min(11, #uids) do
+		data.lineups.full[index] = uids[index]
+	end
+	for index = 1, math.min(4, #uids) do
+		data.lineups.quick[index] = uids[index]
+	end
+	data.tutorialStep = #Tutorial.STEPS
+	data.firstName = "Test"
+	data.clubName = "Les Étoiles"
+	data.crestId = "eclair"
+	data.introSeen = true
+	return data
 end
 
 -- Gabarit : ProfileStore le copie pour un nouveau joueur et complète les anciens profils (Reconcile).
@@ -185,6 +247,19 @@ local function load(player: Player)
 
 	-- ProfileStore n'est pas typé finement : on passe par `any` pour annoncer notre schéma.
 	local data: Data = profile.Data :: any
+
+	-- Studio : profil de match de test en mémoire. Le profil réel reste attaché à ProfileStore (il continue de
+	-- sauvegarder ses propres données, jamais celles du test) ; le profil dev n'est jamais sauvegardé.
+	if RunService:IsStudio() and workspace:GetAttribute("DevMatchProfile") == true then
+		local devData = devMatchData()
+		profiles[player] = profile
+		loaded[player] = devData
+		for _, callback in loadedCallbacks do
+			task.spawn(callback, player, devData)
+		end
+		return
+	end
+
 	profiles[player] = profile
 	loaded[player] = data
 	for _, callback in loadedCallbacks do
@@ -194,6 +269,51 @@ end
 
 function PlayerData.get(player: Player): Data?
 	return loaded[player]
+end
+
+-- Test en Studio : injecte un profil de test en mémoire (ProfileStore.Mock peut rester suspendu au chargement).
+-- Jamais appelé en jeu ; aucune sauvegarde (il n'y a pas de profil ProfileStore derrière).
+function PlayerData.devSet(player: Player, data: Data?): Data
+	local value = data or defaultData()
+	loaded[player] = value
+	for _, callback in loadedCallbacks do
+		task.spawn(callback, player, value)
+	end
+	return value
+end
+
+-- ADMIN-001 : réinitialise le profil (le profil ProfileStore réel est réécrit et sauvegardé).
+function PlayerData.reset(player: Player): Data
+	local value = defaultData()
+	loaded[player] = value
+	local profile = profiles[player]
+	if profile then
+		profile.Data = value
+	end
+	for _, callback in loadedCallbacks do
+		task.spawn(callback, player, value)
+	end
+	return value
+end
+
+-- ADMIN-001 : donne un joueur précis (id de Config/PlayerCatalog).
+function PlayerData.grant(player: Player, playerId: string): OwnedPlayer?
+	local data = loaded[player]
+	local def = PlayerCatalog.get(playerId)
+	if not data or not def then
+		return nil
+	end
+	local owned: OwnedPlayer = {
+		uid = "admin_" .. tostring(os.time()) .. "_" .. tostring(math.random(100000, 999999)),
+		playerId = def.id,
+		level = 1,
+		xp = 0,
+		trained = {},
+		techniqueUses = {},
+		recruitedAt = os.time(),
+	}
+	table.insert(data.roster, owned)
+	return owned
 end
 
 function PlayerData.onLoaded(callback: (Player, Data) -> ())

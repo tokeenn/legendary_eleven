@@ -6,6 +6,7 @@
 local Config = script.Parent.Config
 local PlayerCatalog = require(Config.PlayerCatalog)
 local PlayerStats = require(Config.PlayerStats)
+local CharacterStats = require(Config.CharacterStats)
 local MatchFormats = require(Config.MatchFormats)
 local Titles = require(Config.Titles)
 local Progression = require(script.Parent.Progression)
@@ -29,8 +30,17 @@ function Squad.statsOf(owned: Owned): PlayerStats.StatBlock?
 	if not def then
 		return nil
 	end
-	-- Les stats ne viennent plus que du niveau (GD-001) : les anciens points d'entraînement sont ignorés.
-	local stats = Progression.computeStats(def.base, def.role, def.rarity, owned.level)
+	-- DATA-002 : niveau jusqu'à 75 % du plafond du personnage, puis points d'entraînement, bornés par ce plafond.
+	local entry = CharacterStats.get(def.id)
+	local stats = Progression.computeStats(
+		def.base,
+		def.role,
+		def.rarity,
+		owned.level,
+		owned.trained,
+		nil,
+		entry and entry.cap
+	)
 	-- Titre équipé (DEV-004) : + % sur ses stats, arrondi à l'entier.
 	local bonus = if owned.title then Titles.bonusOf(owned.title, owned.titleLevel) else nil
 	if bonus then
