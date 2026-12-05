@@ -19,7 +19,7 @@ type Entry = { t: number, code: string, detail: string }
 
 local MatchDebug = {}
 
-local OVERLAP = 3.5 -- studs : deux corps plus proches = superposés
+local OVERLAP = 3 -- studs : deux corps plus proches = superposés (3,3-3,5 = épaule contre épaule, normal)
 local TELEPORT_SPEED = 45 -- studs/s : au-delà, déplacement visible comme un saut
 local CARRIER_GAP = 5 -- studs : ballon trop loin de son porteur
 local LOCK_MAX = 8 -- s : verrou d'interaction trop long (décision 4 s + plans de tir ≈ 6 s = normal)
@@ -185,14 +185,18 @@ local function sample(dt: number)
 		if math.abs(along) > hl + 0.5 or math.abs(across) > hw + 0.5 then
 			record("HORS_TERRAIN", name, ("long=%.0f travers=%.0f"):format(along, across))
 		end
+		-- Saut mesuré sur le corps visible (torse animé), pas sur la racine : en fin de clip, la racine rejoint le corps
+		-- déplacé par l'animation (report d'endOffset) sans que rien ne bouge à l'écran.
+		local torso = a.model and (a.model:FindFirstChild("LowerTorso") or a.model:FindFirstChild("Torso"))
+		local body: Vector3 = if torso and torso:IsA("BasePart") then torso.Position else p
 		local before = previous[a]
 		if before and dt > 0 then
-			local speed = Vector3.new(p.X - before.X, 0, p.Z - before.Z).Magnitude / dt
+			local speed = Vector3.new(body.X - before.X, 0, body.Z - before.Z).Magnitude / dt
 			if speed > TELEPORT_SPEED and not scripted then
 				record("TELEPORT", name, ("%.0f studs/s"):format(speed))
 			end
 		end
-		previous[a] = p
+		previous[a] = body
 		if not a.locked and math.abs((p.Y - a.height) - (a.slot.Y - a.height)) > 1.5 then
 			record("FLOTTE", name, ("dY=%.1f"):format(p.Y - a.slot.Y))
 		end
@@ -224,7 +228,7 @@ local function sample(dt: number)
 	for i = 1, #all do
 		for j = i + 1, #all do
 			local a, b = all[i], all[j]
-			if not (a.locked and b.locked) then
+			if not scripted and not (a.locked and b.locked) then
 				local pa, pb = a.root.Position, b.root.Position
 				local d = Vector3.new(pa.X - pb.X, 0, pa.Z - pb.Z).Magnitude
 				if d < OVERLAP then
@@ -371,7 +375,9 @@ function MatchDebug.start(matchView: any)
 		return
 	end
 	view = matchView
-	RunService.RenderStepped:Connect(function(dt)
+	-- Mesure en toute fin d'étape de rendu, après toutes les écritures de MatchView : ce qui sera affiché, pas un
+	-- état intermédiaire de l'image (faux sauts au report de fin de clip).
+	RunService:BindToRenderStep("MatchDebugSample", Enum.RenderPriority.Last.Value + 10, function(dt)
 		local ok, err = pcall(sample, dt)
 		if not ok then
 			record("ERREUR_CONSOLE", "debug", tostring(err))

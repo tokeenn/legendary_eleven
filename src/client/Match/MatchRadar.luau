@@ -1,38 +1,50 @@
 --!strict
 -- Mini-carte + journal du match pour le spectateur (créateur, 2026-12-04 : « j'aime bien cette console de match, ça en
 -- devient plus clair pour le spectateur, implémente la même pour les vrais matchs » / « une sorte de log général qui
--- informe pendant le match »). Version provisoire au style de la console de debug, en attendant la maquette de
--- Claude Desktop (tout HUD définitif vient de ses images).
+-- informe pendant le match »). Images de Claude Desktop (HUD-RADAR-001, PROMPT_UI_Match_v3.md § 9.5), à 2× :
+-- cadre + gazon, lignes, pastilles blanches teintées à la couleur d'équipe, fond de ligne du journal + liseré + icônes.
+-- Placement : en haut à droite (bas gauche = coach, bas droite = cartes de décision, haut centre = score).
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local StarterGui = game:GetService("StarterGui")
 
-local MatchPitch =
-	require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Match"):WaitForChild("MatchPitch"))
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local MatchPitch = require(Shared:WaitForChild("Match"):WaitForChild("MatchPitch"))
+local UIImages = require(Shared:WaitForChild("Config"):WaitForChild("UIImages"))
 local Theme = require(script.Parent.Parent:WaitForChild("UI"):WaitForChild("Theme"))
 
 local MatchRadar = {}
 
+local IMG = UIImages.IMAGES
 local MAP_W, MAP_H = 300, 192
+local SHADOW_W, SHADOW_H = 4, 5 -- ombre du cadre (à droite et en bas)
+local EDGE = 14 -- marge au coin haut droit
 local FEED_LINES = 5
 local FEED_LIFETIME = 9 -- s avant qu'une ligne ne s'efface
+local LINE_H = 22
+local PIN_PLAYER, PIN_CARRIER, PIN_BALL = 16, 22, 12
 
 local HOME_COLOR = Theme.Color.cyan
 local AWAY_COLOR = Theme.Color.red
 
-type Line = { label: TextLabel, born: number }
+type Line = { root: ImageLabel, text: TextLabel, images: { ImageLabel }, born: number }
 
 local gui: ScreenGui? = nil
-local mapFrame: Frame? = nil
+local pinLayer: Frame? = nil
 local feedFrame: Frame? = nil
-local dots: { [any]: Frame } = {}
+local pins: { [any]: ImageLabel } = {}
 local lines: { Line } = {}
 
-local function corner(parent: Instance, radius: number)
-	local c = Instance.new("UICorner")
-	c.CornerRadius = UDim.new(0, radius)
-	c.Parent = parent
+local function image(parent: Instance, id: string, size: UDim2, z: number): ImageLabel
+	local i = Instance.new("ImageLabel")
+	i.BackgroundTransparency = 1
+	i.Image = id
+	i.Size = size
+	i.ZIndex = z
+	i.Parent = parent
+	return i
 end
 
 local function build()
@@ -44,134 +56,120 @@ local function build()
 	screen.Enabled = false
 	screen.Parent = player:WaitForChild("PlayerGui")
 
-	-- Pelouse vue de dessus, en bas à gauche.
+	-- Mini-carte : cadre (avec son ombre), lignes, puis calque des pastilles découpé au gazon.
 	local map = Instance.new("Frame")
 	map.Name = "Map"
-	map.AnchorPoint = Vector2.new(0, 1)
-	map.Position = UDim2.new(0, 14, 1, -14)
+	map.AnchorPoint = Vector2.new(1, 0)
+	map.Position = UDim2.new(1, -(EDGE + SHADOW_W), 0, EDGE)
 	map.Size = UDim2.fromOffset(MAP_W, MAP_H)
-	map.BackgroundColor3 = Color3.fromRGB(28, 96, 52)
-	map.BackgroundTransparency = 0.2
-	map.BorderSizePixel = 0
-	map.ClipsDescendants = true
+	map.BackgroundTransparency = 1
 	map.Parent = screen
-	corner(map, Theme.CORNER)
-	local stroke = Instance.new("UIStroke")
-	stroke.Color = Theme.Color.white
-	stroke.Transparency = 0.55
-	stroke.Thickness = 1.5
-	stroke.Parent = map
-	-- Ligne médiane, rond central et surfaces.
-	local function line(x: number, y: number, w: number, h: number)
-		local f = Instance.new("Frame")
-		f.AnchorPoint = Vector2.new(0.5, 0.5)
-		f.Position = UDim2.fromScale(x, y)
-		f.Size = UDim2.new(w, if w == 0 then 1 else 0, h, if h == 0 then 1 else 0)
-		f.BackgroundColor3 = Theme.Color.white
-		f.BackgroundTransparency = 0.6
-		f.BorderSizePixel = 0
-		f.Parent = map
-	end
-	line(0.5, 0.5, 0, 1)
-	local circle = Instance.new("Frame")
-	circle.AnchorPoint = Vector2.new(0.5, 0.5)
-	circle.Position = UDim2.fromScale(0.5, 0.5)
-	circle.Size = UDim2.fromOffset(MAP_H * 0.3, MAP_H * 0.3)
-	circle.BackgroundTransparency = 1
-	circle.Parent = map
-	corner(circle, 999)
-	local ring = Instance.new("UIStroke")
-	ring.Color = Theme.Color.white
-	ring.Transparency = 0.6
-	ring.Parent = circle
-	for _, x in { 0, 1 } do
-		local box = Instance.new("Frame")
-		box.AnchorPoint = Vector2.new(x, 0.5)
-		box.Position = UDim2.fromScale(x, 0.5)
-		box.Size = UDim2.fromScale(0.157, 0.6) -- 16,5 m / 105 m et 40 m / 68 m
-		box.BackgroundTransparency = 1
-		box.Parent = map
-		local boxStroke = Instance.new("UIStroke")
-		boxStroke.Color = Theme.Color.white
-		boxStroke.Transparency = 0.6
-		boxStroke.Parent = box
-	end
+	image(map, IMG.match_radar_frame, UDim2.fromOffset(MAP_W + SHADOW_W, MAP_H + SHADOW_H), 1)
+	image(map, IMG.match_radar_lines, UDim2.fromOffset(MAP_W, MAP_H), 2)
+	local layer = Instance.new("Frame")
+	layer.Name = "Pins"
+	layer.Size = UDim2.fromScale(1, 1)
+	layer.BackgroundTransparency = 1
+	layer.ClipsDescendants = true
+	layer.ZIndex = 3
+	layer.Parent = map
 
-	-- Journal au-dessus de la carte, la ligne la plus récente en bas.
+	-- Journal sous la carte, aligné à droite, la ligne la plus récente en haut.
 	local feed = Instance.new("Frame")
 	feed.Name = "Feed"
-	feed.AnchorPoint = Vector2.new(0, 1)
-	feed.Position = UDim2.new(0, 14, 1, -(MAP_H + 22))
-	feed.Size = UDim2.fromOffset(MAP_W + 60, FEED_LINES * 24)
+	feed.AnchorPoint = Vector2.new(1, 0)
+	feed.Position = UDim2.new(1, -(EDGE + SHADOW_W), 0, EDGE + MAP_H + SHADOW_H + 8)
+	feed.Size = UDim2.fromOffset(MAP_W + 60, FEED_LINES * (LINE_H + 3))
 	feed.BackgroundTransparency = 1
 	feed.Parent = screen
 	local layout = Instance.new("UIListLayout")
 	layout.SortOrder = Enum.SortOrder.LayoutOrder
-	layout.VerticalAlignment = Enum.VerticalAlignment.Bottom
+	layout.VerticalAlignment = Enum.VerticalAlignment.Top
+	layout.HorizontalAlignment = Enum.HorizontalAlignment.Right
 	layout.Padding = UDim.new(0, 3)
 	layout.Parent = feed
 
-	gui, mapFrame, feedFrame = screen, map, feed
+	gui, pinLayer, feedFrame = screen, layer, feed
 end
 
 local order = 0
-local function push(text: string, accent: Color3?)
+local function push(text: string, accent: Color3, icon: string?)
 	local feed = feedFrame
 	if not feed then
 		return
 	end
 	order += 1
+	-- Fond 9-slice (24 px de bord à 2× → SliceScale 0,5), liseré teinté, icône éventuelle, texte.
+	local row = image(feed, IMG.match_feed_line, UDim2.fromOffset(0, LINE_H), 1)
+	row.LayoutOrder = -order -- la plus récente en haut, juste sous la carte
+	row.AutomaticSize = Enum.AutomaticSize.X
+	row.ScaleType = Enum.ScaleType.Slice
+	row.SliceCenter = Rect.new(24, 0, 708, 56)
+	row.SliceScale = 0.5
+	local rowLayout = Instance.new("UIListLayout")
+	rowLayout.FillDirection = Enum.FillDirection.Horizontal
+	rowLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+	rowLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	rowLayout.Padding = UDim.new(0, 6)
+	rowLayout.Parent = row
+	local pad = Instance.new("UIPadding")
+	pad.PaddingRight = UDim.new(0, 12)
+	pad.Parent = row
+	local images = { row }
+	local stripe = image(row, IMG.match_feed_accent, UDim2.fromOffset(15, LINE_H), 2)
+	stripe.ImageColor3 = accent
+	stripe.LayoutOrder = 1
+	table.insert(images, stripe)
+	if icon then
+		local glyph = image(row, icon, UDim2.fromOffset(20, 20), 2)
+		glyph.LayoutOrder = 2
+		table.insert(images, glyph)
+	end
 	local label = Instance.new("TextLabel")
-	label.LayoutOrder = order
+	label.LayoutOrder = 3
 	label.AutomaticSize = Enum.AutomaticSize.X
-	label.Size = UDim2.fromOffset(0, 21)
-	label.BackgroundColor3 = Theme.Color.night
-	label.BackgroundTransparency = 0.25
-	label.BorderSizePixel = 0
+	label.Size = UDim2.fromOffset(0, LINE_H)
+	label.BackgroundTransparency = 1
 	label.FontFace = Theme.Font.uiBold
 	label.TextSize = Theme.Size.body
-	label.TextColor3 = accent or Theme.Color.white
+	label.TextColor3 = Theme.Color.white
 	label.TextXAlignment = Enum.TextXAlignment.Left
 	label.Text = text
-	label.Parent = feed
-	corner(label, Theme.CORNER_SMALL)
-	local pad = Instance.new("UIPadding")
-	pad.PaddingLeft = UDim.new(0, 8)
-	pad.PaddingRight = UDim.new(0, 8)
-	pad.Parent = label
-	table.insert(lines, { label = label, born = os.clock() })
+	label.ZIndex = 2
+	label.Parent = row
+	table.insert(lines, { root = row, text = label, images = images, born = os.clock() })
 	while #lines > FEED_LINES do
-		table.remove(lines, 1).label:Destroy()
+		table.remove(lines, 1).root:Destroy()
 	end
 end
 
 local function clearFeed()
 	for _, l in lines do
-		l.label:Destroy()
+		l.root:Destroy()
 	end
 	table.clear(lines)
-	for _, d in dots do
-		d:Destroy()
+	for _, p in pins do
+		p:Destroy()
 	end
-	table.clear(dots)
+	table.clear(pins)
 end
 
-local function dot(key: any, color: Color3, size: number): Frame
-	local d = dots[key]
-	if not d then
-		local f = Instance.new("Frame")
-		f.AnchorPoint = Vector2.new(0.5, 0.5)
-		f.BorderSizePixel = 0
-		f.ZIndex = 3
-		f.Parent = mapFrame
-		corner(f, 999)
-		dots[key] = f
-		d = f
+local function pin(key: any, id: string, color: Color3, size: number, z: number): ImageLabel
+	local p = pins[key]
+	if not p then
+		local created = Instance.new("ImageLabel")
+		created.AnchorPoint = Vector2.new(0.5, 0.5)
+		created.BackgroundTransparency = 1
+		created.Parent = pinLayer
+		pins[key] = created
+		p = created
 	end
-	local f = d :: Frame
-	f.BackgroundColor3 = color
-	f.Size = UDim2.fromOffset(size, size)
-	return f
+	local label = p :: ImageLabel
+	label.Image = id
+	label.ImageColor3 = color
+	label.Size = UDim2.fromOffset(size, size)
+	label.ZIndex = z
+	return label
 end
 
 -- Texte d'un événement (forme serveur / labo). Les noms viennent de MatchView.actorName.
@@ -218,16 +216,39 @@ local function describe(view: any, event: { [string]: any }): (string?, Color3?)
 	return nil, nil
 end
 
+-- Couleur du liseré : jaune / orange pour les temps forts, sinon couleur de l'équipe concernée.
+local function accentFor(event: { [string]: any }, accent: Color3?): Color3
+	if accent then
+		return accent
+	end
+	if event.side == "home" then
+		return HOME_COLOR
+	elseif event.side == "away" then
+		return AWAY_COLOR
+	end
+	return Theme.Color.white
+end
+
+local function iconFor(event: { [string]: any }): string?
+	if event.type == "goal" then
+		return IMG.match_ev_goal
+	elseif event.type == "shot" and not event.goal then
+		return IMG.match_ev_save
+	end
+	return nil
+end
+
 function MatchRadar.start(view: any)
 	build()
 	local player = Players.LocalPlayer
+	local wasActive = false
 	view.onEvent(function(event: { [string]: any })
 		if event.type == "start" then
 			clearFeed()
 		end
 		local text, accent = describe(view, event)
 		if text then
-			push(text, accent)
+			push(text, accentFor(event, accent), iconFor(event))
 		end
 	end)
 	RunService.RenderStepped:Connect(function()
@@ -237,6 +258,11 @@ function MatchRadar.start(view: any)
 		end
 		local active = player:GetAttribute("Match3DActive") == true
 		screen.Enabled = active
+		if active ~= wasActive then
+			-- La liste des joueurs de Roblox occupe le coin haut droit : masquée pendant le match, rendue ensuite.
+			wasActive = active
+			pcall(StarterGui.SetCoreGuiEnabled, StarterGui, Enum.CoreGuiType.PlayerList, not active)
+		end
 		if not active then
 			return
 		end
@@ -246,12 +272,14 @@ function MatchRadar.start(view: any)
 			local l = lines[i]
 			local age = now - l.born
 			if age > FEED_LIFETIME then
-				l.label:Destroy()
+				l.root:Destroy()
 				table.remove(lines, i)
 			elseif age > FEED_LIFETIME - 1 then
 				local fade = age - (FEED_LIFETIME - 1)
-				l.label.TextTransparency = fade
-				l.label.BackgroundTransparency = 0.25 + 0.75 * fade
+				l.text.TextTransparency = fade
+				for _, img in l.images do
+					img.ImageTransparency = fade
+				end
 			end
 		end
 		-- Joueurs et ballon.
@@ -263,7 +291,7 @@ function MatchRadar.start(view: any)
 		local axis = MatchPitch.attackDirection("home")
 		local lateral = axis:Cross(Vector3.yAxis)
 		local hl, hw = MatchPitch.halfLength(), MatchPitch.halfWidth()
-		local function place(f: Frame, p: Vector3)
+		local function place(f: GuiObject, p: Vector3)
 			local along = (p - (center :: Vector3)):Dot(axis)
 			local across = (p - (center :: Vector3)):Dot(lateral)
 			f.Position = UDim2.fromScale(
@@ -271,27 +299,30 @@ function MatchRadar.start(view: any)
 				0.5 + 0.5 * math.clamp(across / hw, -1.05, 1.05)
 			)
 		end
+		-- Pulsation du porteur : 1 → 1,15 en 0,6 s (spec Desktop).
+		local pulse = 1 + 0.075 * (1 - math.cos(now * 2 * math.pi / 0.6))
 		local seen: { [any]: boolean } = {}
 		for side, list in state.teams do
+			local color = if side == "home" then HOME_COLOR else AWAY_COLOR
 			for _, a in list do
 				local isCarrier = a == state.carrier
-				local d =
-					dot(a, if side == "home" then HOME_COLOR else AWAY_COLOR, if isCarrier then 11 else 8)
-				place(d, a.root.Position)
+				local p = if isCarrier
+					then pin(a, IMG.match_pin_carrier, color, math.round(PIN_CARRIER * pulse), 5)
+					else pin(a, IMG.match_pin_player, color, PIN_PLAYER, 4)
+				place(p, a.root.Position)
 				seen[a] = true
 			end
 		end
 		local ball: BasePart? = state.ball
 		if ball then
-			local d = dot("ball", Theme.Color.white, 6)
-			d.ZIndex = 4
-			place(d, ball.Position)
+			local p = pin("ball", IMG.match_pin_ball, Color3.new(1, 1, 1), PIN_BALL, 6)
+			place(p, ball.Position)
 			seen["ball"] = true
 		end
-		for key, d in dots do
+		for key, p in pins do
 			if not seen[key] then
-				d:Destroy()
-				dots[key] = nil
+				p:Destroy()
+				pins[key] = nil
 			end
 		end
 	end)

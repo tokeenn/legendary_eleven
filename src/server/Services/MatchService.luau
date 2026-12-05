@@ -472,7 +472,7 @@ end
 -- But : séquence (6 s) + fondu et remise en place (≈ 1,1 s) + marge avant la reprise (créateur : « reprises trop rapides »).
 local SEQUENCE_PACE = { kickoff = 8.0, goal = 9.0, halftime = 4.4 }
 local function runV2(session: Session)
-	local halfSteps = session.actions * 3
+	local halfSteps = session.actions * 5 -- pas plus courts (CARRIER_STEP 8) : plus de pas pour garder des occasions
 	send(session, {
 		type = "start",
 		home = publicTeam(session.home),
@@ -526,7 +526,7 @@ local function runV2(session: Session)
 			Possession.step(state, decide, emit)
 			-- Cadence la vue 3D : approche au ralenti, résolution, puis pas suivant. Un tir se joue en plans
 			-- (frappe, vol, réaction ≈ 2,3 s côté client) : on lui laisse le temps avant le duel suivant.
-			task.wait(if shotThisStep and not goalThisStep then 2.6 else 1.1)
+			task.wait(if shotThisStep and not goalThisStep then 3.2 else 2.5) -- pas de 2,5 s : jeu plus lent (créateur)
 			if goalThisStep and not goalPaced then
 				-- Laisse la séquence GOAL (6 s) finir avant de relancer la possession.
 				task.wait(SEQUENCE_PACE.goal)

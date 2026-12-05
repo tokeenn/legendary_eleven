@@ -28,10 +28,11 @@ local MatchAnimator = require(script.Parent.MatchAnimator)
 type Side = MatchPitch.Side
 
 -- Vitesses (studs/s) et réglages de mise en scène.
-local SPRINT = 16 -- ralenti deux fois (créateur, 2026-12-04 : « ralentis les courses, plus simple à contrôler »)
-local JOG = 9
-local WALK = 4.5
-local BALL_SPEED = 55 -- passes lisibles à l'œil
+local SPRINT = 14 -- ralenti trois fois (créateur, 2026-12-04 : « ralentis le jeu pour mieux le contrôler »)
+local JOG = 8.5
+local WALK = 4
+local CARRY_FAST, CARRY_SLOW = 12.5, 9 -- porteur : conduite rapide / près du but
+local BALL_SPEED = 50 -- passes lisibles à l'œil
 local SLIDE_SPEED = 14 -- studs/s (temps réel) : écartement des joueurs figés autour d'une interaction
 local BOX_DEPTH = 59 -- studs : profondeur de la surface de réparation (16,5 m) sur la grande pelouse
 local CAMERA_LERP = 0.12 -- amorti du point visé (0,07/image à 30 i/s)
@@ -83,6 +84,9 @@ type Actor = {
 	speedFactor: number?, -- stat Vitesse relative aux 22 joueurs (0,8 → 1,25) : un rapide va vraiment plus vite
 	phase: number?, -- décalage propre à chaque joueur pour les appels de balle et le mouvement sans ballon
 	trail: Trail?,
+	openSpot: Vector3?, -- espace libre choisi (démarquage)
+	openAt: number?,
+	beatenChase: boolean?, -- éliminé sur un dribble : chasse le porteur au lieu de se replacer
 	curSpeed: number?, -- vitesse réelle avec accélération / freinage (studs/s)
 	slideTo: Vector3?, -- écartement en cours (joueur figé déplacé) : atteint en glissant, jamais d'un coup
 }
@@ -108,6 +112,9 @@ local ballFrom: Vector3? = nil
 -- Passe en cours : le ballon voyage jusqu'aux pieds du receveur (qui peut bouger), et ce n'est qu'à l'arrivée qu'il
 -- devient porteur (créateur, 2026-12-04 : « les passes sont instantanées sur les joueurs »).
 local ballReceiver: Actor? = nil
+local carrierAim: Vector3? = nil -- position du porteur côté serveur (tick x/y) : la vue court vers ce point
+local lastBreakthrough: { key: string, at: number }? = nil
+local lastBeat: { side: Side, at: number }? = nil -- côté qui vient de se faire éliminer
 local ballOnArrive: (() -> ())? = nil
 local ballGround: Vector3? = nil -- position au sol du ballon en vol (sans la cloche)
 local ballTravelled = 0
@@ -536,6 +543,7 @@ local function clear()
 	end
 	ball, carrier, ballTarget, ballFrom, cameraFocus = nil, nil, nil, nil, nil
 	ballReceiver, ballOnArrive, ballGround = nil, nil, nil
+	carrierAim, lastBreakthrough, lastBeat = nil, nil, nil
 	ballHalo = nil
 	lastBallPosition, tacticalFocus = nil, nil
 	local camera = workspace.CurrentCamera
@@ -615,6 +623,7 @@ local function hardReset(done: (() -> ())?)
 			ball.Position = center + Vector3.new(0, ball.Size.Y / 2, 0)
 			ballTarget, ballFrom, ballArc = nil, nil, 0
 			ballReceiver, ballOnArrive, ballGround = nil, nil, nil
+			carrierAim, lastBreakthrough, lastBeat = nil, nil, nil
 		end
 	end
 	snapCamera = true
@@ -641,6 +650,7 @@ local function sendBall(to: Vector3, arc: number, receiver: Actor?, onArrive: ((
 	ballFrom, ballTarget, ballArc = ball.Position, to, arc
 	ballReceiver, ballOnArrive = receiver, onArrive
 	ballGround, ballTravelled = ball.Position, 0
+	carrierAim = nil -- le prochain tick donnera la position du nouveau porteur
 end
 
 -- Ramène un point dans la pelouse (marge en studs depuis les lignes) : plus personne dans les cages ni hors du
@@ -668,6 +678,68 @@ end
 --   bougeant dans leur couloir, les défenseurs montent avec le bloc ;
 -- • en défense : chaque joueur marque (côté but) l'adversaire le plus proche de sa place, sans doublon ;
 -- • tout le monde vit un peu (petit décalage propre à chaque joueur) : plus de statues sans ballon.
+-- ─── IA d'équipe (créateur, 2026-12-04 : « une IA poussée qui agit comme une vraie équipe de foot ») ─────────────
+-- Avec le ballon : le bloc monte, chacun cherche un espace libre (loin des défenseurs, ligne de passe ouverte depuis
+-- le porteur), le plus proche offre un appui court, les attaquants attaquent la profondeur.
+-- Sans le ballon : le plus proche bloque le porteur, le deuxième couvre, les autres marquent en coupant la ligne de
+-- passe ; quand le porteur élimine un défenseur, le battu se retourne pour le chasser et les deux suivants foncent
+-- sur lui (« d'autres défenseurs tentent désespérément de l'arrêter »).
+-- Le serveur reste maître du ballon (qui l'a, où il va) ; cette IA ne fait que rendre le jeu lisible et vivant.
+local OPEN_REFRESH = 0.6 -- s : chaque joueur réévalue son espace libre (décalé par joueur)
+local CHASE_WINDOW = 3 -- s : après un dribble réussi, la défense est « en alerte »
+
+local function nearestTo(list: { Actor }, p: Vector3, skip: (Actor) -> boolean): (Actor?, number)
+	local best, bestDistance = nil, math.huge
+	for _, a in list do
+		if not skip(a) then
+			local d = flatDistance(a.root.Position, p)
+			if d < bestDistance then
+				best, bestDistance = a, d
+			end
+		end
+	end
+	return best, bestDistance
+end
+
+-- Distance d'un point au segment [a, b] (au sol).
+local function segmentGap(a: Vector3, b: Vector3, p: Vector3): number
+	local ab = Vector3.new(b.X - a.X, 0, b.Z - a.Z)
+	local ap = Vector3.new(p.X - a.X, 0, p.Z - a.Z)
+	local length = ab.Magnitude
+	if length < 0.01 then
+		return ap.Magnitude
+	end
+	local t = math.clamp(ap:Dot(ab) / (length * length), 0, 1)
+	return (ap - ab * t).Magnitude
+end
+
+-- Espace libre autour d'un point de base : on teste 8 points sur un cercle + la base, on garde celui qui est le
+-- plus loin des adversaires avec une ligne de passe ouverte depuis le porteur, sans trop s'éloigner de son poste.
+local function findSpace(base: Vector3, radius: number, opponents: { Actor }, from: Vector3?): Vector3
+	local best, bestScore = base, -math.huge
+	for i = 0, 8 do
+		local candidate = base
+		if i > 0 then
+			local angle = (i / 8) * math.pi * 2
+			candidate = base + Vector3.new(math.cos(angle), 0, math.sin(angle)) * radius
+		end
+		candidate = insidePitch(candidate, 6)
+		local space, lane = 30, 14
+		for _, o in opponents do
+			local p = o.root.Position
+			space = math.min(space, flatDistance(p, candidate))
+			if from then
+				lane = math.min(lane, segmentGap(from, candidate, p))
+			end
+		end
+		local score = space + lane * 1.2 - flatDistance(candidate, base) * 0.25
+		if score > bestScore then
+			best, bestScore = candidate, score
+		end
+	end
+	return best
+end
+
 local function updateAI()
 	if not ball or not pitchCenter then
 		return
@@ -678,55 +750,67 @@ local function updateAI()
 	local k = MatchPitch.halfLength() / 187.7
 	local now = os.clock()
 	local deepest = MatchPitch.halfLength() - 22 * k -- appel le plus profond (avant la surface du gardien)
+	local holder = carrier or ballReceiver
+	local holderPos = if holder then holder.root.Position else ballPos
+	local beat = lastBeat
+	local alarm = beat ~= nil and now - beat.at < CHASE_WINDOW
 	for _, side in { "home", "away" } :: { Side } do
 		local list = teams[side]
+		local opponents = teams[other(side)]
 		if #list > 0 then
 			local dir = MatchPitch.attackDirection(side)
 			local lateral = dir:Cross(Vector3.yAxis)
 			local progress = math.clamp((ballPos - center):Dot(dir) / (pitchLength * 0.5), -1, 1)
 			local ballAlong = (ballPos - center):Dot(dir)
-			local holder = carrier or ballReceiver
 			local weHave = holder ~= nil and holder.side == side
 			local ownGoal = MatchPitch.goalToWorld(other(side))
 
-			local nearest: Actor? = nil
-			local second: Actor? = nil -- deuxième plus proche : couverture derrière le presseur (défense)
-			local nearestDist, secondDist = math.huge, math.huge
-			for _, a in list do
-				if a.role ~= "GK" then
-					local distance = (a.root.Position - ballPos).Magnitude
-					if distance < nearestDist then
-						second, secondDist = nearest, nearestDist
-						nearest, nearestDist = a, distance
-					elseif distance < secondDist then
-						second, secondDist = a, distance
-					end
-				end
-			end
-
-			-- Place dans le bloc : la ligne suit le ballon (recul en défense, montée en attaque).
+			-- Place dans le bloc : la ligne suit le ballon (montée franche en attaque, repli en défense).
 			local function shape(a: Actor): Vector3
-				local shift = progress * 55 * k
-				if not weHave then
-					shift -= 20 * k
-				end
-				local target = a.slot + dir * math.clamp(shift, -110 * k, 110 * k)
-				-- Le bloc coulisse vers le côté du ballon (plus franc qu'avant : on voit l'équipe défendre ensemble).
+				local shift = progress * 55 * k + (if weHave then 18 * k else -22 * k)
+				local target = a.slot + dir * math.clamp(shift, -110 * k, 120 * k)
 				target += lateral * math.clamp((ballPos - a.slot):Dot(lateral) * 0.35, -18 * k, 18 * k)
 				return Vector3.new(target.X, a.slot.Y, target.Z)
 			end
 
-			-- Marquage : l'adversaire le plus proche de sa place, un seul marqueur par adversaire.
+			local function isBusy(a: Actor): boolean
+				return a.role == "GK" or a == carrier or a.locked == true
+			end
+
+			-- Défense : presseur, couverture, chasseurs (après un dribble), puis marquage des autres.
+			local presser: Actor?, cover: Actor? = nil, nil
+			local chasers: { [Actor]: boolean } = {}
 			local marks: { [Actor]: Actor } = {}
-			if not weHave then
+			if not weHave and holder then
+				local function beaten(a: Actor): boolean
+					return isBusy(a) or (a.recoverUntil ~= nil and now < (a.recoverUntil :: number))
+				end
+				presser = nearestTo(list, holderPos, beaten)
+				cover = nearestTo(list, holderPos, function(a)
+					return beaten(a) or a == presser
+				end)
+				if alarm and beat and beat.side == side then
+					-- Alerte : les deux défenseurs suivants courent droit sur le porteur.
+					local first = nearestTo(list, holderPos, function(a)
+						return beaten(a) or a == presser or a == cover
+					end)
+					local secondChaser = nearestTo(list, holderPos, function(a)
+						return beaten(a) or a == presser or a == cover or a == first
+					end)
+					for _, c in { first, secondChaser } do
+						if c then
+							chasers[c] = true
+						end
+					end
+				end
 				local taken: { [Actor]: boolean } = {}
 				for _, a in list do
-					if a.role ~= "GK" and a ~= nearest then
+					if not isBusy(a) and a ~= presser and a ~= cover and not chasers[a] then
 						local spot = shape(a)
 						local best: Actor? = nil
 						local bestDistance = 45 * k
-						for _, o in teams[other(side)] do
-							if o.role ~= "GK" and o ~= carrier and not taken[o] then
+						for _, o in opponents do
+							if o.role ~= "GK" and o ~= holder and not taken[o] then
 								local d = flatDistance(o.root.Position, spot)
 								if d < bestDistance then
 									best, bestDistance = o, d
@@ -741,107 +825,121 @@ local function updateAI()
 				end
 			end
 
+			-- Attaque : appui court = le coéquipier le plus proche du porteur.
+			local support: Actor? = nil
+			if weHave and holder then
+				support = nearestTo(list, holderPos, function(a)
+					return isBusy(a) or a == holder
+				end)
+			end
+
 			for _, a in list do
 				local phase = a.phase or 0
-				local recovering = a.recoverUntil ~= nil and os.clock() < (a.recoverUntil :: number)
-				if recovering and a.recoverFrom then
-					-- Perdant d'un duel : se replace DERRIÈRE le gagnant (côté de son propre but), décalé latéralement,
-					-- sans le presser pendant ~1,6 s → plus de joueurs collés après une interaction.
-					local winner = a.recoverFrom :: Actor
-					local behind = winner.root.Position - dir * 10 + lateral * 5
-					a.target = Vector3.new(behind.X, a.slot.Y, behind.Z)
-					a.speed = JOG
-					continue
-				end
+				local recovering = a.recoverUntil ~= nil and now < (a.recoverUntil :: number)
 				if a.role == "GK" then
-					-- Gardien : DEVANT sa ligne (le signe était inversé : il se plaçait dans le filet), suit le ballon
-					-- latéralement (max ±16 studs).
+					-- Gardien : devant sa ligne, suit le ballon latéralement ; sort un peu quand le ballon approche.
 					if ownGoal then
 						local across = math.clamp((ballPos - ownGoal):Dot(lateral), -16 * k, 16 * k)
+						local danger = math.clamp(1 - flatDistance(ballPos, ownGoal) / (90 * k), 0, 1)
 						a.target = Vector3.new(ownGoal.X, a.slot.Y, ownGoal.Z)
-							+ dir * 7 * k
+							+ dir * (7 + 6 * danger) * k
 							+ lateral * across
 						a.speed = JOG
 					end
+				elseif a == carrier and carrierAim then
+					-- Porteur : suit la position du serveur (le tir part donc bien de l'entrée de la surface).
+					local aim = carrierAim :: Vector3
+					a.target = Vector3.new(aim.X, a.slot.Y, aim.Z)
+					local distance = flatDistance(a.root.Position, a.target)
+					a.speed = if distance > 25 then SPRINT elseif distance > 8 then CARRY_FAST else CARRY_SLOW
 				elseif a == carrier then
-					-- Porteur : conduit vers le but adverse ; près du but, petite conduite (Dribble), sinon sprint balle au pied.
 					local goal = MatchPitch.goalToWorld(side)
 					if goal then
 						a.target = Vector3.new(goal.X, a.slot.Y, goal.Z) - dir * 18 * k
-						local distance = (a.root.Position - goal).Magnitude
-						a.speed = if distance < 100 * k then 10 else 15
+						a.speed = if (a.root.Position - goal).Magnitude < 100 * k
+							then CARRY_SLOW
+							else CARRY_FAST
 					end
-				elseif a == nearest then
-					if weHave then
-						-- Appui : se démarque devant le porteur, en restant dans son couloir.
-						local across = math.clamp((ballPos - a.slot):Dot(lateral) * 0.2, -10, 10)
-						local target = a.slot + dir * (progress * 50 + 25) * k + lateral * across
-						a.target = Vector3.new(target.X, a.slot.Y, target.Z)
+				elseif recovering and a.recoverFrom then
+					local winner = a.recoverFrom :: Actor
+					if a.beatenChase then
+						-- Éliminé : se retourne et chasse le porteur par derrière.
+						local behind = winner.root.Position - dir * 4
+						a.target = Vector3.new(behind.X, a.slot.Y, behind.Z)
 						a.speed = SPRINT
-					elseif carrier then
-						-- Le plus proche presse le porteur SANS le toucher : il ferme l'angle et s'arrête à la limite
-						-- de la zone d'interaction (gapTrigger), en jockey. Le duel part de là.
-						local away = a.root.Position - carrier.root.Position
-						away = Vector3.new(away.X, 0, away.Z)
-						local gap = MatchInteractions.GAP_TRIGGER
-						local stop = carrier.root.Position
-							+ (if away.Magnitude > 0.1 then away.Unit else -dir) * gap
-						a.target = Vector3.new(stop.X, a.slot.Y, stop.Z)
-						a.speed = if away.Magnitude < gap * 2.2 then JOG else SPRINT
 					else
-						a.target = Vector3.new(ballPos.X, a.slot.Y, ballPos.Z)
-						a.speed = SPRINT
+						-- A perdu le ballon : se replace derrière le gagnant, sans le presser.
+						local behind = winner.root.Position - dir * 10 + lateral * 5
+						a.target = Vector3.new(behind.X, a.slot.Y, behind.Z)
+						a.speed = JOG
 					end
 				elseif weHave then
+					-- Démarquage : base selon le poste, puis recherche d'un espace libre autour.
 					local spot = shape(a)
-					if a.role == "FW" then
-						-- Appel dans la profondeur : devant le ballon, va-et-vient (appel / décrochage) dans son couloir.
-						local across = (a.slot - center):Dot(lateral) + math.sin(now * 0.5 + phase) * 12 * k
-						local ahead = ballAlong + (22 + 14 * math.sin(now * 0.35 + phase * 1.3)) * k
+					local base: Vector3
+					if a == support and holder then
+						-- Appui court en diagonale, côté opposé au défenseur le plus proche.
+						local side01 = if phase % 2 < 1 then 1 else -1
+						base = holderPos + lateral * side01 * 16 * k - dir * 4 * k
+					elseif a.role == "FW" then
+						local across = (a.slot - center):Dot(lateral) + math.sin(now * 0.5 + phase) * 10 * k
+						local ahead = ballAlong + (24 + 12 * math.sin(now * 0.35 + phase * 1.3)) * k
 						local along = math.clamp(math.max((spot - center):Dot(dir), ahead), -deepest, deepest)
-						local target = center + dir * along + lateral * across
-						a.target = Vector3.new(target.X, a.slot.Y, target.Z)
-						a.speed = if flatDistance(a.root.Position, a.target) > 25 then SPRINT else JOG
+						base = center + dir * along + lateral * across
 					elseif a.role == "MF" then
-						-- Soutien : appels et décrochages dans son couloir pour offrir une solution de passe (amplitude
-						-- assez grande pour qu'on le voie bouger : avant ±8 studs, il restait planté).
-						a.target = spot
-							+ dir * (10 + 12 * math.sin(now * 0.55 + phase)) * k
-							+ lateral * math.sin(now * 0.45 + phase * 1.7) * 16 * k
-						a.speed = JOG
+						base = spot + dir * 12 * k
 					else
-						-- Défenseur de l'équipe qui attaque : monte avec le jeu et s'écarte pour relancer.
-						a.target = spot
-							+ dir * (8 + 6 * math.sin(now * 0.4 + phase)) * k
-							+ lateral * math.sin(now * 0.35 + phase) * 8 * k
-						a.speed = JOG
+						base = spot + dir * 6 * k
 					end
-				elseif a == second and carrier then
-					-- Couverture : derrière le presseur, entre le porteur et son propre but.
-					local toGoal = if ownGoal then ownGoal - carrier.root.Position else -dir
+					if not a.openAt or now - a.openAt > OPEN_REFRESH + (phase % 1) * 0.3 then
+						a.openAt = now
+						a.openSpot = findSpace(base, 12 * k, opponents, if holder then holderPos else nil)
+					end
+					local open = a.openSpot or base
+					a.target = Vector3.new(open.X, a.slot.Y, open.Z)
+					a.speed = if flatDistance(a.root.Position, a.target) > 18 then SPRINT else JOG
+				elseif a == presser and holder then
+					-- Bloque le porteur : ferme l'angle du but et s'arrête à la limite du duel (jockey).
+					local toGoal = if ownGoal then ownGoal - holderPos else -dir
 					toGoal = Vector3.new(toGoal.X, 0, toGoal.Z)
-					local cover = carrier.root.Position
+					local gap = MatchInteractions.GAP_TRIGGER
+					local stop = holderPos + (if toGoal.Magnitude > 0.1 then toGoal.Unit else -dir) * gap
+					a.target = Vector3.new(stop.X, a.slot.Y, stop.Z)
+					a.speed = if flatDistance(a.root.Position, a.target) < gap * 2 then JOG else SPRINT
+				elseif chasers[a] and holder then
+					-- Course désespérée vers le porteur.
+					local toward = holderPos - a.root.Position
+					toward = Vector3.new(toward.X, 0, toward.Z)
+					local stop = holderPos - (if toward.Magnitude > 0.1 then toward.Unit else dir) * 5
+					a.target = Vector3.new(stop.X, a.slot.Y, stop.Z)
+					a.speed = SPRINT
+				elseif a == cover and holder then
+					-- Couverture : derrière le presseur, entre le porteur et le but.
+					local toGoal = if ownGoal then ownGoal - holderPos else -dir
+					toGoal = Vector3.new(toGoal.X, 0, toGoal.Z)
+					local spot = holderPos
 						+ (if toGoal.Magnitude > 0.1 then toGoal.Unit else -dir) * 18 * k
 						+ lateral * (if phase % 2 < 1 then 6 else -6) * k
-					a.target = Vector3.new(cover.X, a.slot.Y, cover.Z)
+					a.target = Vector3.new(spot.X, a.slot.Y, spot.Z)
 					a.speed = if flatDistance(a.root.Position, a.target) > 20 then SPRINT else JOG
 				elseif marks[a] then
-					-- Marquage côté but : entre l'adversaire et son propre but, à quelques studs.
+					-- Marquage : côté but ET dans la ligne de passe (entre l'adversaire et le porteur).
 					local o = (marks[a] :: Actor).root.Position
 					local toGoal = if ownGoal then ownGoal - o else -dir
 					toGoal = Vector3.new(toGoal.X, 0, toGoal.Z)
-					local mark = o + (if toGoal.Magnitude > 0.1 then toGoal.Unit else -dir) * 6
+					local toBall = Vector3.new(holderPos.X - o.X, 0, holderPos.Z - o.Z)
+					local blend = (if toGoal.Magnitude > 0.1 then toGoal.Unit else -dir) * 0.65
+						+ (if toBall.Magnitude > 0.1 then toBall.Unit else Vector3.zero) * 0.35
+					local mark = o + (if blend.Magnitude > 0.05 then blend.Unit else -dir) * 6
 					a.target = Vector3.new(mark.X, a.slot.Y, mark.Z)
-					a.speed = if flatDistance(a.root.Position, a.target) > 25 then SPRINT else JOG
+					a.speed = if flatDistance(a.root.Position, a.target) > 20 then SPRINT else JOG
 				else
-					-- Bloc : garde sa place en coulissant avec le ballon, sans rester figé.
-					a.target = shape(a)
-						+ lateral * math.sin(now * 0.4 + phase) * 8 * k
-						+ dir * math.sin(now * 0.3 + phase * 1.3) * 5 * k
+					-- Bloc : garde sa place en coulissant avec le ballon.
+					a.target = shape(a) + lateral * math.sin(now * 0.4 + phase) * 6 * k
 					a.speed = JOG
 				end
-				-- Petites distances : on marche (plus de sprint pour deux pas).
-				if a ~= carrier and flatDistance(a.root.Position, a.target) < 8 then
+				-- Petites distances : on marche (plus de sprint pour deux pas), sauf porteur et chasseurs.
+				if a ~= carrier and not chasers[a] and flatDistance(a.root.Position, a.target) < 8 then
 					a.speed = WALK
 				end
 			end
@@ -1239,6 +1337,8 @@ local function step(dt: number)
 				facing = flat.Unit
 			end
 			-- Séparation : on s'écarte de tout joueur à moins de SEPARATION studs (jamais de corps superposés).
+			-- L'écart se fait à vitesse de course au plus (un écart complet d'un coup = saut de 2-3 studs, console).
+			local beforeSeparation = position
 			for _, otherList in teams do
 				for _, b in otherList do
 					if b ~= a then
@@ -1253,7 +1353,20 @@ local function step(dt: number)
 					end
 				end
 			end
-			position = insidePitch(position, if a.role == "GK" then 0.5 else 2)
+			local pushed = position - beforeSeparation
+			local maxPush = SPRINT * dt
+			if pushed.Magnitude > maxPush then
+				position = beforeSeparation + pushed.Unit * maxPush
+			end
+			-- Retour dans le terrain progressif (fin de plongeon dans le but, report de clip près d'une ligne) :
+			-- un recadrage d'un coup faisait sauter le joueur de plusieurs studs.
+			local inside = insidePitch(position, if a.role == "GK" then 0.5 else 2)
+			local correction = inside - position
+			if correction.Magnitude > maxPush then
+				position += correction.Unit * maxPush
+			else
+				position = inside
+			end
 			if not a.moving and ball then
 				local toBall = ball.Position - position
 				local flatBall = Vector3.new(toBall.X, 0, toBall.Z)
@@ -1341,7 +1454,13 @@ end
 local lastShooter: Actor? = nil
 local DATA_GOAL_X = 182.857 -- ligne de but dans les données (gardien) → mise à l'échelle sur notre stade
 
-local function playDataSequence(name: string, side: Side, cast: { [string]: Actor? }, done: () -> ()): boolean
+local function playDataSequence(
+	name: string,
+	side: Side,
+	cast: { [string]: Actor? },
+	done: () -> (),
+	skipFrames: number?
+): boolean
 	local seq = MatchSequences.SEQUENCES[name]
 	local center = MatchPitch.slotToWorld(50, 50, "home")
 	local goal = MatchPitch.goalToWorld(side)
@@ -1371,7 +1490,7 @@ local function playDataSequence(name: string, side: Side, cast: { [string]: Acto
 		rootIndex[actorName] = 1
 	end
 	local function update(elapsed: number)
-		local frame = seq.start + elapsed * MatchSequences.FPS
+		local frame = seq.start + (skipFrames or 0) + elapsed * MatchSequences.FPS
 		-- Caméra : clé courante interpolée vers la suivante.
 		while camIndex < #keys and keys[camIndex + 1][1] <= frame do
 			camIndex += 1
@@ -1452,20 +1571,25 @@ local function playDataSequence(name: string, side: Side, cast: { [string]: Acto
 			end
 		end
 	end
-	local duration = (seq.finish - seq.start) / MatchSequences.FPS
-	playSequence(duration, seq.skippableAfter / MatchSequences.FPS, update, function()
-		for actorName, who in cast do
-			local data = MatchSequences.ACTORS[actorName]
-			if who and data then
-				for _, strip in data.strips do
-					if strip.anim ~= "" then
-						who.anim.stopRaw(strip.anim, 0.2)
+	local duration = (seq.finish - seq.start - (skipFrames or 0)) / MatchSequences.FPS
+	playSequence(
+		duration,
+		math.max(0, seq.skippableAfter - (skipFrames or 0)) / MatchSequences.FPS,
+		update,
+		function()
+			for actorName, who in cast do
+				local data = MatchSequences.ACTORS[actorName]
+				if who and data then
+					for _, strip in data.strips do
+						if strip.anim ~= "" then
+							who.anim.stopRaw(strip.anim, 0.2)
+						end
 					end
 				end
 			end
+			done()
 		end
-		done()
-	end)
+	)
 	return true
 end
 
@@ -1546,7 +1670,7 @@ local function goalSequence(scorers: Side, done: () -> ())
 			Away2 = rivals[1],
 			Away3 = rivals[2],
 			Keeper = teams[other(scorers)][1],
-		}, done)
+		}, done, 45) -- départ au plan « Glissade » : le plan « Filet » filmait l'intérieur de notre but (créateur : « le goal bugge »)
 	then
 		return
 	end
@@ -2091,8 +2215,13 @@ local function endInteraction(token: number)
 	if it.winsA ~= nil and it.attacker ~= it.defender and it.family ~= "shot" then
 		local winner = if it.winsA then it.attacker else it.defender
 		local loser = if it.winsA then it.defender else it.attacker
-		loser.recoverUntil = os.clock() + 1.6
+		-- Dribble réussi : le défenseur battu se retourne et chasse, et toute sa défense passe en alerte.
+		loser.beatenChase = it.winsA
+		loser.recoverUntil = os.clock() + (if it.winsA then 3 else 1.6)
 		loser.recoverFrom = winner
+		if it.winsA then
+			lastBeat = { side = loser.side, at = os.clock() }
+		end
 	end
 	freezeOthers = false
 	table.clear(duelists)
@@ -2180,6 +2309,35 @@ end
 -- Fin de clip d'interaction : le clip déplace le corps (endOffset / endYawDeg, repère de la racine au début du clip,
 -- −Z avant, +X droite). À la dernière image, on reporte ce déplacement sur la racine et on coupe la piste dans la
 -- même image : sinon le joueur revenait d'un coup à son point de départ (jusqu'à 35 studs pour un dribble).
+-- Reports de fin de clip en attente. Une nouvelle interaction les applique tout de suite (au prorata du clip joué) :
+-- sinon le report d'une percée tombait une image après le début de la décision suivante (saut de ~25 studs, console).
+local pendingSettles: { [() -> ()]: boolean } = {}
+-- Après Stop(0), la pose du clip (Transform des Motor6D) reste appliquée jusqu'à la prochaine étape d'animation :
+-- l'image affichée montrait la racine déplacée + l'ancien décalage du clip (corps projeté ~17 studs plus loin, console).
+-- On remet le joint racine à zéro dans la même image : le corps tombe exactement sur la nouvelle racine.
+local function clearRootMotion(a: Actor)
+	local torso = a.model:FindFirstChild("LowerTorso")
+	local joint = torso and torso:FindFirstChild("Root")
+	-- Rig classique (Motor6D) ou rig à contraintes (AnimationConstraint) : les deux portent la pose dans Transform.
+	if joint and (joint:IsA("Motor6D") or joint:IsA("AnimationConstraint")) then
+		(joint :: any).Transform = CFrame.identity
+	end
+end
+-- Sonde de debug (labo Studio) : trace chaque report de fin de clip.
+local settleProbe: ((string) -> ())? = nil
+function MatchView.setSettleProbe(probe: ((string) -> ())?)
+	settleProbe = probe
+end
+local function flushSettles()
+	local list = {}
+	for flush in pendingSettles do
+		table.insert(list, flush)
+	end
+	for _, flush in list do
+		flush()
+	end
+end
+
 local function settleAtEnd(a: Actor, track: AnimationTrack, anim: MatchInteractions.Anim)
 	local offset = anim.endOffset or Vector3.zero
 	local yaw = anim.endYawDeg or 0
@@ -2187,24 +2345,74 @@ local function settleAtEnd(a: Actor, track: AnimationTrack, anim: MatchInteracti
 		return
 	end
 	local connection: RBXScriptConnection? = nil
-	connection = RunService.RenderStepped:Connect(function()
+	local function disconnect()
+		if connection then
+			connection:Disconnect()
+			connection = nil
+		end
+	end
+	-- Report sur la racine de là où le clip a VRAIMENT mis le corps (torse mesuré dans le repère de la racine), et
+	-- non de l'endOffset du catalogue : certains endOffset sont faux (tacle gagné : 18,7 studs annoncés, 10,5 réels →
+	-- saut de 8 studs, console). Le corps ne bouge donc pas à l'écran ; seule la racine le rejoint.
+	local function apply(kind: string, fraction: number)
+		local torso = a.model:FindFirstChild("LowerTorso")
+		local rel = if torso and torso:IsA("BasePart") then a.root.CFrame:ToObjectSpace(torso.CFrame) else nil
+		local shift = if rel
+			then Vector3.new(rel.Position.X, 0, rel.Position.Z)
+			else Vector3.new(offset.X, 0, offset.Z) * fraction
+		local turn = if rel
+			then math.atan2(-rel.LookVector.X, -rel.LookVector.Z)
+			else math.rad(yaw * fraction)
+		if settleProbe then
+			settleProbe(
+				("%s %s f=%.2f corps=%.1f,%.1f catalogue=%.1f,%.1f"):format(
+					kind,
+					a.model.Name,
+					fraction,
+					shift.X,
+					shift.Z,
+					offset.X * fraction,
+					offset.Z * fraction
+				)
+			)
+		end
+		track:Stop(0)
+		local moved = a.root.CFrame * CFrame.new(shift) * CFrame.Angles(0, turn, 0)
+		-- Pas de recadrage ici (le corps resterait sur place et la racine sauterait) : step ramène le joueur en douceur.
+		local position = moved.Position
+		a.root.CFrame = moved.Rotation + position
+		clearRootMotion(a)
+		a.target = position
+	end
+	local flush: () -> ()
+	flush = function()
+		pendingSettles[flush] = nil
+		disconnect()
 		if not track.IsPlaying or track.Length <= 0 or not a.root.Parent then
-			if connection then
-				connection:Disconnect() -- piste coupée par autre chose : rien à reporter
+			return
+		end
+		apply("flush", math.clamp(track.TimePosition / track.Length, 0, 1))
+	end
+	pendingSettles[flush] = true
+	connection = RunService.RenderStepped:Connect(function(dt)
+		if track.IsPlaying and track.Length <= 0 and a.root.Parent then
+			return -- première lecture : animation pas encore chargée (Length = 0), on attend au lieu d'abandonner
+		end
+		if not track.IsPlaying or not a.root.Parent then
+			pendingSettles[flush] = nil
+			disconnect() -- piste coupée par autre chose : rien à reporter
+			if settleProbe then
+				settleProbe(("perdu %s t=%.2f/%.2f"):format(a.model.Name, track.TimePosition, track.Length))
 			end
 			return
 		end
-		if track.TimePosition >= track.Length - 0.06 then
-			if connection then
-				connection:Disconnect()
-			end
-			track:Stop(0)
-			local moved = a.root.CFrame
-				* CFrame.new(offset.X, 0, offset.Z)
-				* CFrame.Angles(0, math.rad(yaw), 0)
-			local position = insidePitch(moved.Position, if a.role == "GK" then 0.5 else 2)
-			a.root.CFrame = moved.Rotation + position
-			a.target = position
+		-- Marge = une image et demie de clip au moins : la piste ne doit jamais finir seule entre deux images
+		-- (sa pose disparaît alors avant le report, et le corps revient d'un coup à la racine).
+		local margin = math.max(0.06, dt * math.abs(track.Speed) * 1.5)
+		if track.TimePosition >= track.Length - margin then
+			pendingSettles[flush] = nil
+			disconnect()
+			apply("settle", 1)
 		end
 	end)
 end
@@ -2215,6 +2423,7 @@ local function playResolve(attacker: Actor?, defender: Actor?, key: string, atta
 	if not interaction or not attacker then
 		return
 	end
+	flushSettles()
 	interactionToken += 1
 	local token = interactionToken
 	stopSlowLoop()
@@ -2282,6 +2491,7 @@ local function playResolve(attacker: Actor?, defender: Actor?, key: string, atta
 	local fromScale = math.min(timeScale, MatchInteractions.RESOLVE.timeRamp[1])
 	local rampSec = MatchInteractions.RESOLVE.rampSec
 	local elapsed, hitstopUntil, impactDone = 0, 0, false
+	local glided = 0
 	local glideDistance =
 		math.max((goalA - startA).Magnitude, if startD and goalD then (goalD - startD).Magnitude else 0)
 	local glideTime = math.max(0.15, glideDistance / (SPRINT * 1.5))
@@ -2289,16 +2499,18 @@ local function playResolve(attacker: Actor?, defender: Actor?, key: string, atta
 	slowConnection = RunService.RenderStepped:Connect(function(dt)
 		elapsed += dt
 		-- Glissement vers l'écart de résolution, au plus à la vitesse d'un sprint et demi (plus de saut visible).
-		local glide = smoothstep(elapsed / glideTime)
-		-- Après le glissement, on ne touche plus aux racines : la fin de clip (settleAtEnd) les déplace.
-		local gliding = elapsed <= glideTime + 0.05
-		if gliding then
-			attacker.root.CFrame = CFrame.new(startA:Lerp(goalA, glide)) * attacker.root.CFrame.Rotation
-		end
-		if gliding and defender and startD and goalD then
-			defender.root.CFrame = CFrame.new(startD:Lerp(goalD, glide)) * defender.root.CFrame.Rotation
-			if glide < 1 then
-				faceEachOther(attacker, defender)
+		local glide = smoothstep(math.min(elapsed / glideTime, 1))
+		-- Glissement par incréments (et non position absolue) : si le clip se termine pendant le glissement, le report
+		-- de fin de clip n'est plus écrasé (le joueur revenait 17 studs en arrière, console).
+		local glideStep = glide - glided
+		glided = glide
+		if glideStep > 0 then
+			attacker.root.CFrame += (goalA - startA) * glideStep
+			if defender and startD and goalD then
+				defender.root.CFrame += (goalD - startD) * glideStep
+				if glide < 1 then
+					faceEachOther(attacker, defender)
+				end
 			end
 		end
 		if defender then
@@ -2392,6 +2604,7 @@ local function playShotPlans(shooter: Actor, keeper: Actor, key: string, goal: b
 		return false
 	end
 	-- Fin de la décision : plus de ralenti, les deux acteurs sont pilotés par les plans, le reste est figé.
+	flushSettles()
 	interactionToken += 1
 	stopSlowLoop()
 	stopApproach(shooter)
@@ -2466,7 +2679,9 @@ local function playShotPlans(shooter: Actor, keeper: Actor, key: string, goal: b
 				b:Destroy()
 			end
 		end
-		logical.Position = Vector3.new(finalBall.X, math.max(finalBall.Y, groundY + radius), finalBall.Z)
+		-- But : le ballon retombe au fond du filet (il restait suspendu à 3 studs près du poteau pendant la séquence).
+		local restY = if goal then groundY + radius else math.max(finalBall.Y, groundY + radius)
+		logical.Position = Vector3.new(finalBall.X, restY, finalBall.Z)
 		logical.Transparency = 0
 		shooter.locked, keeper.locked = false, false
 		shooter.target, keeper.target = shooter.root.Position, keeper.root.Position
@@ -2615,6 +2830,7 @@ local function onDecision(payload: { [string]: any })
 	if not attacker or not defender then
 		return
 	end
+	flushSettles()
 	if shotPlansCleanup then
 		-- Nouveau duel pendant les plans d'un tir : on les termine proprement (ballon, verrous, vitesse).
 		stopSequence();
@@ -2812,9 +3028,27 @@ local function onV2Shot(event: { [string]: any })
 	end
 end
 
+-- Décision (duel au ralenti) encore ouverte sur ce porteur ? Une passe ou une interception la conclut : sans
+-- résolution, les verrous et le gel du terrain restaient jusqu'à l'interaction suivante (6 s figé, console).
+local function pendingDecisionOn(from: Actor?): boolean
+	local it = current
+	return from ~= nil and it ~= nil and it.attacker == from and it.family ~= "shot"
+end
+
 local function onV2Pass(event: { [string]: any })
 	local from = actorForId(event.from)
 	local to = actorForId(event.to)
+	if from and pendingDecisionOn(from) then
+		local it = current :: any
+		playResolve(from, if it.defender ~= from then it.defender else nil, "duel_pass_escape", nil)
+		if to then
+			local distance = flatDistance(from.root.Position, to.root.Position)
+			sendBall(to.root.Position, if distance > 60 then 14 else 3, to, function()
+				to.anim.play("Receive")
+			end)
+		end
+		return
+	end
 	if from then
 		-- Passe sous pression : le pack d'interactions v2 (QuickPass), pas la passe générique.
 		local interaction = MatchInteractions.BY_ID.duel_pass_escape
@@ -2837,6 +3071,15 @@ end
 local function onV2Interception(event: { [string]: any })
 	local by = actorForId(event.by)
 	local from = actorForId(event.from)
+	if from and pendingDecisionOn(from) then
+		local it = current :: any
+		local cutter = by or (if it.defender ~= from then it.defender else nil)
+		playResolve(from, cutter, "duel_pass_blocked", false)
+		if cutter then
+			sendBall(cutter.root.Position, 3, cutter)
+		end
+		return
+	end
 	if from then
 		local interaction = MatchInteractions.BY_ID.duel_pass_blocked
 		local anim = interaction and MatchInteractions.ANIMS[interaction.A]
@@ -2859,6 +3102,13 @@ end
 local function onV2Breakthrough(event: { [string]: any })
 	local winner = actorForId(event.attacker)
 	local loser = actorForId(event.defender)
+	-- Même percée répétée par le serveur (pas suivants) : on ne rejoue pas le duel, le porteur continue.
+	local key = tostring(event.attacker) .. ">" .. tostring(event.defender)
+	local previous = lastBreakthrough
+	if previous and previous.key == key and os.clock() - previous.at < 4 then
+		return
+	end
+	lastBreakthrough = { key = key, at = os.clock() }
 	if winner then
 		playResolve(winner, loser, "duel_phase_through", true)
 		sendBall(winner.root.Position, 12, winner)
@@ -2974,6 +3224,9 @@ local function dispatch(event: { [string]: any })
 		onV2Breakthrough(event)
 	elseif event.type == "tick" then
 		local a = actorForId(event.carrier)
+		if a and type(event.x) == "number" and type(event.y) == "number" then
+			carrierAim = MatchPitch.slotToWorld(event.x, event.y, a.side)
+		end
 		if a and ballReceiver then
 			-- Passe encore en vol : on la redirige au besoin, sans coller le ballon au pied d'un coup.
 			ballReceiver = a

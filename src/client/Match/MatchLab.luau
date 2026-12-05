@@ -11,6 +11,7 @@
 --   PlayerScripts.MatchLabControl:Invoke("inject", event)    → un événement ponctuel (forme serveur)
 --   PlayerScripts.MatchLabControl:Invoke("decision", payload) → une décision ponctuelle
 --   PlayerScripts.MatchLabControl:Invoke("state")            → état court de la vue
+--   (les reports de fin de clip — settle / flush — sont aussi tracés dans la timeline)
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -218,7 +219,7 @@ local SCENARIOS: { [string]: () -> { Step } } = {
 
 local function log(line: string)
 	table.insert(timeline, ("%.1f %s"):format(os.clock(), line))
-	if #timeline > 60 then
+	if #timeline > 200 then
 		table.remove(timeline, 1)
 	end
 end
@@ -270,6 +271,20 @@ function MatchLab.start(matchView: any, console: any)
 		return
 	end
 	view, debugConsole = matchView, console
+	-- Journal des événements reçus (serveur ou labo), pour relier une anomalie de la console à sa cause.
+	matchView.onEvent(function(event: { [string]: any })
+		local parts = {}
+		for key, value in event do
+			if key ~= "type" and type(value) ~= "table" then
+				table.insert(parts, ("%s=%s"):format(key, tostring(value)))
+			end
+		end
+		table.sort(parts)
+		log(("evt %s %s"):format(tostring(event.type), table.concat(parts, " ")))
+	end)
+	if matchView.setSettleProbe then
+		matchView.setSettleProbe(log)
+	end
 	local control = Instance.new("BindableFunction")
 	control.Name = "MatchLabControl"
 	control.OnInvoke = function(command: string, arg: any): string
@@ -282,6 +297,7 @@ function MatchLab.start(matchView: any, console: any)
 			if debugConsole then
 				debugConsole.reset()
 			end
+			log("reset console (t=0 du rapport)")
 			return "ok"
 		elseif command == "inject" then
 			-- Événement ponctuel, même forme que le serveur : Invoke("inject", {type = "pass", ...})
@@ -298,6 +314,8 @@ function MatchLab.start(matchView: any, console: any)
 			log("decision " .. tostring(arg.kind))
 			view.injectDecision(arg)
 			return "ok"
+		elseif command == "timeline" then
+			return table.concat(timeline, "\n")
 		elseif command == "state" then
 			local state = view.debugState()
 			return ("carrier=%s seq=%s plans=%s interaction=%s"):format(

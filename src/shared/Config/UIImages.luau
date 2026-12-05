@@ -32,6 +32,17 @@ UIImages.IMAGES = {
 	match_option_bleu_survol = "rbxassetid://97099145323455",
 	match_option_bleu_choisi = "rbxassetid://86876832137930",
 	match_option_bleu_grise = "rbxassetid://121076953136316",
+	-- HUD-RADAR-001 — mini-carte + journal du match (Claude Desktop, match_hud/, PROMPT_UI_Match_v3.md § 9.5),
+	-- téléversés par Claude Opus le 2026-12-04. Images à 2× ; pastilles et liseré blancs = teinter avec ImageColor3.
+	match_radar_frame = "rbxassetid://119853463618140", -- 620×406 (ombre +8 / +10 à droite et en bas), affichée 304×197
+	match_radar_lines = "rbxassetid://84584308711637", -- 612×396, affichée 300×192
+	match_pin_player = "rbxassetid://128623872644468", -- affichée 16 px
+	match_pin_carrier = "rbxassetid://104490405237443", -- affichée 22 px, pulsation 1 → 1,15 en 0,6 s
+	match_pin_ball = "rbxassetid://120544919180059", -- affichée 12 px
+	match_feed_line = "rbxassetid://123535469962202", -- 9-slice [24, 0, 24, 0], affichée 360×22
+	match_feed_accent = "rbxassetid://132773844615588", -- liseré gauche, couleur de l'équipe / jaune pour un but
+	match_ev_goal = "rbxassetid://128716002546915", -- icône 20 px
+	match_ev_save = "rbxassetid://104907565426027", -- icône 20 px
 	-- Fin de match + résultat de duel (téléversés le 2026-12-03).
 	match_end_banner_victoire = "rbxassetid://119461927444561",
 	match_end_banner_nul = "rbxassetid://106498228187210",
