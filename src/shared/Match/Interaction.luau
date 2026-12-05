@@ -101,6 +101,25 @@ function Interaction.resolve(
 	return { attackerWins = a > d, attackValue = a, defenseValue = d, overwhelmed = false }
 end
 
+-- Résolution SANS hasard (séquences chorégraphiées, créateur 2026-12-05 : « la victoire dépend seulement et entièrement
+-- des joueurs, leurs stats, niveau et techniques ainsi que les affinités, pas de place au gamble ») : puissance de
+-- chaque option (stats, niveau, style, bonus, endurance) + bonus de contre. Égalité exacte : la défense l'emporte.
+function Interaction.resolveExact(
+	attacker: Actor,
+	attackOption: MatchSim.OptionId,
+	defender: Actor,
+	defenseOption: MatchSim.OptionId
+): Result
+	local a = Interaction.basePower(attacker, attackOption, defender.style)
+	local d = Interaction.basePower(defender, defenseOption, attacker.style)
+	if MatchSim.COUNTERS[attackOption] == defenseOption then
+		a *= 1 + MatchSim.COUNTER_BONUS
+	elseif MatchSim.COUNTERS[defenseOption] == attackOption then
+		d *= 1 + MatchSim.COUNTER_BONUS
+	end
+	return { attackerWins = a > d, attackValue = a, defenseValue = d, overwhelmed = false }
+end
+
 -- ─── IA de passes ───────────────────────────────────────────────────────────
 
 local function distance(ax: number, ay: number, bx: number, by: number): number

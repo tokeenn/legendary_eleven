@@ -138,6 +138,7 @@ do
 end
 -- Mini-carte + journal du match pour le spectateur (en ligne aussi).
 require(script.Parent:WaitForChild("Match"):WaitForChild("MatchRadar")).start(MatchView)
+require(script.Parent:WaitForChild("Match"):WaitForChild("MatchPlates")).start(MatchView) -- § 9.6 plaques porteur / défenseur
 
 -- ─── Calques ───────────────────────────────────────────────────────────────
 
@@ -933,6 +934,7 @@ local function render(profile: any)
 	local surnameText = if surname then surname.name else ""
 	local clubCrest = if profile.crestId then Crests.get(profile.crestId) else nil
 	local crestImageId = if clubCrest and clubCrest.image ~= "" then clubCrest.image else nil
+	player:SetAttribute("ClubCrestImage", crestImageId) -- local : blason dans les plaques de match (MatchPlates)
 	hud.setClub(
 		clubDisplay,
 		if hasName then ("Coach %s %s"):format(profile.firstName, surnameText) else "Nouveau coach",

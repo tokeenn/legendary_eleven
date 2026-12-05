@@ -59,6 +59,17 @@ function MatchPitch.slotToWorld(x: number, y: number, side: Side): Vector3?
 	return venue.center + venue.axis * along + lateral() * across
 end
 
+-- Inverse de slotToWorld : point du monde → repère de formation du camp (x 0–100 en largeur, y 0 = son but, 100 = but adverse).
+function MatchPitch.worldToSlot(p: Vector3, side: Side): (number, number)
+	local usable = halfLength - GOAL_MARGIN
+	local rel = p - venue.center
+	local along, across = rel:Dot(venue.axis), rel:Dot(lateral())
+	if side == "away" then
+		along, across = -along, -across
+	end
+	return 50 + across / (halfWidth * 2) * 100, (along + usable) / (usable * 2) * 100
+end
+
 -- Direction d'attaque d'un camp, dans le monde (unitaire, horizontale).
 function MatchPitch.attackDirection(side: Side): Vector3
 	return if side == "home" then venue.axis else -venue.axis

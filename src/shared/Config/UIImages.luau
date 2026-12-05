@@ -43,6 +43,41 @@ UIImages.IMAGES = {
 	match_feed_accent = "rbxassetid://132773844615588", -- liseré gauche, couleur de l'équipe / jaune pour un but
 	match_ev_goal = "rbxassetid://128716002546915", -- icône 20 px
 	match_ev_save = "rbxassetid://104907565426027", -- icône 20 px
+	-- Attente du coup d'envoi, bouton PRÊT (PROMPT_UI_Match_v3.md § 8.4), téléversés par Claude Opus le 2026-12-05.
+	match_ready_card = "rbxassetid://135250995486202", -- 572×144, 9-slice [80, 30, 40, 30]
+	match_ready_card_stripe = "rbxassetid://137833045603498", -- blanc → couleur d'équipe
+	match_ready_check = "rbxassetid://137378219312276", -- 72×72
+	match_ready_chip_ok = "rbxassetid://75492595883516", -- 232×60, 9-slice [24, 0, 24, 0]
+	match_ready_chip_wait = "rbxassetid://88463336321751", -- 232×60, 9-slice [24, 0, 24, 0]
+	match_vs_venue_plate = "rbxassetid://108067082665396", -- teinte = couleur du lieu
+	-- Bas d'écran façon télé (§ 9.6) et score grand → petit (§ 9.7), téléversés par Claude Opus le 2026-12-05.
+	match_plate_bar_left = "rbxassetid://123908318017126", -- 416×64, 9-slice [16, 0, 16, 0]
+	match_plate_bar_right = "rbxassetid://92509441577538",
+	match_plate_stam_track = "rbxassetid://94750715491012", -- 412×20
+	match_plate_stam_fill = "rbxassetid://120622407619999", -- largeur 12 + 388 × PE
+	match_avatar_frame = "rbxassetid://87038573510961", -- 96×96, case 78×78 à (+9, +9)
+	match_rarity_glow = "rbxassetid://76401770150211", -- 120×120, teinte Theme.rarityGlow
+	match_rarity_shine = "rbxassetid://86121934358775", -- 96×96, Mythique / Secret
+	match_radar_frame_glass = "rbxassetid://87937437733314", -- 612×396 (2×), 9-slice 40, gazon foncé 82 %
+	match_score_big = "rbxassetid://121905873084655", -- 952×172
+	match_score_big_stripe = "rbxassetid://99503084410799", -- teinte équipe, droite = Rotation 180
+	match_score_big_minute = "rbxassetid://121193478439464", -- 216×74
+	-- Journal de match v2 (§ 9.8), images 2× ; ids d'IMAGE (Decal.Texture), téléversés par Claude Opus le 2026-12-05.
+	match_feed2_accent = "rbxassetid://137465066090099",
+	match_feed2_banner = "rbxassetid://117914999766740",
+	match_feed2_ic_chance = "rbxassetid://80581697611708",
+	match_feed2_ic_duel = "rbxassetid://129577095829028",
+	match_feed2_ic_goal = "rbxassetid://106919469155915",
+	match_feed2_ic_intercept = "rbxassetid://136759268741886",
+	match_feed2_ic_pass = "rbxassetid://118868570746793",
+	match_feed2_ic_save = "rbxassetid://100158727095489",
+	match_feed2_ic_whistle = "rbxassetid://79902102086403",
+	match_feed2_line = "rbxassetid://80444509773507",
+	match_feed2_line_goal = "rbxassetid://134953741401236",
+	match_feed2_line_minor = "rbxassetid://124367098267129",
+	match_feed2_minute = "rbxassetid://72423018803948",
+	match_feed2_shine = "rbxassetid://94627737092304",
+	match_feed2_tile = "rbxassetid://134061625763915",
 	-- Fin de match + résultat de duel (téléversés le 2026-12-03).
 	match_end_banner_victoire = "rbxassetid://119461927444561",
 	match_end_banner_nul = "rbxassetid://106498228187210",

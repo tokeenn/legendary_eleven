@@ -1,0 +1,301 @@
+--!strict
+-- Moteur de match par séquences chorégraphiées (Config/MatchPlays) — logique pure, sans service, côté serveur.
+-- Une séquence est tirée selon la SITUATION (qui a le ballon, où), ses postes sont attribués aux joueurs de la
+-- formation (place type la plus proche), la vue 3D la joue, puis l'interaction finale est résolue avec les règles
+-- habituelles SANS hasard (Interaction.resolveExact, choix du coach via `decide`). Toutes les interactions gagnées : but ;
+-- une seule perdue : la séquence de l'adversaire prévue pour cette défaite (`lose`).
+
+local Config = script.Parent.Parent.Config
+local MatchSim = require(Config.MatchSim)
+local MatchPlays = require(Config.MatchPlays)
+local Interaction = require(script.Parent.Interaction)
+local Possession = require(script.Parent.Possession)
+local PlayShape = require(script.Parent.PlayShape)
+
+export type Side = Possession.Side
+export type Cast = { att: { [string]: string }, def: { [string]: string } } -- poste → id joueur
+export type State = {
+	home: Possession.Team,
+	away: Possession.Team,
+	score: { home: number, away: number },
+	rng: Random,
+	lastPlay: string?,
+	tree: string?, -- arbre en cours (ouvert par le coup d'envoi)
+	used: { [string]: boolean }, -- séquences de l'arbre déjà jouées (pas de boucle sur la même suite)
+}
+export type Outcome = {
+	won: boolean,
+	goal: boolean,
+	shot: boolean,
+	side: Side, -- camp qui a le ballon ensuite
+	situation: string,
+}
+
+local PlayEngine = {}
+
+local function other(side: Side): Side
+	return if side == "home" then "away" else "home"
+end
+
+function PlayEngine.new(home: Possession.Team, away: Possession.Team, rng: Random): State
+	return { home = home, away = away, score = { home = 0, away = 0 }, rng = rng, used = {} }
+end
+
+-- Postes tactiques de l'équipe d'après SA formation (PlayShape) : un 4-4-2 n'a pas d'ailier, un 3-5-2 a des pistons.
+local function shapeOf(team: Possession.Team): ({ string }, { { number } }, { PlayShape.Slot })
+	local slots: { PlayShape.Slot } = {}
+	local spots: { { number } } = {}
+	for i, p in team.players do
+		slots[i] = { role = if p.isKeeper then "GK" else (p.role or "MF"), x = p.homeX, y = p.homeY }
+		spots[i] = { p.homeX, p.homeY }
+	end
+	return PlayShape.labels(slots), spots, slots
+end
+
+-- Attribue chaque poste écrit à un joueur distinct : le poste tactique qui le joue dans cette formation
+-- (« LW » = l'ailier d'un 4-3-3, le milieu gauche d'un 4-4-2…). Ordre : poste du ballon, duellistes, puis les autres.
+local function assign(team: Possession.Team, roles: { string }): { [string]: string }
+	local labels, spots = shapeOf(team)
+	local cast: { [string]: string } = {}
+	local taken: { [number]: boolean } = {}
+	for _, role in roles do
+		if cast[role] then
+			continue
+		end
+		local index = PlayShape.resolve(role, labels, spots, taken)
+		local player = if index then team.players[index] else nil
+		if index and player then
+			taken[index] = true
+			cast[role] = player.id
+		end
+	end
+	return cast
+end
+
+-- La séquence convient-elle aux formations en présence ? `when.att` / `when.def` : au moins une des formes citées
+-- (back3, front2, LW, id de formation…) pour l'équipe qui attaque / qui défend.
+local function fits(state: State, side: Side, play: MatchPlays.Play): boolean
+	local when = play.when
+	if not when then
+		return true
+	end
+	for key, wanted in { att = when.att, def = when.def } do
+		if wanted then
+			local team = if key == "att" then state[side] else state[other(side)]
+			local _, _, slots = shapeOf(team)
+			local tags = PlayShape.tags(slots)
+			local ok = false
+			for _, tag in wanted do
+				ok = ok or tags[tag] == true
+			end
+			if not ok then
+				return false
+			end
+		end
+	end
+	return true
+end
+
+-- Tirage de la séquence d'une situation. Arbres (créateur, 2026-12-05) : chaque coup d'envoi ouvre son arbre
+-- (`tree`) ; la suite d'une défaite est d'abord cherchée dans cet arbre (séquences écrites pour CE coup d'envoi, pas
+-- encore jouées), puis parmi les séquences communes (sans `tree`). Seules celles qui conviennent aux deux formations
+-- sont gardées (`when`) ; une séquence réservée à une formation pèse double. Jamais deux fois de suite la même.
+function PlayEngine.choose(state: State, situation: string, side: Side?): MatchPlays.Play?
+	local all = MatchPlays.BY_SITUATION[situation]
+	if not all or #all == 0 then
+		return nil
+	end
+	local kickoff = situation == "kickoff"
+	local function pool(filter: (MatchPlays.Play) -> boolean): { MatchPlays.Play }
+		local list = {}
+		for _, play in all do
+			if filter(play) and (not side or fits(state, side, play)) then
+				table.insert(list, play)
+			end
+		end
+		return list
+	end
+	local list = if kickoff
+		then pool(function()
+			return true
+		end)
+		else pool(function(play)
+			return state.tree ~= nil and play.tree == state.tree and not state.used[play.id]
+		end)
+	if #list == 0 then
+		list = pool(function(play)
+			return play.tree == nil
+		end)
+	end
+	if #list == 0 then
+		list = all
+	end
+	local function weight(play: MatchPlays.Play): number
+		return (play.weight or 1) * (if play.when then 2 else 1)
+	end
+	local total = 0
+	for _, play in list do
+		if play.id ~= state.lastPlay or #list == 1 then
+			total += weight(play)
+		end
+	end
+	local pick = state.rng:NextNumber() * total
+	local chosen = list[#list]
+	for _, play in list do
+		if play.id ~= state.lastPlay or #list == 1 then
+			pick -= weight(play)
+			if pick <= 0 then
+				chosen = play
+				break
+			end
+		end
+	end
+	state.lastPlay = chosen.id
+	if kickoff then
+		state.tree = chosen.tree
+		table.clear(state.used)
+	end
+	state.used[chosen.id] = true
+	return chosen
+end
+
+local function ordered(first: { string }, map: { [string]: any }): { string }
+	local list = table.clone(first)
+	local rest = {}
+	for role in map do
+		table.insert(rest, role)
+	end
+	table.sort(rest) -- ordre stable, indépendant du hachage
+	for _, role in rest do
+		table.insert(list, role)
+	end
+	return list
+end
+
+function PlayEngine.cast(state: State, side: Side, play: MatchPlays.Play): Cast
+	local attFirst, defFirst = { play.ball }, {}
+	for _, step in play.steps do
+		table.insert(attFirst, step.attacker)
+		table.insert(defFirst, step.defender)
+	end
+	local attRoles = ordered(attFirst, play.att)
+	local defRoles = ordered(defFirst, play.def)
+	return { att = assign(state[side], attRoles), def = assign(state[other(side)], defRoles) }
+end
+
+local function find(team: Possession.Team, id: string?): Possession.Player?
+	for _, p in team.players do
+		if p.id == id then
+			return p
+		end
+	end
+	return nil
+end
+
+-- Une interaction de la séquence (étape `index`). Résolution SANS hasard (Interaction.resolveExact) : seuls les
+-- joueurs et le choix du coach comptent. Émet les mêmes événements que le moteur de possession (vue 3D, HUD).
+function PlayEngine.step(
+	state: State,
+	side: Side,
+	play: MatchPlays.Play,
+	cast: Cast,
+	index: number,
+	decide: Possession.Decide,
+	emit: Possession.Emit
+): Outcome
+	local step = play.steps[index]
+	local defending = other(side)
+	local attacker = find(state[side], cast.att[step.attacker]) or state[side].players[2]
+	local defender = find(state[defending], cast.def[step.defender]) or state[defending].players[1]
+	local function lost(shot: boolean): Outcome
+		return {
+			won = false,
+			goal = false,
+			shot = shot,
+			side = if step.keep then side else defending,
+			situation = step.lose,
+		}
+	end
+	if step.kind == "shot" then
+		local a, d = decide({
+			kind = "shot",
+			attacker = attacker,
+			attackerSide = side,
+			defender = defender,
+			attackOptions = MatchSim.SHOT_ATTACK,
+			defenseOptions = MatchSim.SHOT_DEFENSE,
+		})
+		local result = Interaction.resolveExact(attacker, a, defender, d)
+		emit({
+			type = "shot",
+			side = side,
+			shooter = attacker.id,
+			keeper = defender.id,
+			attack = a,
+			defense = d,
+			goal = result.attackerWins,
+		})
+		if result.attackerWins then
+			state.score[side] += 1
+			emit({ type = "goal", side = side, score = table.clone(state.score) })
+			return { won = true, goal = true, shot = true, side = defending, situation = "kickoff" }
+		end
+		return lost(true)
+	end
+	local crushing = Interaction.overwhelm(attacker, MatchSim.DUEL_MOVES, defender, MatchSim.DUEL_DEFENSE)
+	if crushing == "attack" then
+		emit({ type = "breakthrough", side = side, attacker = attacker.id, defender = defender.id })
+		return { won = true, goal = false, shot = false, side = side, situation = play.situation }
+	elseif crushing == "defense" then
+		emit({
+			type = "breakthrough",
+			side = defending,
+			attacker = defender.id,
+			defender = attacker.id,
+			steal = true,
+		})
+		return lost(false)
+	end
+	local a, d = decide({
+		kind = "duel",
+		attacker = attacker,
+		attackerSide = side,
+		defender = defender,
+		attackOptions = MatchSim.DUEL_ATTACK,
+		defenseOptions = MatchSim.DUEL_DEFENSE,
+	})
+	local result = Interaction.resolveExact(attacker, a, defender, d)
+	if a == "pass" then
+		-- Passe pour sortir du duel : vers le partenaire le plus avancé de la séquence ; la séquence continue.
+		local receiver: Possession.Player? = nil
+		for role, id in cast.att do
+			if role ~= step.attacker and role ~= "GK" then
+				local p = find(state[side], id)
+				if p and (not receiver or p.homeY > receiver.homeY) then
+					receiver = p
+				end
+			end
+		end
+		if receiver and result.attackerWins then
+			emit({ type = "pass", side = side, from = attacker.id, to = receiver.id })
+		else
+			emit({ type = "interception", side = defending, by = defender.id, from = attacker.id })
+		end
+	else
+		emit({
+			type = "duel",
+			side = side,
+			attacker = attacker.id,
+			defender = defender.id,
+			attack = a,
+			defense = d,
+			attackerWins = result.attackerWins,
+		})
+	end
+	if result.attackerWins then
+		return { won = true, goal = false, shot = false, side = side, situation = play.situation }
+	end
+	return lost(false)
+end
+
+return PlayEngine

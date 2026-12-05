@@ -41,9 +41,9 @@ local LOCOMOTION_HYSTERESIS = 1.2 -- studs/s : on ne change de cycle qu'en franc
 -- nulle et ne joue rien, en silence. On le signale une fois par id dans la console.
 local reportedFailures: { [string]: boolean } = {}
 local function checkLoaded(loaded: AnimationTrack, label: string)
-	-- 12 s : au démarrage d'un match, 22 personnages chargent leurs pistes en même temps ; à 4 s, une piste valide
+	-- 25 s : au démarrage d'un match (entrée des joueurs comprise : 7 clips de plus par joueur), 22 personnages chargent leurs pistes en même temps ; à 4 s, une piste valide
 	-- (Idle, même propriétaire) était parfois encore en cours de chargement → fausse alerte.
-	task.delay(12, function()
+	task.delay(25, function()
 		if loaded.Length == 0 and not reportedFailures[label] then
 			reportedFailures[label] = true
 			warn(

@@ -400,6 +400,112 @@ function MatchDecisionUI.start(playerGui: PlayerGui)
 		minuteText.Text = ("%d'"):format(math.clamp(math.floor(ticks / math.max(1, totalSteps) * 90), 0, 90))
 	end
 
+	-- ─── Grand score (§ 9.7) : au centre aux coups d'envoi et après un but, puis retour en petit en haut à gauche ───
+	-- Cotes de l'image 952 × 172 centrée en (960, 300) ; minute 216 × 74 centrée 166 px plus bas.
+	local bigGroup, bigGroupScale = group(gui, Vector2.new(0.5, 0), 952, 340)
+	table.insert(scales, bigGroupScale)
+	bigGroup.Position = UDim2.fromScale(0.5, 214 / 1080)
+	bigGroup.ZIndex = 20
+	local big = Instance.new("CanvasGroup")
+	big.Name = "BigScore"
+	big.BackgroundTransparency = 1
+	big.AnchorPoint = Vector2.new(0.5, 0.5)
+	big.Position = UDim2.fromOffset(476, 86)
+	big.Size = UDim2.fromOffset(952, 420) -- centré sur l'image (y 86), assez haut pour la minute (bas à y 289)
+	big.Visible = false
+	big.Parent = bigGroup
+	local bigScale = Instance.new("UIScale")
+	bigScale.Parent = big
+	local bigInner = Instance.new("Frame")
+	bigInner.BackgroundTransparency = 1
+	bigInner.Size = UDim2.fromOffset(952, 340)
+	bigInner.Position = UDim2.fromOffset(0, 210 - 86) -- le CanvasGroup est centré sur l'image (86) : décalage vers son centre
+	bigInner.Parent = big
+	image(bigInner, "match_score_big", 0, 0, 952, 172)
+	local bigStripeHome = image(bigInner, "match_score_big_stripe", 0, 0, 952, 172)
+	bigStripeHome.ImageColor3 = HOME
+	bigStripeHome.ZIndex = 2
+	local bigStripeAway = image(bigInner, "match_score_big_stripe", 0, 0, 952, 172)
+	bigStripeAway.ImageColor3 = AWAY
+	bigStripeAway.Rotation = 180
+	bigStripeAway.ZIndex = 2
+	local bigHome = text(bigInner, "", 200, 80, 260, 40, Enum.TextXAlignment.Center, font.display, WHITE)
+	bigHome.TextTruncate = Enum.TextTruncate.AtEnd
+	local bigAway = text(bigInner, "", 740, 80, 260, 40, Enum.TextXAlignment.Center, font.display, WHITE)
+	bigAway.TextTruncate = Enum.TextTruncate.AtEnd
+	-- Score en trois morceaux : le chiffre qui change rebondit seul après un but.
+	local bigHomeGoals = text(bigInner, "0", 425, 80, 80, 84, Enum.TextXAlignment.Center, font.display, WHITE)
+	text(bigInner, "-", 470, 80, 40, 84, Enum.TextXAlignment.Center, font.display, WHITE)
+	local bigAwayGoals = text(bigInner, "0", 515, 80, 80, 84, Enum.TextXAlignment.Center, font.display, WHITE)
+	local bounceScales: { [string]: UIScale } = {}
+	for side, label in { home = bigHomeGoals, away = bigAwayGoals } do
+		local s = Instance.new("UIScale")
+		s.Parent = label
+		bounceScales[side] = s
+	end
+	image(bigInner, "match_score_big_minute", 476 - 108, 86 + 166 - 37, 216, 74).ZIndex = 3
+	local bigMinute =
+		text(bigInner, "0'", 476, 86 + 166, 200, 30, Enum.TextXAlignment.Center, font.display, NIGHT)
+	local bigToken = 0
+
+	-- `changed` = camp dont le chiffre vient de changer (but), sinon nil (coup d'envoi).
+	local function showBigScore(changed: string?)
+		if duelGroup.Visible then
+			return -- jamais pendant un ralenti de décision
+		end
+		bigToken += 1
+		local token = bigToken
+		bigHomeGoals.Text, bigAwayGoals.Text = tostring(score.home), tostring(score.away)
+		bigMinute.Text = minuteText.Text
+		big.Position = UDim2.fromOffset(476, 86)
+		big.GroupTransparency = 0
+		bigScale.Scale = 0
+		big.Visible = true
+		scoreGroup.Visible = false
+		-- 1. Pop 0 → 1,1 → 1 (Back Out) en 0,25 s.
+		TweenService:Create(bigScale, TweenInfo.new(0.25, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
+			Scale = 1,
+		}):Play()
+		if changed and bounceScales[changed] then
+			task.delay(0.4, function()
+				local s = bounceScales[changed]
+				local up = TweenService:Create(s, TweenInfo.new(0.12, Enum.EasingStyle.Quad), { Scale = 1.3 })
+				up.Completed:Once(function()
+					TweenService:Create(s, TweenInfo.new(0.18, Enum.EasingStyle.Back), { Scale = 1 }):Play()
+				end)
+				up:Play()
+			end)
+		end
+		-- 2. Tenue jusqu'à 2,6 s ; 3. rétrécit vers le coin haut-gauche (Quad InOut, 0,5 s) ; 4. fondu vers le petit.
+		task.delay(2.6, function()
+			if token ~= bigToken then
+				return
+			end
+			local unit = bigGroupScale.Scale
+			local target = scoreGroup.AbsolutePosition + scoreGroup.AbsoluteSize / 2
+			local origin = bigGroup.AbsolutePosition
+			local goal = (target - origin) / math.max(unit, 0.01)
+			TweenService:Create(big, TweenInfo.new(0.5, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut), {
+				Position = UDim2.fromOffset(goal.X, goal.Y),
+			}):Play()
+			TweenService
+				:Create(bigScale, TweenInfo.new(0.5, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut), {
+					Scale = 0.35,
+				})
+				:Play()
+			task.wait(0.4)
+			if token ~= bigToken then
+				return
+			end
+			setVisibleForMatch()
+			TweenService:Create(big, TweenInfo.new(0.3), { GroupTransparency = 1 }):Play()
+			task.wait(0.3)
+			if token == bigToken then
+				big.Visible = false
+			end
+		end)
+	end
+
 	MatchEvent.OnClientEvent:Connect(function(incoming: unknown)
 		if type(incoming) ~= "table" then
 			return
@@ -411,8 +517,17 @@ function MatchDecisionUI.start(playerGui: PlayerGui)
 			score = { home = 0, away = 0 }
 			homeCode.Text = shortName(event.home and event.home.name)
 			awayCode.Text = shortName(event.away and event.away.name)
+			bigHome.Text = string.upper(tostring(event.home and event.home.name or ""))
+			bigAway.Text = string.upper(tostring(event.away and event.away.name or ""))
 			updateScore()
 			updateMinute()
+			bigToken += 1
+			big.Visible = false
+			if not event.entrance then
+				task.delay(0.8, showBigScore) -- sans entrée des joueurs (labo) : coup d'envoi tout de suite
+			end
+		elseif event.type == "kickoff" or event.type == "halftime_end" then
+			showBigScore(nil)
 		elseif event.type == "tick" or event.type == "shot" then
 			-- Un pas de possession = un « tick », sauf quand il se termine par un tir (pas de tick) : on compte les deux.
 			ticks += 1
@@ -424,8 +539,12 @@ function MatchDecisionUI.start(playerGui: PlayerGui)
 			ticks = totalSteps
 			updateMinute()
 		elseif event.type == "goal" and type(event.score) == "table" then
+			local before = score
 			score = { home = tonumber(event.score.home) or 0, away = tonumber(event.score.away) or 0 }
 			updateScore()
+			showBigScore(
+				if score.home ~= before.home then "home" elseif score.away ~= before.away then "away" else nil
+			)
 			-- But : la minute clignote (2 × 120 ms).
 			task.spawn(function()
 				for _ = 1, 2 do

@@ -24,6 +24,7 @@ local Kits = require(Config:WaitForChild("Kits"))
 local Tutorial = require(Config:WaitForChild("Tutorial"))
 local MatchSim = require(Config:WaitForChild("MatchSim"))
 local Possession = require(Shared:WaitForChild("Match"):WaitForChild("Possession"))
+local PlayEngine = require(Shared:WaitForChild("Match"):WaitForChild("PlayEngine"))
 local StadiumMap = require(Shared:WaitForChild("Stadium"):WaitForChild("StadiumMap"))
 local MatchVenues = require(Config:WaitForChild("MatchVenues"))
 local FieldOpponents = require(Config:WaitForChild("FieldOpponents"))
@@ -84,6 +85,11 @@ type Session = {
 	-- MATCH-LOOP : panneau du coach à la mi-temps (formation).
 	halftimeOpen: boolean?,
 	halftimeDone: boolean?,
+	-- Entrée des joueurs : le coach a validé PRÊT (Remotes.MatchReady) ; le coup d'envoi attend ce signal.
+	ready: boolean?,
+	-- Séquences : séquence en cours et dernière interaction atteinte par la vue 3D (Remotes.MatchPlayAt).
+	playId: string?,
+	playReached: number?,
 	-- MATCH-LOOP : match 3D déplacé au stade (lieu, streaming, caméra) et retour au lieu de départ.
 	format: string, -- composition jouée (« quick » 4v4, « full » 11v11)
 	matchLocation: string?,
@@ -422,6 +428,7 @@ local function possessionTeam(team: Team, side: Side): Possession.Team
 			homeX = x,
 			homeY = y,
 			isKeeper = index == 1,
+			role = m.role,
 		}
 	end
 	return { side = side, players = players }
@@ -471,13 +478,126 @@ end
 -- La simulation est cadencée sur les séquences client (MATCH-004) : coup d'envoi, but, mi-temps.
 -- But : séquence (6 s) + fondu et remise en place (≈ 1,1 s) + marge avant la reprise (créateur : « reprises trop rapides »).
 local SEQUENCE_PACE = { kickoff = 8.0, goal = 9.0, halftime = 4.4 }
+local READY_TIMEOUT = 90 -- s : entrée (≈ 17 s) + mise en place + 30 s d'auto-PRÊT, avec marge
+-- Séquences chorégraphiées (Config/MatchPlays, créateur 2026-12-05) : matchs 11v11 ; le 4v4 garde le moteur de
+-- possession tant que ses séquences (3 joueurs de champ) ne sont pas écrites.
+local HALF_INTERACTIONS = 14 -- interactions par mi-temps (la mi-temps tombe à la fin de la séquence en cours)
+local RESOLVE_PACE = { duel = 2.5, shot = 3.2 }
+local PLAY_SYNC_TIMEOUT = 8 -- s : attente max de la vue 3D avant une interaction de séquence
+
+local function usePlays(session: Session): boolean
+	return session.format == "full"
+end
+
+-- Mi-temps commune aux deux moteurs : séquence (4 s), panneau du coach (20 s max), formation éventuellement changée.
+local function playHalftime(session: Session, score: { home: number, away: number }): Possession.Team?
+	local data = PlayerData.get(session.player)
+	session.halftimeOpen = true
+	session.halftimeDone = false
+	send(session, {
+		type = "halftime",
+		score = table.clone(score),
+		formationId = if data then data.formations.full else nil,
+		coach = true,
+	})
+	local halftimeStart = os.clock()
+	local minEnd = halftimeStart + SEQUENCE_PACE.halftime
+	local deadline = halftimeStart + 20
+	while not session.aborted and os.clock() < deadline do
+		if session.halftimeDone and os.clock() >= minEnd then
+			break
+		end
+		task.wait(0.1)
+	end
+	session.halftimeOpen = false
+	session.halftimeDone = false
+	send(session, { type = "halftime_end", score = table.clone(score) })
+	local rebuiltData = PlayerData.get(session.player)
+	local rebuilt = if rebuiltData then homeTeam(rebuiltData, session.format) else nil
+	if rebuilt then
+		session.home = rebuilt
+	end
+	send(session, { type = "formation", home = publicTeam(session.home) })
+	return possessionTeam(session.home, "home")
+end
+
+-- Match joué par séquences : chaque séquence est envoyée à la vue 3D (« play »), le serveur attend chaque interaction
+-- de la chorégraphie, la résout sans hasard ; gagnée → la séquence reprend (« play_resume ») ; perdue ou but → la
+-- séquence prévue pour l'issue, côté du camp qui a le ballon.
+local function playMatch(session: Session): { home: number, away: number }
+	local engine = PlayEngine.new(
+		possessionTeam(session.home, "home"),
+		possessionTeam(session.away, "away"),
+		Random.new()
+	)
+	local function decide(decision: Possession.Decision): (MatchSim.OptionId, MatchSim.OptionId)
+		return decideV2(session, decision)
+	end
+	local function emit(event: { [string]: any })
+		send(session, event)
+	end
+	local side: Possession.Side, situation = "home", "kickoff"
+	for half = 1, 2 do
+		local interactions = 0
+		while not session.aborted and interactions < HALF_INTERACTIONS do
+			local play = PlayEngine.choose(engine, situation, side)
+				or PlayEngine.choose(engine, "kickoff", side)
+			if not play then
+				return engine.score
+			end
+			local cast = PlayEngine.cast(engine, side, play)
+			session.playId, session.playReached = play.id, 0
+			send(session, { type = "play", id = play.id, side = side, att = cast.att, def = cast.def })
+			local elapsed = 0
+			for index, step in play.steps do
+				-- Au moins la durée écrite, puis on attend que la vue 3D soit arrivée à l'interaction (ses joueurs à
+				-- leur place) : sinon le client, figé pendant chaque duel, prenait du retard et le tir partait du rond
+				-- central. Plafond si le client ne répond pas.
+				task.wait(math.max(0, step.t - elapsed))
+				local deadline = os.clock() + PLAY_SYNC_TIMEOUT
+				while not session.aborted and (session.playReached or 0) < index and os.clock() < deadline do
+					task.wait(0.05)
+				end
+				elapsed = step.t
+				if session.aborted then
+					break
+				end
+				local outcome = PlayEngine.step(engine, side, play, cast, index, decide, emit)
+				interactions += 1
+				if not outcome.shot then
+					send(session, { type = "tick" }) -- horloge du match (minute affichée)
+				end
+				task.wait(if outcome.shot then RESOLVE_PACE.shot else RESOLVE_PACE.duel)
+				if outcome.goal then
+					task.wait(SEQUENCE_PACE.goal)
+				end
+				if not outcome.won or outcome.goal then
+					side, situation = outcome.side, outcome.situation
+					break
+				end
+				send(session, { type = "play_resume", id = play.id, step = index })
+			end
+		end
+		if half == 1 and not session.aborted then
+			local rebuilt = playHalftime(session, engine.score)
+			if rebuilt then
+				engine.home = rebuilt
+			end
+			side, situation = "away", "kickoff"
+		end
+	end
+	return engine.score
+end
+
 local function runV2(session: Session)
 	local halfSteps = session.actions * 5 -- pas plus courts (CARRIER_STEP 8) : plus de pas pour garder des occasions
+	local plays = usePlays(session)
 	send(session, {
 		type = "start",
 		home = publicTeam(session.home),
 		away = publicTeam(session.away),
-		actions = halfSteps * 2,
+		actions = if plays then HALF_INTERACTIONS * 2 else halfSteps * 2,
+		plays = plays, -- vue 3D pilotée par les séquences (« play ») au lieu de l'IA libre
 		tutorial = session.tutorial,
 		story = session.storyTeam,
 		matchV2 = true,
@@ -488,9 +608,27 @@ local function runV2(session: Session)
 		stadium = session.venue,
 		format = session.format,
 		awayColors = session.awayColors,
+		-- Entrée des joueurs (Config/MatchEntrance) : tunnel, alignement, mise en place, écran PRÊT.
+		entrance = true,
 	})
-	-- Le client lance la séquence KICKOFF 0,8 s après « start » et la joue 5 s : on attend avant le premier pas.
+	-- Coup d'envoi SEULEMENT quand tous les joueurs sont à leur poste ET que PRÊT est validé (créateur) :
+	-- le client envoie MatchReady (auto après 30 s en place) ; plafond serveur si le client ne répond jamais.
+	local readyDeadline = os.clock() + READY_TIMEOUT
+	while not session.ready and not session.aborted and os.clock() < readyDeadline do
+		task.wait(0.1)
+	end
+	if session.aborted then
+		return
+	end
+	send(session, { type = "kickoff" })
+	-- Le client lance la séquence KICKOFF 0,8 s après « kickoff » et la joue 5 s : on attend avant le premier pas.
 	task.wait(SEQUENCE_PACE.kickoff)
+	if plays then
+		session.score = playMatch(session)
+		finish(session)
+		sessions[session.player] = nil
+		return
+	end
 	local home = possessionTeam(session.home, "home")
 	local away = possessionTeam(session.away, "away")
 	local possessionRng = Random.new()
@@ -766,6 +904,24 @@ function MatchService.start()
 		local session = sessions[player]
 		if session and matchId == session.id and session.halftimeOpen then
 			session.halftimeDone = true
+		end
+	end)
+
+	-- Entrée des joueurs : le coach a validé PRÊT (ou l'auto-PRÊT client a expiré).
+	-- Séquences : la vue 3D signale qu'elle est arrivée à l'interaction `step` de la séquence en cours (rythme seulement).
+	Remotes.MatchPlayAt.OnServerEvent:Connect(
+		function(player: Player, matchId: unknown, playId: unknown, step: unknown)
+			local session = sessions[player]
+			if session and matchId == session.id and playId == session.playId and type(step) == "number" then
+				session.playReached = math.max(session.playReached or 0, math.floor(step))
+			end
+		end
+	)
+
+	Remotes.MatchReady.OnServerEvent:Connect(function(player: Player, matchId: unknown)
+		local session = sessions[player]
+		if session and matchId == session.id then
+			session.ready = true
 		end
 	end)
 

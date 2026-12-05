@@ -14,6 +14,7 @@ export type Player = Interaction.Actor & {
 	homeX: number,
 	homeY: number,
 	isKeeper: boolean,
+	role: string?, -- ligne de la formation (GK / DF / MF / FW) : postes tactiques des séquences (PlayShape)
 	beaten: number?, -- pas restants pendant lesquels ce défenseur, déjà éliminé, ne peut pas être re-défié
 }
 export type Team = { side: Side, players: { Player } } -- players[1] = gardien
