@@ -14,20 +14,23 @@ local UserInputService = game:GetService("UserInputService")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local MatchAnims = require(Shared:WaitForChild("Config"):WaitForChild("MatchAnims"))
 local MatchInteractions = require(Shared:WaitForChild("Config"):WaitForChild("MatchInteractions"))
-local Kits = require(Shared:WaitForChild("Config"):WaitForChild("Kits"))
-local MatchVenues = require(Shared:WaitForChild("Config"):WaitForChild("MatchVenues"))
-local UIImages = require(Shared:WaitForChild("Config"):WaitForChild("UIImages"))
 local MatchSequences = require(Shared:WaitForChild("Config"):WaitForChild("MatchSequences"))
-local PlayerCatalog = require(Shared:WaitForChild("Config"):WaitForChild("PlayerCatalog"))
-local Rarities = require(Shared:WaitForChild("Config"):WaitForChild("Rarities"))
 local MatchPitch = require(Shared:WaitForChild("Match"):WaitForChild("MatchPitch"))
 local PlayShape = require(Shared:WaitForChild("Match"):WaitForChild("PlayShape"))
-local Theme = require(script.Parent.Parent:WaitForChild("UI"):WaitForChild("Theme"))
 local MatchRig = require(script.Parent.MatchRig)
 local MatchAnimator = require(script.Parent.MatchAnimator)
 local MatchPlays = require(Shared:WaitForChild("Config"):WaitForChild("MatchPlays"))
-local MatchEntrancePlayer = require(script.Parent.MatchEntrancePlayer)
-local MatchReadyUI = require(script.Parent.Parent:WaitForChild("UI"):WaitForChild("MatchReadyUI"))
+-- Modules peu utilisés, regroupés (limite Luau de 200 registres locaux au niveau du module).
+local Lib = {
+	Kits = require(Shared:WaitForChild("Config"):WaitForChild("Kits")),
+	MatchVenues = require(Shared:WaitForChild("Config"):WaitForChild("MatchVenues")),
+	UIImages = require(Shared:WaitForChild("Config"):WaitForChild("UIImages")),
+	PlayerCatalog = require(Shared:WaitForChild("Config"):WaitForChild("PlayerCatalog")),
+	Rarities = require(Shared:WaitForChild("Config"):WaitForChild("Rarities")),
+	Theme = require(script.Parent.Parent:WaitForChild("UI"):WaitForChild("Theme")),
+	MatchEntrancePlayer = require(script.Parent.MatchEntrancePlayer),
+	MatchReadyUI = require(script.Parent.Parent:WaitForChild("UI"):WaitForChild("MatchReadyUI")),
+}
 
 type Side = MatchPitch.Side
 
@@ -46,19 +49,22 @@ local CAMERA_LERP = 0.12 -- amorti du point visé (0,07/image à 30 i/s)
 -- de touche) ; fov : focale ; seconds : durée du plan.
 type Shot = { name: string, back: number, height: number, angle: number, fov: number, seconds: number }
 local SHOTS: { Shot } = {
-	{ name = "large", back = 74, height = 58, angle = 0, fov = 56, seconds = 6 },
-	{ name = "moyen", back = 62, height = 30, angle = 0, fov = 46, seconds = 5 },
-	{ name = "angle", back = 58, height = 22, angle = 38, fov = 48, seconds = 4.5 },
-	{ name = "serré", back = 34, height = 13, angle = -12, fov = 40, seconds = 3.5 },
-	{ name = "large", back = 74, height = 58, angle = 0, fov = 56, seconds = 5 },
-	{ name = "dos", back = 44, height = 20, angle = 70, fov = 50, seconds = 4 },
+	-- Plans rapprochés et plus plongeants (revue visuelle 2026-12-06 : 50-70 % de tribunes à l'image, joueurs minuscules).
+	{ name = "large", back = 58, height = 50, angle = 0, fov = 50, seconds = 6 },
+	{ name = "moyen", back = 50, height = 36, angle = 0, fov = 44, seconds = 5 },
+	{ name = "angle", back = 48, height = 30, angle = 38, fov = 46, seconds = 4.5 },
+	-- Plans serrés remontés (créateur, 2026-12-05 : bugs caméra) : à 13 studs de haut, le porteur sortait du cadre
+	-- dès qu'il accélérait ou que le ballon partait.
+	{ name = "serré", back = 40, height = 26, angle = -12, fov = 44, seconds = 3.5 },
+	{ name = "large", back = 58, height = 50, angle = 0, fov = 50, seconds = 5 },
+	{ name = "dos", back = 48, height = 34, angle = 60, fov = 48, seconds = 4 },
 }
 local CAMERA_MODES = { "production", "tactical", "free" }
 local FREE_MIN_DISTANCE, FREE_MAX_DISTANCE = 15, 120
 
 -- Maillot d'une équipe (Config/Kits), envoyé par le serveur dans l'événement « start ».
 local function kitFor(id: unknown, fallback: string): MatchRig.Kit
-	local kit = Kits.get(id) or Kits.BY_ID[fallback]
+	local kit = Lib.Kits.get(id) or Lib.Kits.BY_ID[fallback]
 	return {
 		shirt = kit.colors.shirt,
 		shorts = kit.colors.shorts,
@@ -96,6 +102,9 @@ type Actor = {
 	homeX: number?, -- place de formation (repère 0-100 de son camp), pour le bloc des séquences
 	homeY: number?,
 	label: string?, -- poste tactique dans la formation (PlayShape : LB, DM, LW…)
+	kinematic: boolean?, -- séquence : posé sur sa trajectoire (updatePlay), hors pilotage par cible
+	faceAt: Vector3?, -- séquence : regard imposé (passe : vers le receveur) jusqu'à faceUntil
+	faceUntil: number?,
 }
 
 local MatchView = {}
@@ -110,7 +119,7 @@ local duelFocus: Vector3? = nil -- milieu des deux duellistes pendant une intera
 local folder: Folder? = nil
 local teams: { [Side]: { Actor } } = { home = {}, away = {} }
 local byId: { [string]: Actor } = {}
-local ball: Part? = nil
+local ball: BasePart? = nil
 local ballHalo: Part? = nil
 local carrier: Actor? = nil -- joueur qui a le ballon au pied
 local ballTarget: Vector3? = nil
@@ -125,6 +134,48 @@ local lastBeat: { side: Side, at: number }? = nil -- côté qui vient de se fair
 local ballOnArrive: (() -> ())? = nil
 local ballGround: Vector3? = nil -- position au sol du ballon en vol (sans la cloche)
 local ballTravelled = 0
+-- Modèle du ballon usé v2, chargé une fois (AssetService) ; le ballon roule selon son déplacement.
+local ballLook: { template: MeshPart?, rollFrom: Vector3? } = { template = nil, rollFrom = nil }
+task.spawn(function()
+	local ok, part = pcall(function()
+		-- selene: allow(undefined_variable)
+		return (game:GetService("AssetService") :: any):CreateMeshPartAsync(
+			Content.fromUri(MatchAnims.BALL_MESH)
+		)
+	end)
+	if not ok then
+		ok, part = pcall(function()
+			return (game:GetService("AssetService") :: any):CreateMeshPartAsync(MatchAnims.BALL_MESH)
+		end)
+	end
+	if ok and typeof(part) == "Instance" and part:IsA("MeshPart") then
+		part.TextureID = MatchAnims.BALL_TEXTURE
+		ballLook.template = part
+	else
+		warn("[MatchView] ballon 3D indisponible, sphère de secours :", part)
+	end
+end)
+RunService.RenderStepped:Connect(function()
+	local b = ball
+	if not b or not b.Parent then
+		ballLook.rollFrom = nil
+		return
+	end
+	local position = b.Position
+	local before = ballLook.rollFrom
+	ballLook.rollFrom = position
+	if not before then
+		return
+	end
+	local delta = Vector3.new(position.X - before.X, 0, position.Z - before.Z)
+	local distance = delta.Magnitude
+	if distance < 0.001 or distance > 20 then
+		return -- immobile, ou replacé d'un coup (pas de toupie)
+	end
+	local axis = Vector3.new(0, 1, 0):Cross(delta.Unit)
+	local angle = distance / math.max(b.Size.Y / 2, 0.1)
+	b.CFrame = CFrame.new(position) * CFrame.fromAxisAngle(axis, angle) * b.CFrame.Rotation
+end)
 local stepConnection: RBXScriptConnection? = nil
 local cameraFocus: Vector3? = nil
 local pitchCenter: Vector3? = nil
@@ -159,7 +210,7 @@ local function setCameraMode(mode: string)
 	if cameraButtons then
 		for _, button in cameraButtons:GetChildren() do
 			if button:IsA("ImageButton") then
-				button.Image = UIImages.get(
+				button.Image = Lib.UIImages.get(
 					if button.Name == mode then "match_cam_button_actif" else "match_cam_button_normal"
 				) or ""
 			end
@@ -399,7 +450,7 @@ local function stadiumMap(): Model?
 	return if map and map:IsA("Model") then map else nil
 end
 
--- Objets du lieu posés sur la pelouse (Config/MatchVenues.hide) : retirés localement pendant le match, puis remis.
+-- Objets du lieu posés sur la pelouse (Config/Lib.MatchVenues.hide) : retirés localement pendant le match, puis remis.
 local hiddenVenueObjects: { { instance: Instance, parent: Instance } } = {}
 local function hideVenueObjects()
 	for _, path in MatchPitch.venue().hide or {} do
@@ -426,7 +477,7 @@ local function placeMiniGoals(parent: Instance)
 	if not root or not venue.goals then
 		return
 	end
-	local scale = MatchVenues.QUICK_SCALE.goal
+	local scale = Lib.MatchVenues.QUICK_SCALE.goal
 	for side, paths in { home = venue.goals.home, away = venue.goals.away } do
 		-- But défendu par `side` : sa ligne est du côté opposé à sa direction d'attaque.
 		local line = MatchPitch.goalToWorld(if side == "home" then "away" else "home")
@@ -531,7 +582,7 @@ local function clear()
 		entranceCancel = nil
 	end
 	entranceActive, preKickoff = false, false
-	MatchReadyUI.hide()
+	Lib.MatchReadyUI.hide()
 	-- Ralenti d'interaction : jamais laissé actif après un match.
 	timeScale, fovOffset, duelFocus = 1, 0, nil
 	freezeOthers = false
@@ -602,7 +653,7 @@ end
 -- Remise en place nette (créateur : « reprises trop rapides », « joueurs dans les cages ») : fondu au noir, chaque
 -- joueur posé instantanément à sa place de formation face au but adverse, ballon au centre, caméra recalée, fondu
 -- retour. `done` est appelé une fois l'image revenue.
-local function hardReset(done: (() -> ())?)
+local function ensureFade(): Frame
 	if not fadeFrame then
 		local gui = Instance.new("ScreenGui")
 		gui.Name = "MatchFade"
@@ -616,9 +667,18 @@ local function hardReset(done: (() -> ())?)
 		f.BackgroundTransparency = 1
 		f.BorderSizePixel = 0
 		f.Parent = gui
+		-- Masqué hors des fondus : transparent, il restait par-dessus les boutons de décision et prenait les clics.
+		f.Visible = false
+		f:GetPropertyChangedSignal("BackgroundTransparency"):Connect(function()
+			f.Visible = f.BackgroundTransparency < 0.999
+		end)
 		fadeFrame = f
 	end
-	local f = fadeFrame :: Frame
+	return fadeFrame :: Frame
+end
+
+local function hardReset(done: (() -> ())?)
+	local f = ensureFade()
 	local fadeOut = TweenService:Create(f, TweenInfo.new(0.35), { BackgroundTransparency = 0 })
 	fadeOut:Play()
 	fadeOut.Completed:Wait()
@@ -1153,7 +1213,7 @@ local function makeMarker(diameter: number, keys: { string }): Marker
 		img.AnchorPoint = Vector2.new(0.5, 0.5)
 		img.Position = UDim2.fromScale(0.5, 0.5)
 		img.Size = UDim2.fromScale(1, 1)
-		img.Image = UIImages.get(key) or ""
+		img.Image = Lib.UIImages.get(key) or ""
 		img.ImageTransparency = 1
 		img.Parent = gui
 		table.insert(layers, img)
@@ -1199,7 +1259,7 @@ local function updateNameTag(index: number, who: Actor?)
 		label.Name = "Label"
 		label.BackgroundTransparency = 1
 		label.Size = UDim2.fromScale(1, 1)
-		label.FontFace = Theme.Font.uiBold
+		label.FontFace = Lib.Theme.Font.uiBold
 		label.TextScaled = true
 		label.TextStrokeTransparency = 0.35
 		label.TextColor3 = Color3.new(1, 1, 1)
@@ -1216,7 +1276,7 @@ local function updateNameTag(index: number, who: Actor?)
 	tag.Adornee = who.root
 	local label = tag:FindFirstChild("Label") :: TextLabel
 	label.Text = who.name :: string
-	local info = who.rarity and (Rarities.INFO :: any)[who.rarity]
+	local info = who.rarity and (Lib.Rarities.INFO :: any)[who.rarity]
 	label.TextStrokeColor3 = if info then info.color else Color3.new(0, 0, 0)
 	label.TextTransparency = if index == 1 then 0 else 0.2
 end
@@ -1309,9 +1369,15 @@ local function updateMarkers()
 end
 
 -- ─── Séquences chorégraphiées (Config/MatchPlays) ─────────────────────────────────────────────
--- En mode séquences (`start.plays`), plus d'IA libre : le serveur envoie la séquence (« play ») ; les postes cités
--- suivent leurs points à l'heure dite, les passes partent aux temps écrits, le temps s'arrête à chaque interaction
--- et reprend sur « play_resume ». Les autres joueurs tiennent un bloc qui suit le ballon.
+-- En mode séquences (`start.plays`), plus d'IA libre (créateur, 2026-12-06 : « une séquence s'occupe des positions des
+-- 22 joueurs en même temps […] chaque bot sait où, quand et comment ») : à la réception d'une séquence, la vue calcule
+-- la TRAJECTOIRE COMPLÈTE de chaque joueur (PlayTrack.bake) — points écrits pour les acteurs, partition collective
+-- (PlayShape) échantillonnée sur le ballon prévu par le script pour les autres — puis chacun est posé à chaque image
+-- sur sa trajectoire lissée : arrivée à l'heure, pas d'arrêt-redémarrage, animation et regard tirés du déplacement
+-- réel. Le temps s'arrête à chaque interaction et reprend sur « play_resume » ; au retour, chacun rejoint sa
+-- trajectoire en douceur depuis l'endroit où l'interaction l'a laissé.
+type TrackKey = { t: number, p: Vector3 }
+type Blend = { offset: Vector3, left: number, total: number }
 type ActivePlay = {
 	data: MatchPlays.Play,
 	side: Side,
@@ -1322,9 +1388,308 @@ type ActivePlay = {
 	stepIndex: number, -- prochaine interaction (le temps s'arrête à son t)
 	actionIndex: number,
 	reported: number, -- dernière interaction signalée au serveur (MatchPlayAt)
+	hold: number, -- s pendant lesquelles le temps de la séquence attend (transition)
+	rejoinAfterHold: boolean?, -- fin d'interaction gagnée : raccord de chacun à sa trajectoire après le battement
+	tracks: { [Actor]: { TrackKey } },
+	blend: { [Actor]: Blend },
 }
-local PLAY_MIN_SPEED, PLAY_MAX_SPEED = 2, 19 -- studs/s : bornes de l'allure calculée pour arriver à l'heure
-local PACE_SPEED = { walk = WALK, jog = JOG, run = 11.5, sprint = SPRINT } -- allures de la partition collective
+-- Trajectoires des séquences (regroupées dans une table : limite de 200 registres locaux du module).
+local PlayTrack = {
+	SAMPLE = 1.5, -- s de séquence entre deux points de la partition collective
+	MAX_SPEED = 15, -- studs/s réels : allure maximale d'un joueur hors acteurs (× sa stat Vitesse)
+	PASS_TIME = 0.8, -- s de séquence : vol d'une passe écrite (position du ballon prévue)
+	-- Gardien battu tenu dans sa pose de plongeon jusqu'à la cinématique de but.
+	held = nil :: { actor: Actor, track: AnimationTrack }?,
+}
+
+-- Position écrite d'un poste (repère 0-100 de l'attaque) à l'heure `t`, interpolée.
+function PlayTrack.pointAt(points: { MatchPlays.Point }, t: number): (number, number)
+	local previous = points[1]
+	for _, point in points do
+		if point[1] >= t then
+			local span = point[1] - previous[1]
+			local k = if span > 0 then (t - previous[1]) / span else 1
+			return previous[2] + (point[2] - previous[2]) * k, previous[3] + (point[3] - previous[3]) * k
+		end
+		previous = point
+	end
+	return previous[2], previous[3]
+end
+
+-- Position lissée (Catmull-Rom) sur une trajectoire à l'heure `t`.
+function PlayTrack.sample(track: { TrackKey }, t: number): Vector3
+	local n = #track
+	if n == 1 or t <= track[1].t then
+		return track[1].p
+	end
+	if t >= track[n].t then
+		return track[n].p
+	end
+	local i = 1
+	while i < n - 1 and track[i + 1].t <= t do
+		i += 1
+	end
+	local k1, k2 = track[i], track[i + 1]
+	local p0 = (track[i - 1] or k1).p
+	local p3 = (track[i + 2] or k2).p
+	local u = (t - k1.t) / math.max(k2.t - k1.t, 0.001)
+	local u2, u3 = u * u, u * u * u
+	return 0.5
+		* (
+			2 * k1.p
+			+ (k2.p - p0) * u
+			+ (2 * p0 - 5 * k1.p + 4 * k2.p - p3) * u2
+			+ (3 * k1.p - p0 - 3 * k2.p + p3) * u3
+		)
+end
+
+-- Trajectoires des 22 joueurs pour la séquence. `fresh` : départ après un fondu (chacun sera posé au départ de sa
+-- trajectoire) ; sinon chacun part de là où il est (raccord en douceur).
+function PlayTrack.bake(p: ActivePlay, fresh: boolean)
+	local data, side = p.data, p.side
+	local endT = 1
+	for _, s in data.steps do
+		endT = math.max(endT, s.t)
+	end
+	for _, map in { data.att, data.def } do
+		for _, points in map do
+			endT = math.max(endT, points[#points][1])
+		end
+	end
+	endT += 1.5
+	local function rolePos(role: string, t: number): (number, number)
+		local points = data.att[role]
+		if points then
+			return PlayTrack.pointAt(points, t)
+		end
+		return 50, 50
+	end
+	-- Ballon prévu par le script (repère de l'attaque) : au pied du porteur écrit, en vol pendant une passe.
+	local function ballAt(t: number): (number, number)
+		local holder = data.ball
+		for _, action in data.actions do
+			if action[2] == "pass" and t >= action[1] then
+				local t0 = action[1]
+				if t < t0 + PlayTrack.PASS_TIME then
+					local fx, fy = rolePos(action[3], t0)
+					local tx, ty = rolePos(action[4], t0 + PlayTrack.PASS_TIME)
+					local k = (t - t0) / PlayTrack.PASS_TIME
+					return fx + (tx - fx) * k, fy + (ty - fy) * k
+				end
+				holder = action[4]
+			end
+		end
+		return rolePos(holder, t)
+	end
+	local function world(a: Actor, x: number, y: number, frame: Side): Vector3?
+		local spot = MatchPitch.slotToWorld(math.clamp(x, 2, 98), math.clamp(y, 1, 99), frame)
+		return if spot then spot + Vector3.new(0, a.height, 0) else nil
+	end
+	p.tracks, p.blend = {}, {}
+	-- Moments où chaque acteur est engagé (porteur, passe, duel) : là, sa position écrite est exacte. Ailleurs, il
+	-- vit : il coulisse avec le ballon comme un vrai bloc (CR-001 : gardiens et centraux figés 13-26 s).
+	local busy: { [string]: { number } } = { ["att:" .. data.ball] = { 0 } }
+	local function mark(key: string, t: number)
+		busy[key] = busy[key] or {}
+		table.insert(busy[key], t)
+	end
+	for _, s in data.steps do
+		mark("att:" .. s.attacker, s.t)
+		mark("def:" .. s.defender, s.t)
+	end
+	for _, action in data.actions do
+		if action[2] == "pass" then
+			mark("att:" .. action[3], action[1])
+			mark("att:" .. action[4], action[1] + PlayTrack.PASS_TIME)
+		end
+	end
+	-- Acteurs : leurs points écrits, plus le coulissement hors engagement.
+	for _, pair in { { data.att, p.att, "att:" }, { data.def, p.def, "def:" } } do
+		for role, points in pair[1] do
+			local a = pair[2][role]
+			if a then
+				local times = busy[pair[3] .. role] or {}
+				local keeper = a.label == "GK"
+				local track: { TrackKey } = {}
+				local t, last = 0, points[#points][1] + 1.5
+				local written = {}
+				for _, point in points do
+					written[point[1]] = true
+				end
+				local grid = {}
+				while t <= last do
+					grid[t] = true
+					t += PlayTrack.SAMPLE / 2
+				end
+				for key in written do
+					grid[key] = true
+				end
+				local ordered = {}
+				for key in grid do
+					table.insert(ordered, key)
+				end
+				table.sort(ordered)
+				for _, at in ordered do
+					local x, y = PlayTrack.pointAt(points, at)
+					local free = math.huge
+					for _, bt in times do
+						free = math.min(free, math.abs(at - bt))
+					end
+					local w = math.clamp((free - 0.8) / 1.5, 0, 1)
+					if w > 0 then
+						local bx, by = ballAt(at)
+						x += (bx - 50) * (if keeper then 0.15 else 0.25) * w
+						-- Le bloc monte et descend avec le ballon, et personne n'est une statue : léger pas de
+						-- placement (CR-002 : gardien et centraux immobiles 10-12 s).
+						local phase = (string.byte(role, 1) + #role * 3) % 7
+							+ (if pair[3] == "def:" then 2.1 else 0)
+						x += math.sin(at * 1.6 + phase) * 1.2 * w
+						if not keeper then
+							y += (by - y) * 0.15 * w
+						end
+						if keeper then
+							x = math.clamp(x, 38, 62)
+						end
+					end
+					local spot = world(a, x, y, side)
+					if spot then
+						table.insert(track, { t = at, p = spot })
+					end
+				end
+				if #track > 0 then
+					p.tracks[a] = track
+				end
+			end
+		end
+	end
+	-- Les autres : partition collective échantillonnée, allure plafonnée (personne ne court plus vite qu'un sprint).
+	for teamSide, list in teams do
+		local attacking = teamSide == side
+		for _, a in list do
+			if p.tracks[a] then
+				continue
+			end
+			local track: { TrackKey } = {}
+			local t = 0
+			while true do
+				local bx, by = ballAt(t)
+				local ox, oy = if attacking then bx else 100 - bx, if attacking then by else 100 - by
+				local phase = PlayShape.defaultPhase(attacking, data.situation, t, by)
+				local x, y =
+					PlayShape.phaseTarget(phase, a.label or "CM", a.homeX or 50, a.homeY or 50, ox, oy)
+				local spot = world(a, x, y, teamSide)
+				if spot then
+					local previous = track[#track]
+					if t == 0 and not fresh then
+						spot = Vector3.new(a.root.Position.X, spot.Y, a.root.Position.Z)
+					elseif previous then
+						local reach = PlayTrack.MAX_SPEED
+							* (a.speedFactor or 1)
+							* (t - previous.t)
+							/ MatchPlays.TEMPO
+						local delta = spot - previous.p
+						if delta.Magnitude > reach then
+							spot = previous.p + delta.Unit * reach
+						end
+					end
+					table.insert(track, { t = t, p = spot })
+				end
+				if t >= endT then
+					break
+				end
+				t = math.min(endT, t + PlayTrack.SAMPLE)
+			end
+			if #track > 0 then
+				p.tracks[a] = track
+			end
+		end
+	end
+	if not fresh then
+		PlayTrack.rejoin(p)
+	end
+end
+
+-- Raccord : chacun rejoint sa trajectoire depuis sa position réelle (fin d'interaction, début de séquence), en un
+-- temps proportionnel à l'écart (jamais de saut).
+function PlayTrack.rejoin(p: ActivePlay, only: { Actor }?)
+	local function one(a: Actor)
+		local track = p.tracks[a]
+		if not track then
+			return
+		end
+		local offset = a.root.Position - PlayTrack.sample(track, p.elapsed)
+		offset = Vector3.new(offset.X, 0, offset.Z)
+		if offset.Magnitude > 0.3 then
+			local total = math.max(0.6, offset.Magnitude / 12)
+			p.blend[a] = { offset = offset, left = total, total = total }
+		end
+	end
+	if only then
+		for _, a in only do
+			one(a)
+		end
+	else
+		for a in p.tracks do
+			one(a)
+		end
+	end
+end
+
+-- Fin de cinématique de coup d'envoi : remise en place NETTE (fondu, chacun posé à son poste, pas de marche visible
+-- vers sa place — créateur : « les joueurs qui se positionnent avant le coup d'envoi ») ; la séquence en cours
+-- recalcule ensuite ses trajectoires depuis ces places.
+function PlayTrack.cut()
+	task.delay(0.36, PlayTrack.releaseHeld) -- gardien battu relevé sous le noir complet
+	task.spawn(hardReset, function()
+		if activePlay then
+			PlayTrack.bake(activePlay, false)
+			table.clear(activePlay.blend)
+		end
+	end)
+end
+
+-- Gardien battu : on lâche sa pose de plongeon tenue (début de la cinématique de but ou remise en place).
+function PlayTrack.releaseHeld()
+	local held = PlayTrack.held
+	PlayTrack.held = nil
+	if held then
+		held.track:Stop(0.25)
+		held.actor.locked = false
+	end
+end
+
+-- Passage bref au noir avant une cinématique (but, mi-temps) : ses joueurs sont posés à leurs places de départ
+-- pendant le noir, pas sous les yeux du joueur (revue visuelle 2026-12-06 : 7 à 8 joueurs sautaient à l'image).
+function PlayTrack.dip(start: () -> ())
+	task.spawn(function()
+		local f = ensureFade()
+		local out = TweenService:Create(f, TweenInfo.new(0.25), { BackgroundTransparency = 0 })
+		out:Play()
+		out.Completed:Wait()
+		start()
+		task.wait(0.1)
+		TweenService:Create(f, TweenInfo.new(0.35), { BackgroundTransparency = 1 }):Play()
+	end)
+end
+
+-- Panneaux LED derrière les buts (NationalStadium) : masqués localement pendant les plans de tir, au ras du sol, où
+-- ils bouchaient l'image (revue visuelle 2026-12-06).
+function PlayTrack.boards(hidden: boolean)
+	local boards = findPath(workspace, "Maps/NationalStadium/Geometry/LED_Boards")
+	if boards and boards:IsA("BasePart") then
+		boards.LocalTransparencyModifier = if hidden then 1 else 0
+	end
+end
+
+-- Fin de la séquence en cours (but, mi-temps, fin) : les joueurs redeviennent libres pour les séquences de but.
+function PlayTrack.release()
+	activePlay = nil
+	for _, list in teams do
+		for _, a in list do
+			a.kinematic = nil
+		end
+	end
+end
 
 -- Postes tactiques (PlayShape) d'une équipe d'après les places de sa formation.
 local function relabel(side: Side)
@@ -1340,8 +1705,17 @@ end
 
 local function playPass(from: Actor?, to: Actor)
 	if from then
+		-- Le passeur se tourne vers le receveur avant de frapper (créateur : « une passe longue en regardant les
+		-- tribunes ») et garde ce regard le temps du geste.
+		local aim = Vector3.new(to.root.Position.X, from.root.Position.Y, to.root.Position.Z)
+		if flatDistance(aim, from.root.Position) > 0.5 then
+			from.root.CFrame = CFrame.lookAt(from.root.Position, aim)
+		end
+		from.faceAt, from.faceUntil = to.root.Position, os.clock() + 0.7
 		from.anim.play("Pass")
 	end
+	-- Le receveur regarde d'où vient le ballon.
+	to.faceAt, to.faceUntil = from and from.root.Position or nil, if from then os.clock() + 0.9 else nil
 	local origin = if ball then ball.Position else (if from then from.root.Position else to.root.Position)
 	local distance = flatDistance(origin, to.root.Position)
 	sendBall(to.root.Position, if distance > 60 then 14 else 3, to, function()
@@ -1356,12 +1730,30 @@ local function updatePlay(dt: number)
 	end
 	local nextStep = p.data.steps[p.stepIndex]
 	local limit = if nextStep then nextStep.t else math.huge
-	if not freezeOthers then
-		p.elapsed = math.min(limit, p.elapsed + dt * timeScale)
+	if sequenceActive then
+		-- Cinématique (coup d'envoi, but) : elle seule place les joueurs ; la séquence attend sa fin (créateur :
+		-- « les joueurs qui se positionnent avant le coup d'envoi »).
+		return
 	end
-	local waiting = p.elapsed >= limit -- arrêté sur une interaction : les postes de la séquence ne bougent plus
-	if waiting and nextStep and p.reported < p.stepIndex then
-		-- Le serveur attend ce signal pour lancer l'interaction : joueurs en place, pas de tir depuis le rond central.
+	if p.hold == math.huge then
+		return -- fondu au noir en cours (nouvelle séquence) : rien ne bouge avant le noir complet (CR-002)
+	end
+	-- Interaction annoncée au serveur : le terrain continue sur sa lancée (jusqu'à 3 s) pendant la résolution, au
+	-- lieu de se figer ; gagnée → la suite reprend, perdue → fondu (CR-002 : gel de 3 s après un duel perdu).
+	local cap = if nextStep and p.reported >= p.stepIndex then limit + 3 else limit
+	if p.hold > 0 then
+		p.hold -= dt -- transition (fondu, fin d'animation d'interaction) : le temps de la séquence attend
+		if p.hold <= 0 and p.rejoinAfterHold then
+			p.rejoinAfterHold = nil
+			PlayTrack.rejoin(p) -- chacun repart de là où l'interaction l'a laissé, sans saut
+		end
+	elseif not freezeOthers then
+		p.elapsed = math.min(cap, p.elapsed + dt * timeScale * MatchPlays.TEMPO)
+	end
+	local waiting = p.elapsed >= limit
+	-- (timeScale < 1 : une résolution d'interaction est encore en cours, on ne lance pas la suivante par-dessus.)
+	if waiting and nextStep and p.reported < p.stepIndex and p.hold <= 0 and timeScale >= 0.99 then
+		-- Tout le monde est à sa place (trajectoires) : le serveur peut lancer l'interaction.
 		p.reported = p.stepIndex
 		local remote = ReplicatedStorage:WaitForChild("Remotes"):FindFirstChild("MatchPlayAt")
 		if remote and remote:IsA("RemoteEvent") then
@@ -1370,69 +1762,79 @@ local function updatePlay(dt: number)
 	end
 	-- Passes écrites.
 	local action = p.data.actions[p.actionIndex]
-	while action and action[1] <= p.elapsed do
+	while action and action[1] <= math.min(p.elapsed, limit) do -- pas de passe écrite pendant la lancée
 		p.actionIndex += 1
 		if action[2] == "pass" then
 			local to = p.att[action[4]]
-			if to then
+			-- Passe déjà faite (passe choisie au duel, qui anticipait la séquence) : pas de geste dans le vide.
+			if to and to ~= carrier and to ~= ballReceiver then
 				playPass(p.att[action[3]], to)
 			end
 		end
 		action = p.data.actions[p.actionIndex]
 	end
-	-- Postes de la séquence : vers leur prochain point, à l'allure qui les y amène à l'heure (repère de l'attaque).
-	local function drive(map: { [string]: { MatchPlays.Point } }, actors: { [string]: Actor })
-		for role, points in map do
-			local a = actors[role]
-			if not a or a.locked then
+	-- Les 22 joueurs sur leur trajectoire.
+	for _, list in teams do
+		for _, a in list do
+			local track = p.tracks[a]
+			if not track or a.locked or a.slideTo then
+				a.kinematic = nil -- duelliste (piloté par l'interaction) ou écartement en cours
 				continue
 			end
-			if waiting then
-				a.target = a.root.Position
+			if not a.kinematic then
+				PlayTrack.rejoin(p, { a }) -- sortie d'interaction / d'écartement : raccord sans saut
+			end
+			a.kinematic = true
+			if freezeOthers then
+				a.anim.setLocomotion(0, false)
 				continue
 			end
-			local goal: MatchPlays.Point? = nil
-			for _, point in points do
-				if point[1] > p.elapsed then
-					goal = point
-					break
+			local start = a.root.Position
+			local position = PlayTrack.sample(track, p.elapsed)
+			local b = p.blend[a]
+			if b then
+				b.left -= dt
+				if b.left <= 0 then
+					p.blend[a] = nil
+				else
+					local k = b.left / b.total
+					position += b.offset * (k * k * (3 - 2 * k))
 				end
 			end
-			local point = goal or points[#points]
-			local world = MatchPitch.slotToWorld(point[2], point[3], p.side)
-			if world then
-				a.target = world + Vector3.new(0, a.height, 0)
-				local remaining = if goal then goal[1] - p.elapsed else 0
-				local distance = flatDistance(a.root.Position, a.target)
-				a.speed = if remaining > 0.05
-					then math.clamp(distance / remaining, PLAY_MIN_SPEED, PLAY_MAX_SPEED)
-					else JOG
+			local moved = Vector3.new(position.X - start.X, 0, position.Z - start.Z)
+			local speed = if dt > 0 then moved.Magnitude / dt else 0
+			local facing = a.root.CFrame.LookVector * Vector3.new(1, 0, 1)
+			-- Regard : imposé (passe), sinon dans le sens de la course quand il court vraiment, sinon vers le
+			-- ballon (un joueur qui se replace au trot regarde le jeu, pas les tribunes).
+			local look = if a.faceUntil and os.clock() < a.faceUntil then a.faceAt else nil
+			if look then
+				local toward = Vector3.new(look.X - position.X, 0, look.Z - position.Z)
+				if toward.Magnitude > 0.5 then
+					facing = toward.Unit
+				end
+			elseif speed > 6 then
+				facing = moved.Unit
+			elseif ball then
+				local toBall = Vector3.new(ball.Position.X - position.X, 0, ball.Position.Z - position.Z)
+				if toBall.Magnitude > 0.5 then
+					facing = toBall.Unit
+				end
 			end
-		end
-	end
-	drive(p.data.att, p.att)
-	drive(p.data.def, p.def)
-	-- Partition collective (PlayShape) : chaque joueur hors acteurs joue son rôle selon la phase (relance, progression,
-	-- dernier tiers, contre ; pressing, bloc médian, bloc bas, repli) depuis sa place dans SA formation.
-	local ballPosition = if ball then ball.Position else pitchCenter
-	if not ballPosition then
-		return
-	end
-	local _, attackBallY = MatchPitch.worldToSlot(ballPosition, p.side)
-	for side, list in teams do
-		local bx, by = MatchPitch.worldToSlot(ballPosition, side)
-		local attacking = side == p.side
-		local phase = PlayShape.defaultPhase(attacking, p.data.situation, p.elapsed, attackBallY)
-		for _, a in list do
-			if p.cast[a] or a.locked or freezeOthers then
-				continue
+			local current = a.root.CFrame.LookVector * Vector3.new(1, 0, 1)
+			if current.Magnitude > 0.1 and facing.Magnitude > 0.1 then
+				local blended = current.Unit:Lerp(facing.Unit, math.min(1, dt * 10))
+				facing = if blended.Magnitude > 0.05 then blended.Unit else facing.Unit
 			end
-			local x, y, pace =
-				PlayShape.phaseTarget(phase, a.label or "CM", a.homeX or 50, a.homeY or 50, bx, by)
-			local world = MatchPitch.slotToWorld(math.clamp(x, 3, 97), math.clamp(y, 2, 96), side)
-			if world then
-				a.target = world + Vector3.new(0, a.height, 0)
-				a.speed = PACE_SPEED[pace] or JOG
+			if facing.Magnitude < 0.1 then
+				facing = MatchPitch.attackDirection(a.side)
+			end
+			a.root.CFrame = CFrame.lookAt(position, position + facing)
+			local pace = (a.pace or 0) + (speed - (a.pace or 0)) * math.min(1, dt * 8)
+			a.pace = pace
+			a.curSpeed = speed
+			a.anim.setLocomotion(if pace > 1 then pace else 0, carrier == a)
+			if a.trail then
+				a.trail.Enabled = pace > 15
 			end
 		end
 	end
@@ -1470,6 +1872,9 @@ local function step(dt: number)
 			end
 			if a.locked then
 				continue -- duelliste : piloté par l'interaction
+			end
+			if a.kinematic then
+				continue -- séquence : posé sur sa trajectoire par updatePlay
 			end
 			if freezeOthers then
 				-- Interaction en cours : le reste du terrain est figé (état de jeu global, demande du créateur).
@@ -1717,7 +2122,10 @@ local function playDataSequence(
 				local rootPos = spot + Vector3.new(0, who.height, 0)
 				who.root.CFrame = CFrame.lookAt(rootPos, rootPos + toDir(r0[5] + (r1[5] - r0[5]) * u))
 				who.target = rootPos
-				for index, strip in data.strips do
+				-- Gardien battu tenu dans sa pose de plongeon : placé par la cinématique, mais sans son clip « battu »
+				-- (qui le relevait puis le recouchait — créateur : « le goal bug dans son animation d'arrêt échoué »).
+				local held = PlayTrack.held
+				for index, strip in if held and held.actor == who then {} else data.strips do
 					local key = actorName .. "#" .. index
 					if
 						strip.anim ~= ""
@@ -1782,7 +2190,9 @@ local function kickoffSequence()
 			Away2 = away[2],
 			Away3 = away[3],
 			Keeper = teams.away[1],
-		}, resetPositions)
+		}, function()
+			PlayTrack.cut()
+		end)
 	then
 		return
 	end
@@ -1812,7 +2222,7 @@ local function kickoffSequence()
 	end
 	playSequence(SEQUENCE_DURATION.Kickoff, 1, update, function()
 		camera.CFrame = CFrame.lookAt(capture, look)
-		resetPositions()
+		PlayTrack.cut()
 	end)
 end
 
@@ -1835,7 +2245,7 @@ local function goalSequence(scorers: Side, done: () -> ())
 			Home3 = others[3],
 			Away2 = rivals[1],
 			Away3 = rivals[2],
-			Keeper = teams[other(scorers)][1],
+			Keeper = teams[other(scorers)][1], -- tenu dans sa pose de plongeon (PlayTrack.held), sans clip
 		}, done, 45) -- départ au plan « Glissade » : le plan « Filet » filmait l'intérieur de notre but (créateur : « le goal bugge »)
 	then
 		return
@@ -1960,7 +2370,7 @@ local function addTeamDisc(a: Actor)
 end
 
 local function addRarityFx(a: Actor, rarity: string)
-	local info = (Rarities.INFO :: any)[rarity]
+	local info = (Lib.Rarities.INFO :: any)[rarity]
 	local transparency = AURA_RARITIES[rarity]
 	if not info or not transparency then
 		return
@@ -2083,7 +2493,7 @@ local function beginFormation(matchId: unknown)
 		if token ~= entranceToken or not preKickoff then
 			return
 		end
-		MatchReadyUI.show({ homeName = matchNames.home, awayName = matchNames.away }, function()
+		Lib.MatchReadyUI.show({ homeName = matchNames.home, awayName = matchNames.away }, function()
 			local remote = ReplicatedStorage:WaitForChild("Remotes"):FindFirstChild("MatchReady")
 			if remote and remote:IsA("RemoteEvent") then
 				remote:FireServer(matchId)
@@ -2099,7 +2509,7 @@ local function onKickoff()
 		entranceCancel = nil
 	end
 	entranceActive, preKickoff = false, false
-	MatchReadyUI.hide()
+	Lib.MatchReadyUI.hide()
 	kickoffSequence()
 end
 
@@ -2133,7 +2543,7 @@ local function onStart(event: { [string]: any })
 		return
 	end
 	local kits: { [Side]: MatchRig.Kit } = {
-		home = kitFor(event.homeKit, Kits.DEFAULT),
+		home = kitFor(event.homeKit, Lib.Kits.DEFAULT),
 		away = kitFor(event.awayKit, "opponent"),
 	}
 	-- Défi d'un capitaine de terrain (FIELD-001) : maillot uni aux couleurs de son équipe.
@@ -2181,7 +2591,7 @@ local function onStart(event: { [string]: any })
 				homeY = if type(p.y) == "number" then p.y else 50,
 			}
 			addTeamDisc(a)
-			local def = PlayerCatalog.get(if type(p.playerId) == "string" then p.playerId else nil)
+			local def = Lib.PlayerCatalog.get(if type(p.playerId) == "string" then p.playerId else nil)
 			if def then
 				a.rarity = def.rarity
 				addRarityFx(a, def.rarity)
@@ -2211,9 +2621,17 @@ local function onStart(event: { [string]: any })
 	for a, value in speeds do
 		a.speedFactor = if fastest > slowest then 0.8 + 0.45 * (value - slowest) / (fastest - slowest) else 1
 	end
-	local b = Instance.new("Part")
+	-- Ballon usé v2 (maillage texturé) ; sphère de secours tant qu'il n'est pas chargé.
+	local b: BasePart
+	local template = ballLook.template
+	if template then
+		b = template:Clone()
+	else
+		local sphere = Instance.new("Part")
+		sphere.Shape = Enum.PartType.Ball
+		b = sphere
+	end
 	b.Name = "Ball"
-	b.Shape = Enum.PartType.Ball
 	-- Vrai ballon (retour du créateur : « une boule de lumière ») : taille réelle ×1,3 pour la lisibilité,
 	-- matière mate, pas de néon ; la traînée ne s'allume que pendant les vols (voir la boucle du ballon).
 	b.Size = Vector3.one * MatchAnims.BALL_DIAMETER * 1.3
@@ -2300,8 +2718,8 @@ local function onStart(event: { [string]: any })
 		end
 		local venueName = if type(event.stadium) == "string" then event.stadium else "NationalStadium"
 		local format = if type(event.format) == "string" then event.format else nil
-		if center and MatchEntrancePlayer.available(venueName, format) then
-			entranceCancel = MatchEntrancePlayer.play({
+		if center and Lib.MatchEntrancePlayer.available(venueName, format) then
+			entranceCancel = Lib.MatchEntrancePlayer.play({
 				venue = venueName,
 				format = format,
 				teams = teams :: any,
@@ -2406,8 +2824,10 @@ local function onGoalNow(event: { [string]: any })
 		a.target = a.root.Position
 		a.anim.play("Dejected")
 	end
-	goalSequence(scorers, function()
-		task.spawn(hardReset, nil)
+	PlayTrack.dip(function()
+		goalSequence(scorers, function()
+			task.spawn(hardReset, nil)
+		end)
 	end)
 end
 
@@ -2782,7 +3202,9 @@ local function playResolve(attacker: Actor?, defender: Actor?, key: string, atta
 		defender,
 		{ attacker.root.Position, if defender then defender.root.Position else attacker.root.Position }
 	)
-	freezeOthers = true
+	-- Séquences : le reste du terrain continue au ralenti (timeScale) pendant la résolution, puis reprend sa vitesse
+	-- (créateur : « pas de transition entre les interactions et la reprise de jeu »).
+	freezeOthers = not playMode
 	duelists = if defender then { attacker, defender } else { attacker }
 	current = {
 		attacker = attacker,
@@ -2871,7 +3293,7 @@ local shotPlansActive = false
 local shotPlansCleanup: (() -> ())? = nil
 local pendingGoal: { [string]: any }? = nil
 
-local function planBall(): Part?
+local function planBall(): BasePart?
 	if not ball or not folder then
 		return nil
 	end
@@ -2924,9 +3346,10 @@ local function playShotPlans(shooter: Actor, keeper: Actor, key: string, goal: b
 	duelFocus = nil
 	carrier = nil
 	ballTarget = nil
-	local logical = ball :: Part
+	local logical = ball :: BasePart
 	logical.Transparency = 1
 	shotPlansActive = true
+	PlayTrack.boards(true) -- panneaux LED derrière le but : ils bouchaient les plans bas de tir
 
 	local S, K = shooter.root.Position, keeper.root.Position
 	local towards = Vector3.new(K.X - S.X, 0, K.Z - S.Z)
@@ -2959,7 +3382,7 @@ local function playShotPlans(shooter: Actor, keeper: Actor, key: string, goal: b
 		+ f * 3
 		+ r * (if (keeper.phase or 0) % 2 < 1 then 7 else -7)
 
-	local ball1, ball2, ball3 = planBall(), nil :: Part?, nil :: Part?
+	local ball1, ball2, ball3 = planBall(), nil :: BasePart?, nil :: BasePart?
 	local trackA = shooter.anim.playRaw(animA.animationId, 0.05, 1)
 	if trackA then
 		settleAtEnd(shooter, trackA, animA)
@@ -2977,6 +3400,7 @@ local function playShotPlans(shooter: Actor, keeper: Actor, key: string, goal: b
 		end
 		cleaned = true
 		shotPlansActive = false
+		PlayTrack.boards(false)
 		shotPlansCleanup = nil
 		for _, b in { ball1, ball2, ball3 } do
 			if b then
@@ -2987,8 +3411,14 @@ local function playShotPlans(shooter: Actor, keeper: Actor, key: string, goal: b
 		local restY = if goal then groundY + radius else math.max(finalBall.Y, groundY + radius)
 		logical.Position = Vector3.new(finalBall.X, restY, finalBall.Z)
 		logical.Transparency = 0
-		shooter.locked, keeper.locked = false, false
+		shooter.locked, keeper.locked = false, goal
 		shooter.target, keeper.target = shooter.root.Position, keeper.root.Position
+		if goal and trackD and trackD.IsPlaying then
+			-- But encaissé : le gardien reste au sol dans sa pose de plongeon jusqu'à la cinématique de but (créateur :
+			-- « le goal bug dans son animation d'arrêt échoué » : il se relevait, se recouchait, se relevait).
+			trackD:AdjustSpeed(0)
+			PlayTrack.held = { actor = keeper, track = trackD }
+		end
 		if catches then
 			carrier = keeper
 		end
@@ -3058,10 +3488,29 @@ local function playShotPlans(shooter: Actor, keeper: Actor, key: string, goal: b
 					trackD.Looped = false
 					trackD.TimePosition = startAt
 					settleAtEnd(keeper, trackD, animD)
+					if goal then
+						-- But : le plongeon se fige sur sa dernière image (gardien au sol) au lieu de rendre la main
+						-- à l'animation d'attente qui le relevait.
+						local dive = trackD
+						task.spawn(function()
+							while
+								dive.IsPlaying
+								and (dive.Length == 0 or dive.TimePosition < dive.Length - 0.08)
+							do
+								task.wait()
+							end
+							if dive.IsPlaying then
+								dive:AdjustSpeed(0)
+							end
+						end)
+					end
 				end
 			end
 			camera.CFrame =
-				CFrame.lookAt(K + r * 13 - f * 4 + Vector3.new(0, 1.2, 0), K - f * 3 + Vector3.new(0, 0.3, 0)) -- vraie coupe : côté du but
+				-- Contrechamp face au gardien (du côté du tireur) : son plongeon latéral traverse l'image. Le plan de côté
+				-- le filmait plongeant VERS la caméra, vu par la tête ou les pieds : « une boule tête en bas » (revue
+				-- visuelle 2026-12-06 ; les clips sont justes, vérifié par Design et par les pistes en jeu).
+				CFrame.lookAt(K - f * 16 + r * 2 + Vector3.new(0, 3.5, 0), K + f * 1 + Vector3.new(0, 1.2, 0))
 			camera.FieldOfView = 50
 			local e = t - flightEnd
 			if not ball3 then
@@ -3091,6 +3540,7 @@ end
 
 -- But : le serveur l'envoie juste après le tir ; pendant les plans du tir, la célébration attend leur fin.
 local function onGoal(event: { [string]: any })
+	PlayTrack.release() -- la séquence lâche les joueurs : place à la célébration
 	if shotPlansActive then
 		pendingGoal = event
 		return
@@ -3488,6 +3938,7 @@ local function onFormation(event: { [string]: any })
 end
 
 local function onHalftime(_event: { [string]: any })
+	PlayTrack.release()
 	carrier = nil
 	for _, list in teams do
 		for _, a in list do
@@ -3495,7 +3946,7 @@ local function onHalftime(_event: { [string]: any })
 			a.anim.stop("Dejected")
 		end
 	end
-	halftimeSequence()
+	PlayTrack.dip(halftimeSequence)
 end
 
 -- Aiguillage des événements de match (serveur, ou labo de test en Studio : MatchLab).
@@ -3524,6 +3975,9 @@ local function onPlay(event: { [string]: any })
 		stepIndex = 1,
 		actionIndex = 1,
 		reported = 0,
+		hold = 0,
+		tracks = {},
+		blend = {},
 	}
 	for _, pair in { { event.att, p.att }, { event.def, p.def } } do
 		local ids, actors = pair[1], pair[2]
@@ -3537,9 +3991,55 @@ local function onPlay(event: { [string]: any })
 			end
 		end
 	end
+	local previous = activePlay
 	activePlay = p
 	local holder = p.att[data.ball]
-	if holder and holder ~= carrier and not ballReceiver then
+	local fade = previous ~= nil and data.situation ~= "kickoff"
+	PlayTrack.bake(p, fade)
+	if fade then
+		-- Interaction perdue → nouvelle séquence (créateur, 2026-12-05 : « une transition fondu au noir ») : noir,
+		-- fin propre de l'interaction, chacun posé à sa place de départ, ballon au porteur, retour à l'image.
+		p.hold = math.huge
+		task.spawn(function()
+			local f = ensureFade()
+			local out = TweenService:Create(f, TweenInfo.new(0.35), { BackgroundTransparency = 0 })
+			out:Play()
+			out.Completed:Wait()
+			if activePlay ~= p then
+				f.BackgroundTransparency = 1
+				return
+			end
+			if shotPlansCleanup then
+				(shotPlansCleanup :: () -> ())()
+			end
+			if current then
+				endInteraction(current.token)
+			end
+			stopSlowLoop()
+			freezeOthers, timeScale, duelFocus = false, 1, nil
+			table.clear(duelists)
+			-- Chacun posé au départ de sa trajectoire (calculée à la réception de la séquence).
+			for a, track in p.tracks do
+				a.locked, a.slideTo, a.recoverUntil, a.beatenChase = false, nil, nil, nil
+				a.curSpeed, a.pace = 0, 0
+				local spot = PlayTrack.sample(track, 0)
+				local look = MatchPitch.attackDirection(a.side)
+				a.root.CFrame = CFrame.lookAt(spot, spot + look)
+				a.target = spot
+				a.anim.setLocomotion(0, false)
+			end
+			table.clear(p.blend)
+			ballTarget, ballReceiver, ballOnArrive = nil, nil, nil
+			carrier = holder
+			if ball and holder then
+				ball.Position = holder.root.Position - Vector3.new(0, holder.height - ball.Size.Y / 2, 0)
+			end
+			snapCamera = true
+			task.wait(0.25)
+			TweenService:Create(f, TweenInfo.new(0.4), { BackgroundTransparency = 1 }):Play()
+			p.hold = 0.3
+		end)
+	elseif holder and holder ~= carrier and not ballReceiver then
 		local gap = if ball then flatDistance(ball.Position, holder.root.Position) else 0
 		if gap > 6 then
 			playPass(carrier, holder)
@@ -3552,6 +4052,8 @@ end
 local function onPlayResume(event: { [string]: any })
 	local p = activePlay
 	if p and p.data.id == event.id and type(event.step) == "number" then
+		-- Interaction gagnée : la séquence continue sans pause (le terrain bougeait déjà au ralenti pendant la
+		-- résolution) ; les duellistes rejoignent leur course en douceur à la fin de leur animation.
 		p.stepIndex = math.max(p.stepIndex, event.step + 1)
 	end
 end
@@ -3571,6 +4073,18 @@ local function dispatch(event: { [string]: any })
 		onPlay(event)
 	elseif event.type == "play_resume" then
 		onPlayResume(event)
+	elseif event.type == "play_swap" then
+		-- Passe réussie dans un duel : le relais prend le rôle du porteur pour la suite de la séquence.
+		local p = activePlay
+		if p and p.data.id == event.id and type(event.a) == "string" and type(event.b) == "string" then
+			local first, second = p.att[event.a], p.att[event.b]
+			p.att[event.a], p.att[event.b] = second, first
+			if first and second then
+				-- Chacun reprend la course de l'autre, raccordée en douceur.
+				p.tracks[first], p.tracks[second] = p.tracks[second], p.tracks[first]
+				PlayTrack.rejoin(p, { first, second })
+			end
+		end
 	elseif event.type == "phase" then
 		onPhase(event)
 	elseif event.type == "duel" then
@@ -3723,7 +4237,7 @@ function MatchView.start()
 		button.LayoutOrder = order
 		button.Size = UDim2.fromOffset(84, 86)
 		button.BackgroundTransparency = 1
-		button.Image = UIImages.get(
+		button.Image = Lib.UIImages.get(
 			if mode == cameraMode then "match_cam_button_actif" else "match_cam_button_normal"
 		) or ""
 		button.AutoButtonColor = false
@@ -3732,16 +4246,16 @@ function MatchView.start()
 		icon.AnchorPoint = Vector2.new(0.5, 0.5)
 		icon.Position = UDim2.new(0.5, 0, 0.5, -3)
 		icon.Size = UDim2.fromOffset(44, 44)
-		icon.Image = UIImages.get(CAM_ICON[mode]) or ""
+		icon.Image = Lib.UIImages.get(CAM_ICON[mode]) or ""
 		icon.Parent = button
 		button.MouseEnter:Connect(function()
 			if mode ~= cameraMode then
-				button.Image = UIImages.get("match_cam_button_survol") or button.Image
+				button.Image = Lib.UIImages.get("match_cam_button_survol") or button.Image
 			end
 		end)
 		button.MouseLeave:Connect(function()
 			if mode ~= cameraMode then
-				button.Image = UIImages.get("match_cam_button_normal") or button.Image
+				button.Image = Lib.UIImages.get("match_cam_button_normal") or button.Image
 			end
 		end)
 		button.Activated:Connect(function()

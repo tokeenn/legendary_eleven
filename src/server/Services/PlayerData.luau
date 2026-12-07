@@ -22,6 +22,9 @@ local PlayerCatalog =
 	require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"):WaitForChild("PlayerCatalog"))
 local Tutorial =
 	require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"):WaitForChild("Tutorial"))
+local Rarities =
+	require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"):WaitForChild("Rarities"))
+local Squad = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Squad"))
 
 export type IdentityKind = "school" | "surname"
 
@@ -79,6 +82,8 @@ export type Data = {
 	clubName: string?, -- nom du club choisi à l'onboarding (ONBOARD-001, nil = pas encore)
 	crestId: string?, -- écusson du club (Config/Crests, nil = pas encore)
 	storyBeaten: { [string]: boolean }, -- équipes de l'histoire battues (id Config/Teams)
+	-- Routes de match 11v11 (Config/Routes) : par route, notes des matchs gagnés et coffres réclamés.
+	routes: { [string]: { won: { [string]: string }, claimed: { [string]: boolean } } },
 	schoolId: string?,
 	surnameId: string?,
 	spins: { school: number, surname: number },
@@ -127,6 +132,7 @@ local function defaultData(): Data
 		clubName = if RunService:IsStudio() and Features.DEV_SKIP_ONBOARDING then "Les Étoiles" else nil,
 		crestId = if RunService:IsStudio() and Features.DEV_SKIP_ONBOARDING then "eclair" else nil,
 		storyBeaten = {},
+		routes = {},
 		schoolId = nil,
 		surnameId = nil,
 		spins = { school = STARTING_SPINS, surname = STARTING_SPINS },
@@ -149,40 +155,68 @@ local function defaultData(): Data
 	}
 end
 
--- Profil de match de test (Studio uniquement, attribut Workspace.DevMatchProfile = true) :
--- 11 joueurs niveau 30, tuto passé, première histoire disponible. Jamais attaché au profil ProfileStore :
--- aucune sauvegarde, le vrai profil reste intact.
+-- Profil de test de Code (Studio uniquement, attribut Workspace.DevMatchProfile = true) : tuto passé, club « Les
+-- Étoiles », jamais attaché au profil ProfileStore (aucune sauvegarde, le vrai profil reste intact).
+-- Option Workspace.DevBestPlayers = true : TOUT le catalogue au niveau maximum de sa rareté, et les meilleurs
+-- joueurs (puissance, Squad.overallOf) alignés poste par poste dans les deux formats (créateur, 2026-12-06 :
+-- « ajoute l'option d'équiper les meilleurs joueurs (pui) pour ton équipe »). Sans l'option : 11 joueurs niveau 30.
 local function devMatchData(): Data
 	local data = defaultData()
+	local best = workspace:GetAttribute("DevBestPlayers") == true
 	local roster: { OwnedPlayer } = {}
-	local uids: { string } = {}
 	for index, def in ipairs(PlayerCatalog.LIST) do
-		if index > 11 then
+		if not best and index > 11 then
 			break
 		end
-		local owned: OwnedPlayer = {
+		local info = Rarities.INFO[def.rarity]
+		table.insert(roster, {
 			uid = ("dev_match_%d"):format(index),
 			playerId = def.id,
-			level = 30,
+			level = if best and info then info.maxLevel else 30,
 			xp = 0,
 			trained = {},
 			techniqueUses = {},
 			recruitedAt = os.time(),
-		}
-		table.insert(roster, owned)
-		table.insert(uids, owned.uid)
+		})
 	end
 	data.roster = roster
-	data.lineups.full = table.create(11, "")
-	data.lineups.quick = table.create(4, "")
-	for index = 1, math.min(11, #uids) do
-		data.lineups.full[index] = uids[index]
+	-- Composition : à chaque place, le plus puissant disponible de ce poste (sinon le plus puissant tout court).
+	local power: { [string]: number } = {}
+	for _, owned in roster do
+		power[owned.uid] = Squad.overallOf(owned :: any)
 	end
-	for index = 1, math.min(4, #uids) do
-		data.lineups.quick[index] = uids[index]
+	local ordered = table.clone(roster)
+	table.sort(ordered, function(a, b)
+		return power[a.uid] > power[b.uid]
+	end)
+	for _, format in { "quick", "full" } do
+		local formation = Formations.get(data.formations[format], format)
+		local size = MatchFormats.size(MatchFormats.BY_ID[format])
+		local slots = table.create(size, "")
+		local used: { [string]: boolean } = {}
+		local function pick(role: string?): string
+			for _, owned in ordered do
+				local def = PlayerCatalog.get(owned.playerId)
+				if not used[owned.uid] and def and (role == nil or def.role == role) then
+					used[owned.uid] = true
+					return owned.uid
+				end
+			end
+			return ""
+		end
+		for i = 1, size do
+			local slot = formation and formation.slots[i]
+			slots[i] = pick(slot and slot.role or nil)
+		end
+		for i = 1, size do
+			if slots[i] == "" then
+				slots[i] = pick(nil)
+			end
+		end
+		data.lineups[format] = slots
 	end
 	data.tutorialStep = #Tutorial.STEPS
-	data.firstName = "Test"
+	data.firstName = "Code"
 	data.clubName = "Les Étoiles"
 	data.crestId = "eclair"
 	data.introSeen = true

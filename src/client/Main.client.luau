@@ -55,6 +55,7 @@ local AdminPanel = require(UI:WaitForChild("AdminPanel"))
 local TrainingPanel = require(UI:WaitForChild("TrainingPanel"))
 local Onboarding = require(UI:WaitForChild("Onboarding"))
 local MatchMenu = require(UI:WaitForChild("MatchMenu"))
+local RoutesUI = require(UI:WaitForChild("RoutesUI"))
 local Music = require(script.Parent:WaitForChild("Music"))
 local MatchDecisionUI = require(UI:WaitForChild("MatchDecisionUI"))
 local LoadingScreen = require(UI:WaitForChild("LoadingScreen"))
@@ -68,6 +69,8 @@ local RecruitRobux = Remotes:WaitForChild("RecruitRobux") :: RemoteFunction
 local RecruitGranted = Remotes:WaitForChild("RecruitGranted") :: RemoteEvent
 local SetFirstName = Remotes:WaitForChild("SetFirstName") :: RemoteFunction
 local StartMatch = Remotes:WaitForChild("StartMatch") :: RemoteFunction
+local GetRoutes = Remotes:WaitForChild("GetRoutes") :: RemoteFunction
+local ClaimRouteChest = Remotes:WaitForChild("ClaimRouteChest") :: RemoteFunction
 local GoTo = Remotes:WaitForChild("GoTo") :: RemoteFunction
 local Navigate = Remotes:WaitForChild("Navigate") :: RemoteFunction
 local GetRoster = Remotes:WaitForChild("GetRoster") :: RemoteFunction
@@ -94,6 +97,7 @@ local ERRORS = {
 	pack_locked = "Palier de Notoriété insuffisant pour ce dossier.",
 	pack_closed = "Ce dossier n'est plus disponible.",
 	not_at_station = "Approche-toi de la station pour agir.",
+	route_locked = "Ce match de route n'est pas encore ouvert.",
 	product_unavailable = "Achat indisponible pour l'instant.",
 	paid_random_restricted = "Les tirages payants sont indisponibles dans ta région.",
 	roster_full = "Effectif complet.",
@@ -610,6 +614,12 @@ local matchScreen = MatchScreen.mount(playerGui)
 AdminPanel.mount(playerGui) -- ADMIN-001 : panneau F2, créé côté client (ouvert seulement si IsAdmin)
 local onboarding = Onboarding.mount(playerGui) -- ONBOARD-001 : création du club en 4 étapes
 local matchMenu = MatchMenu.mount(playerGui)
+-- Routes de match 11v11 : arbre des matchs ouvert en parlant au PNJ des routes (Collège et Lobby), états et coffres côté serveur.
+local routesUI = RoutesUI.mount(playerGui, function()
+	return GetRoutes:InvokeServer()
+end, function(routeId: string, chestId: string)
+	return ClaimRouteChest:InvokeServer(routeId, chestId)
+end)
 local recruitMenu = RecruitMenu.mount(playerGui)
 Music.start() -- AUDIO-001 : musique par lieu, coupée au chargement, baissée sous les cinématiques
 MatchDecisionUI.start(playerGui) -- UI-018/MATCH-005 : décision du coach (remplace l'IA automatique)
@@ -1190,8 +1200,9 @@ local followCharacter: () -> ()
 
 -- Lance un match (l'écran s'ouvre à l'événement « start » envoyé par le serveur).
 -- Les erreurs d'histoire sont expliquées précisément (niveau requis, composition à 11, verrou de l'arc).
-local function startMatch(mode: "official" | "training" | "story" | "field", teamId: string?)
+local function startMatch(mode: "official" | "training" | "story" | "field" | "route", teamId: string?)
 	closePanels()
+	routesUI.close()
 	if busy or matchScreen.isOpen() then
 		return
 	end
@@ -1568,6 +1579,15 @@ end)
 -- FIELD-001 : défi d'un capitaine sur un terrain (4v4 sur place).
 FieldNPCs.onChallenge(function(id)
 	startMatch("field", id)
+end)
+FieldNPCs.onRoutes(function()
+	if not busy and not matchScreen.isOpen() then
+		closePanels()
+		routesUI.open()
+	end
+end)
+routesUI.onPlay(function(routeId, nodeId)
+	startMatch("route", routeId .. ":" .. nodeId)
 end)
 FieldNPCs.start()
 CoachControls.start() -- Shift = sprint, Ctrl = caméra verrouillée sur le coach

@@ -22,6 +22,9 @@ local MatchAnims = {}
 MatchAnims.RIG = "R15"
 
 MatchAnims.BALL_DIAMETER = 1.111 -- studs (Match_Ball.fbx)
+-- Ballon de match usé v2 (Desktop, assets/blender/ball, 2026-12-05) : maillage Ø 1 stud + texture couleur.
+MatchAnims.BALL_MESH = "rbxassetid://98070711567689"
+MatchAnims.BALL_TEXTURE = "rbxassetid://104558534206647"
 
 MatchAnims.BY_ID = {
 	Celebrate = {

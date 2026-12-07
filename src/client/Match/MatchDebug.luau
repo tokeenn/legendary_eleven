@@ -22,7 +22,7 @@ local MatchDebug = {}
 local OVERLAP = 3 -- studs : deux corps plus proches = superposés (3,3-3,5 = épaule contre épaule, normal)
 local TELEPORT_SPEED = 45 -- studs/s : au-delà, déplacement visible comme un saut
 local CARRIER_GAP = 5 -- studs : ballon trop loin de son porteur
-local LOCK_MAX = 8 -- s : verrou d'interaction trop long (décision 4 s + plans de tir ≈ 6 s = normal)
+local LOCK_MAX = 12 -- s : verrou d'interaction trop long (décision 7 s + plans de tir ≈ 9 s = normal)
 local OFFSCREEN_MAX = 1 -- s : ballon hors champ trop longtemps
 
 local view: any = nil

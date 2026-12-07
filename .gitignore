@@ -10,6 +10,7 @@ sourcemap.json
 docs/
 CLAUDE.md
 AI_COORDINATION.md
+AI_COMMUNICATION.md
 
 # Builds et sorties temporaires
 build/

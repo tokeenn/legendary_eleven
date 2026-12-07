@@ -81,6 +81,21 @@ Theme.SECRET_BACKGROUND = Color3.fromHex("0B0B10")
 Theme.RARITY_STARS =
 	{ Common = 1, Rare = 2, Epic = 3, Legendary = 4, Mythic = 5, Secret = 6 } :: { [string]: number }
 
+-- Routes de match (PROMPT_UI_Quetes_Routes.md § 4) : halo des coffres par rareté, vert « gagné », gris verrouillé.
+Theme.ChestHalo = {
+	common = Color3.fromHex("C8AA82"),
+	rare = Color3.fromHex("4F8BFF"),
+	epic = Color3.fromHex("B07CFF"),
+	legendary = Color3.fromHex("FFC94A"),
+	mythic = Color3.fromHex("FF5A7A"),
+} :: { [string]: Color3 }
+Theme.RouteColor = {
+	won = Color3.fromHex("3FD6A8"),
+	locked = Color3.fromHex("5C6884"),
+	next = Color3.fromHex("3A5BD9"),
+	label = Color3.fromHex("C9CFDA"),
+}
+
 -- Accents de contexte (un seul par écran, en plus du cyan).
 Theme.Accent = {
 	tilleuls = Color3.fromHex("3FB8FF"),

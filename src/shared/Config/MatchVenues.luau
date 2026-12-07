@@ -18,9 +18,22 @@ export type Venue = {
 	-- Objets posés sur la pelouse (ateliers d'entraînement…), masqués localement pendant le match (chemins depuis
 	-- Workspace).
 	hide: { string }?,
+	-- Stades de match seuls (pas un lieu de la carte) : point d'arrivée du coach, téléporté pour le match.
+	spawn: Vector3?,
 }
 
 local MatchVenues = {}
+
+-- NationalStadium : décor qui gêne le jeu, retiré pendant le match (revue visuelle 2026-12-06, noms donnés par Design) :
+-- trophée holographique au rond central, tunnel des bancs qui mord presque sur la ligne de touche.
+local NATIONAL_HIDE =
+	{ "Maps/NationalStadium/Geometry/Tunnel_Benches", "Maps/NationalStadium/Geometry/Tunnel_Benches__Neon" }
+for _, piece in { "Cup", "Beam", "Emitter", "Star", "HandleL", "HandleR", "Ring0", "Ring1", "Ring2" } do
+	table.insert(NATIONAL_HIDE, "Maps/NationalStadium/Geometry/Holo_Trophy_" .. piece)
+end
+for index = 0, 10 do
+	table.insert(NATIONAL_HIDE, ("Maps/NationalStadium/Geometry/Holo_Trophy_Orb%02d"):format(index))
+end
 
 -- 4v4 : zone de jeu = moitié de la longueur, 62 % de la largeur ; mini-buts à 80 % de la taille.
 MatchVenues.QUICK_SCALE = { length = 0.5, width = 0.62, goal = 0.8 }
@@ -35,6 +48,7 @@ MatchVenues.LIST = {
 		halfLength = 187.7,
 		halfWidth = 121.6,
 		goals = { home = { "Geometry/Goal_W" }, away = { "Geometry/Goal_E" } },
+		hide = NATIONAL_HIDE,
 		lighting = "Stadium",
 	},
 	InvasionNova = {
@@ -75,6 +89,58 @@ MatchVenues.LIST = {
 		axis = Vector3.new(0, 0, 1),
 		halfLength = 195,
 		halfWidth = 127,
+	},
+	-- Port de Port-Gris (Design, assets/blender/stade_*/ ; asset importé à l'échelle 3,571, même pelouse que le Grand Stade).
+	PortGris = {
+		id = "PortGris",
+		location = "Match_PortGris", -- stade de match seul : jamais l'attribut « Location » d'un lieu de la carte
+		root = "Maps/PortGris",
+		center = Vector3.new(28000, 300.111, 0),
+		axis = Vector3.new(-1, 0, 0),
+		halfLength = 187.7,
+		halfWidth = 121.6,
+		goals = { home = { "Goal_W" }, away = { "Goal_E" } },
+		lighting = "Stadium",
+		spawn = Vector3.new(28000, 304, 185.9),
+	},
+	-- Ranch Tornado (Design, assets/blender/stade_*/ ; asset importé à l'échelle 3,571, même pelouse que le Grand Stade).
+	RanchTornado = {
+		id = "RanchTornado",
+		location = "Match_RanchTornado", -- stade de match seul : jamais l'attribut « Location » d'un lieu de la carte
+		root = "Maps/RanchTornado",
+		center = Vector3.new(36000, 300.111, 0),
+		axis = Vector3.new(-1, 0, 0),
+		halfLength = 187.7,
+		halfWidth = 121.6,
+		goals = { home = { "Goal_W" }, away = { "Goal_E" } },
+		lighting = "Stadium",
+		spawn = Vector3.new(36000, 304, 185.9),
+	},
+	-- Ville Néon (Design, assets/blender/stade_*/ ; asset importé à l'échelle 3,571, même pelouse que le Grand Stade).
+	VilleNeon = {
+		id = "VilleNeon",
+		location = "Match_VilleNeon", -- stade de match seul : jamais l'attribut « Location » d'un lieu de la carte
+		root = "Maps/VilleNeon",
+		center = Vector3.new(44000, 300.111, 0),
+		axis = Vector3.new(-1, 0, 0),
+		halfLength = 187.7,
+		halfWidth = 121.6,
+		goals = { home = { "Goal_W" }, away = { "Goal_E" } },
+		lighting = "Stadium",
+		spawn = Vector3.new(44000, 304, 185.9),
+	},
+	-- Brumenoire (Design, assets/blender/stade_*/ ; asset importé à l'échelle 3,571, même pelouse que le Grand Stade).
+	Brumenoire = {
+		id = "Brumenoire",
+		location = "Match_Brumenoire", -- stade de match seul : jamais l'attribut « Location » d'un lieu de la carte
+		root = "Maps/Brumenoire",
+		center = Vector3.new(52000, 300.111, 0),
+		axis = Vector3.new(-1, 0, 0),
+		halfLength = 187.7,
+		halfWidth = 121.6,
+		goals = { home = { "Goal_W" }, away = { "Goal_E" } },
+		lighting = "Stadium",
+		spawn = Vector3.new(52000, 304, 185.9),
 	},
 } :: { [string]: Venue }
 

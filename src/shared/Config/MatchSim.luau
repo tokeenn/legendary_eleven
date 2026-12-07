@@ -5,7 +5,7 @@
 local MatchSim = {}
 
 -- Ralenti de décision : durée réelle pour choisir, vitesse de lecture pendant le ralenti (rapport de recherche).
-MatchSim.DECISION_SECONDS = 4
+MatchSim.DECISION_SECONDS = 7 -- créateur, 2026-12-05 : « le compteur des choix est trop rapide »
 MatchSim.SLOW_MOTION = 0.12
 
 -- Passage en force automatique : au-delà de ce rapport de puissance, pas de choix, le plus fort passe à travers.
@@ -16,6 +16,13 @@ MatchSim.DEFENDER_CHOOSES = true
 
 -- Hasard : ne départage que des joueurs proches (±10 %).
 MatchSim.VARIANCE = 0.1
+
+-- Séquences (Interaction.resolveExact) : pas de hasard, sauf la SURPRISE (créateur, 2026-12-05 : « une faible chance
+-- qu'un adversaire gagne en prenant la bonne décision, avec un peu de chance, même s'il est moins puissant ») : le
+-- moins fort n'a une chance que s'il a choisi l'option qui CONTRE celle d'en face et s'il a au moins UPSET_MIN_RATIO
+-- de la puissance adverse ; chance = UPSET_CHANCE × (rapport ramené entre 0 et 1 sur [UPSET_MIN_RATIO, 1]).
+MatchSim.UPSET_CHANCE = 0.15
+MatchSim.UPSET_MIN_RATIO = 0.7
 
 -- Options d'interaction et stats décisives (stat principale, stat secondaire × 0,5).
 export type OptionId =

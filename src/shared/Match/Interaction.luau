@@ -101,14 +101,16 @@ function Interaction.resolve(
 	return { attackerWins = a > d, attackValue = a, defenseValue = d, overwhelmed = false }
 end
 
--- Résolution SANS hasard (séquences chorégraphiées, créateur 2026-12-05 : « la victoire dépend seulement et entièrement
--- des joueurs, leurs stats, niveau et techniques ainsi que les affinités, pas de place au gamble ») : puissance de
--- chaque option (stats, niveau, style, bonus, endurance) + bonus de contre. Égalité exacte : la défense l'emporte.
+-- Résolution des séquences (créateur 2026-12-05 : « la victoire dépend des joueurs, leurs stats, niveau et techniques
+-- ainsi que les affinités ») : puissance de chaque option (stats, niveau, style, bonus, endurance) + bonus de contre ;
+-- le plus fort gagne (égalité exacte : la défense). Seule exception, la SURPRISE (MatchSim.UPSET_*) : le moins fort qui
+-- a choisi l'option qui contre celle d'en face, sans être trop loin, a une faible chance de l'emporter (`rng`).
 function Interaction.resolveExact(
 	attacker: Actor,
 	attackOption: MatchSim.OptionId,
 	defender: Actor,
-	defenseOption: MatchSim.OptionId
+	defenseOption: MatchSim.OptionId,
+	rng: Random?
 ): Result
 	local a = Interaction.basePower(attacker, attackOption, defender.style)
 	local d = Interaction.basePower(defender, defenseOption, attacker.style)
@@ -117,7 +119,21 @@ function Interaction.resolveExact(
 	elseif MatchSim.COUNTERS[defenseOption] == attackOption then
 		d *= 1 + MatchSim.COUNTER_BONUS
 	end
-	return { attackerWins = a > d, attackValue = a, defenseValue = d, overwhelmed = false }
+	local attackerWins = a > d
+	if rng then
+		local underdogCounters = if attackerWins
+			then MatchSim.COUNTERS[defenseOption] == attackOption
+			else MatchSim.COUNTERS[attackOption] == defenseOption
+		local ratio = math.min(a, d) / math.max(a, d, 0.001)
+		local span = 1 - MatchSim.UPSET_MIN_RATIO
+		if underdogCounters and ratio >= MatchSim.UPSET_MIN_RATIO then
+			local chance = MatchSim.UPSET_CHANCE * (ratio - MatchSim.UPSET_MIN_RATIO) / math.max(span, 0.001)
+			if rng:NextNumber() < chance then
+				attackerWins = not attackerWins
+			end
+		end
+	end
+	return { attackerWins = attackerWins, attackValue = a, defenseValue = d, overwhelmed = false }
 end
 
 -- ─── IA de passes ───────────────────────────────────────────────────────────

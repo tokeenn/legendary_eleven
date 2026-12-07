@@ -10,31 +10,42 @@ local FieldOpponents =
 	require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"):WaitForChild("FieldOpponents"))
 local MatchAnims =
 	require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"):WaitForChild("MatchAnims"))
+local Routes = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"):WaitForChild("Routes"))
+local UIImages =
+	require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"):WaitForChild("UIImages"))
 
 local MatchAnimator = require(script.Parent:WaitForChild("Match"):WaitForChild("MatchAnimator"))
 local MatchRig = require(script.Parent:WaitForChild("Match"):WaitForChild("MatchRig"))
-local Theme = require(script.Parent:WaitForChild("UI"):WaitForChild("Theme"))
 
 local player = Players.LocalPlayer
 
 local FieldNPCs = {}
 
 local challengeCallback: ((id: string) -> ())? = nil
+local routesCallback: (() -> ())? = nil
 local folder: Folder? = nil
 local built: { [string]: Model } = {}
 
-local function label(parent: Instance, text: string, y: number, h: number, face: Font, tint: Color3)
-	local l = Instance.new("TextLabel")
-	l.BackgroundTransparency = 1
-	l.Position = UDim2.fromOffset(0, y)
-	l.Size = UDim2.new(1, 0, 0, h)
-	l.FontFace = face
-	l.TextScaled = true
-	l.TextColor3 = tint
-	l.TextStrokeColor3 = Theme.Color.night
-	l.TextStrokeTransparency = 0.1
-	l.Text = text
-	l.Parent = parent
+-- Au-dessus des PNJ : un logo de Design, jamais de texte (créateur, 2026-12-07 : « ne mets pas d'écritures
+-- pareilles pour les PNJ »). Clés Config/UIImages : npc_logo_4v4 (capitaines 4v4), npc_logo_routes (PNJ des routes).
+-- Tant que le logo n'est pas livré, rien n'est affiché (l'invite de proximité reste).
+local function logo(anchor: BasePart, key: string)
+	local image = UIImages.get(key)
+	if not image then
+		return
+	end
+	local billboard = Instance.new("BillboardGui")
+	billboard.Name = "NpcLogo"
+	billboard.Size = UDim2.fromOffset(72, 72)
+	billboard.StudsOffsetWorldSpace = Vector3.new(0, 2.8, 0)
+	billboard.MaxDistance = 90
+	billboard.Parent = anchor
+	local icon = Instance.new("ImageLabel")
+	icon.BackgroundTransparency = 1
+	icon.Size = UDim2.fromScale(1, 1)
+	icon.ScaleType = Enum.ScaleType.Fit
+	icon.Image = image
+	icon.Parent = billboard
 end
 
 local function build(o: FieldOpponents.Opponent, parent: Folder)
@@ -52,14 +63,7 @@ local function build(o: FieldOpponents.Opponent, parent: Folder)
 
 	local head = model:FindFirstChild("Head")
 	local anchor: BasePart = if head and head:IsA("BasePart") then head else root
-	local billboard = Instance.new("BillboardGui")
-	billboard.Name = "FieldName"
-	billboard.Size = UDim2.fromOffset(230, 52)
-	billboard.StudsOffsetWorldSpace = Vector3.new(0, 2.4, 0)
-	billboard.MaxDistance = 80
-	billboard.Parent = anchor
-	label(billboard, string.upper(o.team), 0, 26, Theme.Font.world, Theme.Color.cyan)
-	label(billboard, ("%s · NIV. %d"):format(o.captain, o.level), 26, 22, Theme.Font.ui, Theme.Color.white)
+	logo(anchor, "npc_logo_4v4")
 
 	local prompt = Instance.new("ProximityPrompt")
 	prompt.ActionText = "DÉFIER"
@@ -92,6 +96,60 @@ local function build(o: FieldOpponents.Opponent, parent: Folder)
 	built[o.id] = model
 end
 
+-- PNJ des routes (Config/Routes.KEEPERS) : un PNJ ordinaire à qui on parle ; invite « PARLER », qui ouvre
+-- l'arbre des routes de match 11v11 (UI/RoutesUI).
+-- Modèle vierge (créateur, 2026-12-07 : « pas de modèle particulier pour l'instant, prends un modèle vierge »).
+local KEEPER_SHIRT = Color3.fromHex("A3A2A5")
+local KEEPER_SHORTS = Color3.fromHex("A3A2A5")
+
+local function buildKeeper(k: Routes.Keeper, parent: Folder)
+	local model =
+		MatchRig.build({ shirt = KEEPER_SHIRT, shorts = KEEPER_SHORTS }, "RouteKeeper_" .. k.id, "R15")
+	local root = model.PrimaryPart
+	if not root then
+		model:Destroy()
+		return
+	end
+	model.Parent = parent
+	local humanoid = model:FindFirstChildOfClass("Humanoid")
+	local height = if humanoid then humanoid.HipHeight + root.Size.Y / 2 else 3
+	local position = k.position + Vector3.new(0, height, 0)
+	root.CFrame = CFrame.lookAt(position, position + k.facing)
+
+	local head = model:FindFirstChild("Head")
+	local anchor: BasePart = if head and head:IsA("BasePart") then head else root
+	logo(anchor, "npc_logo_routes")
+
+	local prompt = Instance.new("ProximityPrompt")
+	prompt.ActionText = "PARLER"
+	prompt.ObjectText = "Routes de match"
+	prompt.KeyboardKeyCode = Enum.KeyCode.E
+	prompt.HoldDuration = 0
+	prompt.MaxActivationDistance = Routes.KEEPER_RANGE
+	prompt.RequiresLineOfSight = false
+	local promptPart = Instance.new("Part")
+	promptPart.Name = "PromptAnchor"
+	promptPart.Anchored = true
+	promptPart.CanCollide = false
+	promptPart.CanTouch = false
+	promptPart.Transparency = 1
+	promptPart.Size = Vector3.new(2, 2, 2)
+	promptPart.CFrame = CFrame.new(k.position + Vector3.new(0, 3, 0))
+	promptPart.Parent = model
+	prompt.Parent = promptPart
+	prompt.Triggered:Connect(function()
+		if routesCallback then
+			routesCallback()
+		end
+	end)
+
+	if humanoid and humanoid.RigType == Enum.HumanoidRigType.R15 then
+		local anim = MatchAnimator.new(model, MatchAnims, "MatchAnims")
+		anim.play("Idle")
+	end
+	built[k.id] = model
+end
+
 -- Construit les capitaines du lieu courant ; les autres sont retirés (pas de rigs animés loin du joueur).
 local function refresh()
 	local location = player:GetAttribute("Location")
@@ -113,6 +171,17 @@ local function refresh()
 			built[o.id] = nil
 		end
 	end
+	for _, k in Routes.KEEPERS do
+		local model = built[k.id]
+		if k.location == location then
+			if not model or not model.Parent then
+				buildKeeper(k, parent)
+			end
+		elseif model then
+			model:Destroy()
+			built[k.id] = nil
+		end
+	end
 end
 
 -- Pendant un match 3D, les capitaines sont masqués (ils seraient au bord de la zone de jeu).
@@ -120,6 +189,10 @@ local function setVisible(visible: boolean)
 	if folder then
 		folder.Parent = if visible then workspace else nil
 	end
+end
+
+function FieldNPCs.onRoutes(callback: () -> ())
+	routesCallback = callback
 end
 
 function FieldNPCs.onChallenge(callback: (id: string) -> ())

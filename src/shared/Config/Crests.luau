@@ -11,18 +11,18 @@ export type Crest = {
 local Crests = {}
 
 Crests.LIST = {
-	{ id = "eclair", displayName = "Éclair", image = "rbxassetid://70728849929835" },
-	{ id = "flamme", displayName = "Flamme", image = "rbxassetid://124978250431319" },
-	{ id = "aigle", displayName = "Aigle", image = "rbxassetid://131840619838221" },
-	{ id = "loup", displayName = "Loup", image = "rbxassetid://92974254420710" },
-	{ id = "etoile", displayName = "Étoile", image = "rbxassetid://72861288731668" },
-	{ id = "couronne", displayName = "Couronne", image = "rbxassetid://128006138525604" },
-	{ id = "vague", displayName = "Vague", image = "rbxassetid://73390906974733" },
-	{ id = "montagne", displayName = "Montagne", image = "rbxassetid://116311673571045" },
-	{ id = "lion", displayName = "Lion", image = "rbxassetid://137225730432981" },
-	{ id = "epee", displayName = "Épée", image = "rbxassetid://136226483392980" },
-	{ id = "ballon_aille", displayName = "Ballon ailé", image = "rbxassetid://72309975062185" },
-	{ id = "soleil", displayName = "Soleil", image = "rbxassetid://110559869095301" },
+	{ id = "eclair", displayName = "Éclair", image = "rbxassetid://101288676858120" },
+	{ id = "flamme", displayName = "Flamme", image = "rbxassetid://111313569743144" },
+	{ id = "aigle", displayName = "Aigle", image = "rbxassetid://109362624912461" },
+	{ id = "loup", displayName = "Loup", image = "rbxassetid://137710586091717" },
+	{ id = "etoile", displayName = "Étoile", image = "rbxassetid://114561991105660" },
+	{ id = "couronne", displayName = "Couronne", image = "rbxassetid://120223921790741" },
+	{ id = "vague", displayName = "Vague", image = "rbxassetid://133552157699432" },
+	{ id = "montagne", displayName = "Montagne", image = "rbxassetid://100264490529373" },
+	{ id = "lion", displayName = "Lion", image = "rbxassetid://108415686075955" },
+	{ id = "epee", displayName = "Épée", image = "rbxassetid://96140716922922" },
+	{ id = "ballon_aille", displayName = "Ballon ailé", image = "rbxassetid://81568240139620" },
+	{ id = "soleil", displayName = "Soleil", image = "rbxassetid://85124751635704" },
 } :: { Crest }
 
 Crests.BY_ID = {} :: { [string]: Crest }

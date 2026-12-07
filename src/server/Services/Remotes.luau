@@ -58,6 +58,9 @@ local Remotes = {
 	TrainingDone = remoteEvent("TrainingDone"), -- TRAIN-001 : séance finie (serveur → client) { uid, drillId, xp, level }
 	AdvanceTutorial = remoteFunction("AdvanceTutorial"),
 	StartMatch = remoteFunction("StartMatch"),
+	-- Routes de match 11v11 (RouteService) : états des nœuds, coffres de parcours.
+	GetRoutes = remoteFunction("GetRoutes"),
+	ClaimRouteChest = remoteFunction("ClaimRouteChest"),
 	AdminAction = remoteFunction("AdminAction"), -- ADMIN-001 : action admin, revalidée serveur
 	AdminAnnounce = remoteEvent("AdminAnnounce"), -- ADMIN-001 : annonce filtrée serveur → tous les clients
 	MatchEvent = remoteEvent("MatchEvent"),

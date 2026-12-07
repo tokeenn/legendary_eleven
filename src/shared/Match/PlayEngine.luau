@@ -22,6 +22,8 @@ export type State = {
 	lastPlay: string?,
 	tree: string?, -- arbre en cours (ouvert par le coup d'envoi)
 	used: { [string]: boolean }, -- séquences de l'arbre déjà jouées (pas de boucle sur la même suite)
+	trees: { [string]: boolean }?, -- arbres de coup d'envoi déjà joués dans le match (variété)
+	devDuels: boolean?, -- test Studio : duels toujours gagnés, tirs toujours ratés (chaque séquence jusqu'à son tir)
 }
 export type Outcome = {
 	won: boolean,
@@ -38,7 +40,7 @@ local function other(side: Side): Side
 end
 
 function PlayEngine.new(home: Possession.Team, away: Possession.Team, rng: Random): State
-	return { home = home, away = away, score = { home = 0, away = 0 }, rng = rng, used = {} }
+	return { home = home, away = away, score = { home = 0, away = 0 }, rng = rng, used = {}, trees = {} }
 end
 
 -- Postes tactiques de l'équipe d'après SA formation (PlayShape) : un 4-4-2 n'a pas d'ailier, un 3-5-2 a des pistons.
@@ -115,13 +117,21 @@ function PlayEngine.choose(state: State, situation: string, side: Side?): MatchP
 		end
 		return list
 	end
+	local trees = state.trees or {}
+	state.trees = trees
 	local list = if kickoff
-		then pool(function()
-			return true
+		then pool(function(play)
+			return play.tree == nil or not trees[play.tree]
 		end)
 		else pool(function(play)
 			return state.tree ~= nil and play.tree == state.tree and not state.used[play.id]
 		end)
+	if kickoff and #list == 0 then
+		table.clear(trees) -- les cinq arbres ont été joués : nouveau tour
+		list = pool(function()
+			return true
+		end)
+	end
 	if #list == 0 then
 		list = pool(function(play)
 			return play.tree == nil
@@ -153,6 +163,9 @@ function PlayEngine.choose(state: State, situation: string, side: Side?): MatchP
 	state.lastPlay = chosen.id
 	if kickoff then
 		state.tree = chosen.tree
+		if chosen.tree then
+			trees[chosen.tree] = true
+		end
 		table.clear(state.used)
 	end
 	state.used[chosen.id] = true
@@ -192,6 +205,71 @@ local function find(team: Possession.Team, id: string?): Possession.Player?
 	return nil
 end
 
+-- Position écrite d'un poste à l'heure `t` (interpolée entre ses points).
+local function pointAt(points: { MatchPlays.Point }, t: number): (number, number)
+	local previous = points[1]
+	for _, point in points do
+		if point[1] >= t then
+			local span = point[1] - previous[1]
+			local k = if span > 0 then (t - previous[1]) / span else 1
+			return previous[2] + (point[2] - previous[2]) * k, previous[3] + (point[3] - previous[3]) * k
+		end
+		previous = point
+	end
+	return previous[2], previous[3]
+end
+
+-- Relais d'un duel (passe) : celui écrit dans l'étape, sinon le partenaire de la séquence le plus proche du porteur
+-- à ce moment (hors gardien), de préférence devant lui.
+function PlayEngine.relayOf(play: MatchPlays.Play, index: number): string?
+	local step = play.steps[index]
+	if step.relay and play.att[step.relay] then
+		return step.relay
+	end
+	local carrierPoints = play.att[step.attacker]
+	if not carrierPoints then
+		return nil
+	end
+	local cx, cy = pointAt(carrierPoints, step.t)
+	local best, bestDistance = nil, math.huge
+	for role, points in play.att do
+		if role ~= step.attacker and role ~= "GK" then
+			local x, y = pointAt(points, step.t)
+			-- Un relais devant ou à hauteur vaut mieux qu'un retrait (on cherche à continuer l'action).
+			local d = (x - cx) ^ 2 + (y - cy) ^ 2 + (if y < cy then 2 * (cy - y) ^ 2 else 0)
+			if d < bestDistance then
+				best, bestDistance = role, d
+			end
+		end
+	end
+	return best
+end
+
+-- Faut-il échanger les rôles après une passe vers `relayRole` au duel `index` ? Non si le script donnait de toute
+-- façon le ballon au relais juste après (prochaine passe du porteur vers lui, ou prochaine action / interaction
+-- du relais) : la passe anticipe la séquence, qui continue telle quelle. Oui sinon : le relais reprend le rôle du
+-- porteur (sa course, ses interactions).
+function PlayEngine.swapsAfterPass(play: MatchPlays.Play, index: number, relayRole: string): boolean
+	local step = play.steps[index]
+	local nextT, nextRole, nextTo = math.huge, nil :: string?, nil :: string?
+	for _, action in play.actions do
+		if action[1] > step.t and action[1] < nextT then
+			nextT, nextRole, nextTo = action[1], action[3], action[4]
+		end
+	end
+	local following = play.steps[index + 1]
+	if following and following.t <= nextT then
+		nextRole, nextTo = following.attacker, nil
+	end
+	if nextRole == relayRole then
+		return false
+	end
+	if nextRole == step.attacker and nextTo == relayRole then
+		return false
+	end
+	return true
+end
+
 -- Une interaction de la séquence (étape `index`). Résolution SANS hasard (Interaction.resolveExact) : seuls les
 -- joueurs et le choix du coach comptent. Émet les mêmes événements que le moteur de possession (vue 3D, HUD).
 function PlayEngine.step(
@@ -225,7 +303,7 @@ function PlayEngine.step(
 			attackOptions = MatchSim.SHOT_ATTACK,
 			defenseOptions = MatchSim.SHOT_DEFENSE,
 		})
-		local result = Interaction.resolveExact(attacker, a, defender, d)
+		local result = Interaction.resolveExact(attacker, a, defender, d, state.rng)
 		emit({
 			type = "shot",
 			side = side,
@@ -233,16 +311,18 @@ function PlayEngine.step(
 			keeper = defender.id,
 			attack = a,
 			defense = d,
-			goal = result.attackerWins,
+			goal = result.attackerWins and not state.devDuels,
 		})
-		if result.attackerWins then
+		if result.attackerWins and not state.devDuels then
 			state.score[side] += 1
 			emit({ type = "goal", side = side, score = table.clone(state.score) })
 			return { won = true, goal = true, shot = true, side = defending, situation = "kickoff" }
 		end
 		return lost(true)
 	end
-	local crushing = Interaction.overwhelm(attacker, MatchSim.DUEL_MOVES, defender, MatchSim.DUEL_DEFENSE)
+	local crushing = if state.devDuels
+		then "attack"
+		else Interaction.overwhelm(attacker, MatchSim.DUEL_MOVES, defender, MatchSim.DUEL_DEFENSE)
 	if crushing == "attack" then
 		emit({ type = "breakthrough", side = side, attacker = attacker.id, defender = defender.id })
 		return { won = true, goal = false, shot = false, side = side, situation = play.situation }
@@ -264,22 +344,22 @@ function PlayEngine.step(
 		attackOptions = MatchSim.DUEL_ATTACK,
 		defenseOptions = MatchSim.DUEL_DEFENSE,
 	})
-	local result = Interaction.resolveExact(attacker, a, defender, d)
+	local result = Interaction.resolveExact(attacker, a, defender, d, state.rng)
 	if a == "pass" then
-		-- Passe pour sortir du duel : vers le partenaire le plus avancé de la séquence ; la séquence continue.
-		local receiver: Possession.Player? = nil
-		for role, id in cast.att do
-			if role ~= step.attacker and role ~= "GK" then
-				local p = find(state[side], id)
-				if p and (not receiver or p.homeY > receiver.homeY) then
-					receiver = p
-				end
-			end
-		end
-		if receiver and result.attackerWins then
+		-- Passe pour sortir du duel (créateur, 2026-12-05) : vers le relais ; réussie, le relais PREND LE RÔLE du
+		-- porteur pour la suite de la séquence (il suit sa course et joue ses interactions, avec SES stats) et le
+		-- porteur prend celui du relais. La séquence continue comme écrite, avec un autre héros.
+		local relayRole = PlayEngine.relayOf(play, index)
+		local receiver = if relayRole then find(state[side], cast.att[relayRole]) else nil
+		if receiver and relayRole and result.attackerWins then
 			emit({ type = "pass", side = side, from = attacker.id, to = receiver.id })
+			if PlayEngine.swapsAfterPass(play, index, relayRole) then
+				cast.att[step.attacker], cast.att[relayRole] = cast.att[relayRole], cast.att[step.attacker]
+				emit({ type = "play_swap", id = play.id, a = step.attacker, b = relayRole })
+			end
 		else
 			emit({ type = "interception", side = defending, by = defender.id, from = attacker.id })
+			result.attackerWins = false
 		end
 	else
 		emit({

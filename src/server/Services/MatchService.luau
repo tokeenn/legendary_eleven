@@ -6,6 +6,7 @@
 local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = Shared:WaitForChild("Config")
@@ -25,8 +26,10 @@ local Tutorial = require(Config:WaitForChild("Tutorial"))
 local MatchSim = require(Config:WaitForChild("MatchSim"))
 local Possession = require(Shared:WaitForChild("Match"):WaitForChild("Possession"))
 local PlayEngine = require(Shared:WaitForChild("Match"):WaitForChild("PlayEngine"))
+local MatchPlays = require(Shared:WaitForChild("Config"):WaitForChild("MatchPlays"))
 local StadiumMap = require(Shared:WaitForChild("Stadium"):WaitForChild("StadiumMap"))
 local MatchVenues = require(Config:WaitForChild("MatchVenues"))
+local Routes = require(Config:WaitForChild("Routes"))
 local FieldOpponents = require(Config:WaitForChild("FieldOpponents"))
 local Squad = require(Shared:WaitForChild("Squad"))
 local Coach = require(Shared:WaitForChild("Coach"))
@@ -37,6 +40,7 @@ local Remotes = require(script.Parent.Remotes)
 local CoachService = require(script.Parent.CoachService)
 local Analytics = require(script.Parent.Analytics)
 local StationCheck = require(script.Parent.StationCheck)
+local RouteService = require(script.Parent.RouteService)
 
 type Kind = Techniques.Kind
 type Side = "home" | "away"
@@ -78,6 +82,9 @@ type Session = {
 	mode: QuickMatch.Mode,
 	actions: number, -- actions de jeu (match rapide 8, histoire 12)
 	storyTeam: string?, -- équipe de l'histoire affrontée (mode « story »)
+	-- Match de route 11v11 (Config/Routes) : route et nœud joués ; storyTeam = équipe du nœud (maillot, écusson).
+	routeId: string?,
+	routeNode: string?,
 	-- MATCH-003 v2 : décision au ralenti en cours et réponse du coach.
 	v2Prompt: number?,
 	v2Attack: string?,
@@ -323,14 +330,28 @@ local function finish(session: Session)
 		then "win"
 		elseif session.score.home == session.score.away then "draw"
 		else "loss"
-	local reward = QuickMatch.REWARDS[outcome]
+	local reward: { prestige: number, notoriety: number, xp: number } = QuickMatch.REWARDS[outcome] :: any
 	local coach = Coach.compute(data.schoolId, data.surnameId)
 	local training = session.mode == "training"
 	local prestigeFactor = if training then QuickMatch.TRAINING.prestigeFactor else 1
 	local notorietyFactor = if training then QuickMatch.TRAINING.notorietyFactor else 1
 	-- Histoire : récompenses majorées ; première victoire contre l'équipe = bonus et équipe marquée battue.
 	local storyCleared = false
-	if session.storyTeam then
+	local routeCleared = false
+	local routeGrade: string? = nil
+	if session.routeId and session.routeNode then
+		local route = Routes.get(session.routeId)
+		local item = if route then Routes.find(route, session.routeNode) else nil
+		local level = if item then item.level or 1 else 1
+		-- Victoire : récompense de la route (niveau du nœud) ; nul ou défaite : celle du match rapide.
+		if outcome == "win" then
+			local diff = session.score.home - session.score.away
+			routeCleared = RouteService.recordWin(player, session.routeId, session.routeNode, diff)
+			routeGrade = Routes.grade(diff)
+			local prestige, notoriety = Routes.winReward(level, routeCleared)
+			reward = { prestige = prestige, notoriety = notoriety, xp = reward.xp }
+		end
+	elseif session.storyTeam then
 		local factor = StoryMatch.REWARD_MULTIPLIER
 		if outcome == "win" and not data.storyBeaten[session.storyTeam] then
 			storyCleared = true
@@ -368,7 +389,11 @@ local function finish(session: Session)
 	end
 
 	local sku = (
-		if training then "TrainingMatch_" elseif session.storyTeam then "StoryMatch_" else "QuickMatch_"
+		if training
+			then "TrainingMatch_"
+			elseif session.routeId then "RouteMatch_"
+			elseif session.storyTeam then "StoryMatch_"
+			else "QuickMatch_"
 	) .. outcome
 	Analytics.currencyEarned(player, "Prestige", prestige, data.prestige, sku)
 	Analytics.currencyEarned(player, "Notoriety", notoriety, data.notoriety, sku)
@@ -386,6 +411,10 @@ local function finish(session: Session)
 		},
 		storyTeam = session.storyTeam,
 		storyCleared = storyCleared, -- première victoire contre cette équipe de l'histoire
+		routeId = session.routeId,
+		routeNode = session.routeNode,
+		routeCleared = routeCleared, -- première victoire sur ce nœud de route
+		routeGrade = routeGrade,
 	})
 	CoachService.push(player)
 end
@@ -530,6 +559,21 @@ local function playMatch(session: Session): { home: number, away: number }
 		possessionTeam(session.away, "away"),
 		Random.new()
 	)
+	-- Test Studio (Code) : Workspace.DevForceDuels = duels gagnés / tirs ratés ; Workspace.DevPlayQueue = ids de
+	-- séquences séparés par des virgules, joués dans l'ordre à la place du tirage (une séquence retirée à chaque fois).
+	local studio = RunService:IsStudio()
+	engine.devDuels = studio and workspace:GetAttribute("DevForceDuels") == true or nil
+	local queued = if studio then workspace:GetAttribute("DevPlayQueue") else nil
+	local halfLimit = if type(queued) == "string" and queued ~= "" then 40 else HALF_INTERACTIONS
+	local function devNextPlay(): MatchPlays.Play?
+		local queue = if studio then workspace:GetAttribute("DevPlayQueue") else nil
+		if type(queue) ~= "string" or queue == "" then
+			return nil
+		end
+		local first, rest = string.match(queue, "^%s*([^,]+)%s*,?(.*)$")
+		workspace:SetAttribute("DevPlayQueue", rest or "")
+		return if first then MatchPlays.BY_ID[first] else nil
+	end
 	local function decide(decision: Possession.Decision): (MatchSim.OptionId, MatchSim.OptionId)
 		return decideV2(session, decision)
 	end
@@ -539,8 +583,9 @@ local function playMatch(session: Session): { home: number, away: number }
 	local side: Possession.Side, situation = "home", "kickoff"
 	for half = 1, 2 do
 		local interactions = 0
-		while not session.aborted and interactions < HALF_INTERACTIONS do
-			local play = PlayEngine.choose(engine, situation, side)
+		while not session.aborted and interactions < halfLimit do
+			local play = devNextPlay()
+				or PlayEngine.choose(engine, situation, side)
 				or PlayEngine.choose(engine, "kickoff", side)
 			if not play then
 				return engine.score
@@ -553,7 +598,7 @@ local function playMatch(session: Session): { home: number, away: number }
 				-- Au moins la durée écrite, puis on attend que la vue 3D soit arrivée à l'interaction (ses joueurs à
 				-- leur place) : sinon le client, figé pendant chaque duel, prenait du retard et le tir partait du rond
 				-- central. Plafond si le client ne répond pas.
-				task.wait(math.max(0, step.t - elapsed))
+				task.wait(math.max(0, (step.t - elapsed) / MatchPlays.TEMPO))
 				local deadline = os.clock() + PLAY_SYNC_TIMEOUT
 				while not session.aborted and (session.playReached or 0) < index and os.clock() < deadline do
 					task.wait(0.05)
@@ -567,15 +612,18 @@ local function playMatch(session: Session): { home: number, away: number }
 				if not outcome.shot then
 					send(session, { type = "tick" }) -- horloge du match (minute affichée)
 				end
+				if outcome.won and not outcome.goal then
+					-- Gagnée : la séquence reprend tout de suite (la vue 3D joue la résolution pendant que le terrain
+					-- continue au ralenti) ; l'étape suivante attend de toute façon que la vue soit arrivée.
+					send(session, { type = "play_resume", id = play.id, step = index })
+					continue
+				end
 				task.wait(if outcome.shot then RESOLVE_PACE.shot else RESOLVE_PACE.duel)
 				if outcome.goal then
 					task.wait(SEQUENCE_PACE.goal)
 				end
-				if not outcome.won or outcome.goal then
-					side, situation = outcome.side, outcome.situation
-					break
-				end
-				send(session, { type = "play_resume", id = play.id, step = index })
+				side, situation = outcome.side, outcome.situation
+				break
 			end
 		end
 		if half == 1 and not session.aborted then
@@ -732,7 +780,7 @@ function MatchService.start()
 	Remotes.StartMatch.OnServerInvoke = function(player: Player, requestedMode: unknown, teamId: unknown)
 		local mode: QuickMatch.Mode = if requestedMode == "training"
 			then "training"
-			elseif requestedMode == "story" then "story"
+			elseif requestedMode == "story" or requestedMode == "route" then "story"
 			else "official"
 		if sessions[player] then
 			return { ok = false, error = "in_match" }
@@ -745,12 +793,38 @@ function MatchService.start()
 		local adminBypass = player:GetAttribute("AdminBypass") == true
 		local forcedTeamId = player:GetAttribute("AdminForceTeam")
 		-- Match d'histoire : équipe de l'arc qui existe et dont c'est le tour (les précédentes battues).
-		local storyTeam = if adminBypass and type(forcedTeamId) == "string"
-			then Teams.get(forcedTeamId)
+		-- Match de route : « <route>:<nœud> », nœud ouvert (ou déjà gagné) et coach près d'un PNJ des routes.
+		local routeId, routeNode, routeItem = nil, nil, nil
+		if requestedMode == "route" then
+			local parsed = if type(teamId) == "string" then string.split(teamId, ":") else {}
+			routeId, routeNode = parsed[1], parsed[2]
+			routeItem = if routeId and routeNode
+				then RouteService.playable(player, routeId, routeNode)
+				else nil
+			if not routeItem then
+				return { ok = false, error = "route_locked" }
+			end
+			local character = player.Character
+			local root = character and character:FindFirstChild("HumanoidRootPart")
+			if
+				not adminBypass
+				and not (
+					root
+					and root:IsA("BasePart")
+					and Routes.nearKeeper(player:GetAttribute("Location"), root.Position)
+				)
+			then
+				return { ok = false, error = "not_at_station" }
+			end
+		end
+		local storyTeam = if routeItem
+			then Teams.get(routeItem.team or "")
+			elseif adminBypass and type(forcedTeamId) == "string" then Teams.get(forcedTeamId)
 			elseif mode == "story" and type(teamId) == "string" then Teams.get(teamId)
 			else nil
 		if
 			not adminBypass
+			and not routeItem
 			and mode == "story"
 			and (not storyTeam or not StoryMatch.canPlay(storyTeam, data.storyBeaten))
 		then
@@ -758,6 +832,7 @@ function MatchService.start()
 		end
 		-- FIELD-001 : défi d'un capitaine sur un terrain (4v4 sur place). Le serveur revalide le lieu et la distance.
 		local fieldOpponent = if requestedMode == "field" then FieldOpponents.get(teamId) else nil
+		-- (Match de route : lieu déjà revalidé plus haut, près du PNJ des routes.)
 		if requestedMode == "field" then
 			local character = player.Character
 			local root = character and character:FindFirstChild("HumanoidRootPart")
@@ -769,7 +844,7 @@ function MatchService.start()
 			then
 				return { ok = false, error = "not_at_station" }
 			end
-		else
+		elseif not routeItem then
 			-- Le serveur revalide toujours la présence à la station (Match amical ou Entraînement).
 			local station = if mode == "training" then "training" else "match"
 			if not adminBypass and not StationCheck.at(player, station, STATION_MARGIN) then
@@ -786,7 +861,7 @@ function MatchService.start()
 		local tutorial = mode == "official" and fieldOpponent == nil and isTutorialMatch(data)
 		local level = averageLevel(home)
 		-- Histoire : niveau d'équipe (moyenne des 11 titulaires) au moins égal au minimum de l'équipe adverse.
-		if not adminBypass and storyTeam and not StoryMatch.levelOk(storyTeam, level) then
+		if not adminBypass and storyTeam and not routeItem and not StoryMatch.levelOk(storyTeam, level) then
 			return { ok = false, error = "team_level_low", required = storyTeam.levelMin, current = level }
 		end
 		local away = if fieldOpponent
@@ -797,6 +872,14 @@ function MatchService.start()
 				matchFormat,
 				nil,
 				rarityForLevel(fieldOpponent.level)
+			)
+			elseif routeItem and storyTeam then awayTeam(
+				routeItem.name or storyTeam.displayName,
+				math.max(routeItem.level or 1, 1),
+				Routes.strength(routeItem),
+				matchFormat,
+				storyTeam.styles,
+				rarityForLevel(routeItem.level or 1)
 			)
 			elseif storyTeam then awayTeam(
 				storyTeam.displayName,
@@ -842,6 +925,8 @@ function MatchService.start()
 			aborted = false,
 			actions = if storyTeam then StoryMatch.ACTIONS else QuickMatch.ACTIONS,
 			storyTeam = if storyTeam then storyTeam.id else nil,
+			routeId = if routeItem then routeId else nil,
+			routeNode = if routeItem then routeNode else nil,
 			v2Prompt = nil,
 			v2Attack = nil,
 			v2Defense = nil,
@@ -860,13 +945,30 @@ function MatchService.start()
 		-- le match se joue au Stade National : le serveur y déplace le personnage et mémorise le lieu et le CFrame de
 		-- départ ; MatchReturn les restaure au clic « RETOUR » de l'écran de fin.
 		local currentLocation = player:GetAttribute("Location")
-		local venue = MatchVenues.forLocation(currentLocation)
-		session.venue = if venue then venue.id else "NationalStadium"
+		-- Terrain imposé : route → terrain de la route ; histoire → stade de l'équipe (Config/Teams.venue).
+		local route = if routeItem and routeId then Routes.get(routeId) else nil
+		local forcedId = if route
+			then route.venue
+			elseif storyTeam and mode == "story" then storyTeam.venue
+			else nil
+		local forced = if forcedId then MatchVenues.LIST[forcedId] else nil
+		local here = MatchVenues.forLocation(currentLocation)
+		local venue = if forced and forced ~= here then nil else here
+		local target = forced or here or MatchVenues.LIST.NationalStadium
+		session.venue = target.id
 		local destination: CFrame? = nil
 		if not venue then
-			destination = StadiumMap.spawnCFrame()
+			-- Route du Collège lancée depuis le Lobby : le coach part au bord de la pelouse des Tilleuls.
+			local college = target.location == "College"
+			destination = if target.spawn
+				then CFrame.lookAt(target.spawn, target.center)
+				elseif college then CFrame.lookAt(
+					target.center + Vector3.new(0, 5, target.halfWidth + 30),
+					target.center + Vector3.new(0, 5, 0)
+				)
+				else StadiumMap.spawnCFrame()
 			if destination then
-				local matchLocation = "Stadium"
+				local matchLocation = if college then "College" else "Stadium"
 				local character = player.Character
 				returns[player] = {
 					location = if type(currentLocation) == "string" then currentLocation else nil,

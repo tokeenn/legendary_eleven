@@ -32,6 +32,9 @@ export type Step = {
 	defender: string,
 	lose: string,
 	keep: boolean?,
+	-- Relais si le coach choisit la PASSE dans ce duel (sinon : le partenaire de la séquence le plus proche). Passe
+	-- réussie : le relais prend le rôle du porteur pour la suite (c'est lui qui frappe), le porteur prend le sien.
+	relay: string?,
 }
 export type Play = {
 	id: string,
@@ -50,6 +53,10 @@ export type Play = {
 local PlayShape = require(script.Parent.Parent.Match.PlayShape)
 
 local MatchPlays = {}
+
+-- Tempo de lecture des séquences (créateur, 2026-12-05 : « le jeu hors interactions est trop rapide ») : 1 seconde
+-- écrite dure 1 / TEMPO secondes réelles ; allures et attentes du serveur suivent.
+MatchPlays.TEMPO = 0.7
 
 -- Postes écrits et place type (repère de SA propre équipe) : voir Match/PlayShape (qui joue quel poste selon la
 -- formation : « LW » = ailier d'un 4-3-3, milieu gauche d'un 4-4-2, piston d'un 5-4-1…).
@@ -265,7 +272,7 @@ local BASE: { Play } = {
 		att = {
 			LB = { { 0, 1, 60 }, { 4, 10, 64 } },
 			LW = { { 0, 12, 64 }, { 1, 12, 66 }, { 4, 12, 76 }, { 6, 14, 90 } },
-			CM = { { 0, 45, 62 }, { 7.2, 42, 82 } },
+			CM = { { 0, 45, 62 }, { 7.2, 44, 85 } },
 			ST = { { 0, 52, 78 }, { 7.2, 56, 92 } },
 		},
 		def = {
@@ -396,15 +403,22 @@ local BASE: { Play } = {
 		ball = "ST",
 		att = {
 			ST = { { 0, 50, 50 }, { 0.4, 50, 52 }, { 4.6, 52, 70 }, { 6, 50, 76 } },
-			CM = { { 0, 50, 42 }, { 0.4, 50, 42 }, { 1.6, 48, 40 }, { 5.2, 50, 64 }, { 7, 50, 74 } },
+			CM = {
+				{ 0, 50, 42 },
+				{ 0.4, 50, 42 },
+				{ 1.6, 48, 40 },
+				{ 5.2, 50, 64 },
+				{ 7, 50, 76 },
+				{ 8.4, 48, 85 },
+			},
 			LCB = { { 0, 36, 20 }, { 1.6, 36, 24 }, { 3.2, 38, 26 } },
 			LW = { { 0, 12, 52 }, { 7, 20, 80 } },
 			RW = { { 0, 88, 52 }, { 7, 80, 80 } },
 		},
 		def = {
 			CB = { { 0, 50, 80 }, { 4.6, 52, 72 }, { 6, 52, 76 } },
-			DM = { { 0, 50, 64 }, { 5.2, 54, 66 }, { 7, 54, 72 } },
-			GK = { { 0, 50, 96 }, { 7, 50, 95 } },
+			DM = { { 0, 50, 64 }, { 5.2, 54, 66 }, { 7, 54, 74 }, { 8.4, 54, 82 } },
+			GK = { { 0, 50, 96 }, { 8.4, 49, 95 } },
 		},
 		actions = {
 			{ 0.4, "pass", "ST", "CM" },
@@ -414,7 +428,7 @@ local BASE: { Play } = {
 		},
 		steps = {
 			{ t = 4.6, kind = "duel", attacker = "ST", defender = "CB", lose = "recovery_C" },
-			{ t = 7.1, kind = "shot", attacker = "CM", defender = "GK", lose = "save" },
+			{ t = 8.5, kind = "shot", attacker = "CM", defender = "GK", lose = "save" },
 		},
 	},
 	{
@@ -506,7 +520,7 @@ local BASE: { Play } = {
 		ball = "LM",
 		att = {
 			LM = { { 0, 15, 45 }, { 3, 14, 60 }, { 5.5, 16, 78 } },
-			CM = { { 0, 40, 45 }, { 5.8, 44, 78 } },
+			CM = { { 0, 40, 45 }, { 5.8, 44, 80 }, { 6.8, 45, 85 } },
 			ST = { { 0, 50, 60 }, { 5.8, 54, 88 } },
 		},
 		def = {
@@ -645,6 +659,7 @@ local function mirrorPlay(play: Play): Play
 			defender = swapSide(s.defender),
 			lose = swapSide(s.lose),
 			keep = s.keep,
+			relay = if s.relay then swapSide(s.relay) else nil,
 		}
 	end
 	return {
