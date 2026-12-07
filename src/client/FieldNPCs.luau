@@ -4,6 +4,7 @@
 -- invite « DÉFIER ». Le serveur revalide le lieu et la distance au lancement (StartMatch « field »).
 
 local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local FieldOpponents =
@@ -16,6 +17,7 @@ local UIImages =
 
 local MatchAnimator = require(script.Parent:WaitForChild("Match"):WaitForChild("MatchAnimator"))
 local MatchRig = require(script.Parent:WaitForChild("Match"):WaitForChild("MatchRig"))
+local Theme = require(script.Parent:WaitForChild("UI"):WaitForChild("Theme"))
 
 local player = Players.LocalPlayer
 
@@ -27,9 +29,13 @@ local folder: Folder? = nil
 local built: { [string]: Model } = {}
 
 -- Au-dessus des PNJ : un logo de Design, jamais de texte (créateur, 2026-12-07 : « ne mets pas d'écritures
--- pareilles pour les PNJ »). Clés Config/UIImages : npc_logo_4v4 (capitaines 4v4), npc_logo_routes (PNJ des routes).
+-- pareilles pour les PNJ »). Clés Config/UIImages : npc_logo_4v4 (capitaines 4v4), npc_logo_routes (les 2 PNJ des routes).
 -- Tant que le logo n'est pas livré, rien n'est affiché (l'invite de proximité reste).
-local function logo(anchor: BasePart, key: string)
+type Floating = { billboard: BillboardGui, icon: ImageLabel, scale: UIScale, anchor: BasePart, phase: number }
+local floating: { Floating } = {}
+local FLOAT = { height = 3, bob = 0.25, sway = 4, breathe = 0.04, period = 2.4, range = 90 }
+
+local function logo(anchor: BasePart, key: string, level: number?)
 	local image = UIImages.get(key)
 	if not image then
 		return
@@ -37,15 +43,67 @@ local function logo(anchor: BasePart, key: string)
 	local billboard = Instance.new("BillboardGui")
 	billboard.Name = "NpcLogo"
 	billboard.Size = UDim2.fromOffset(72, 72)
-	billboard.StudsOffsetWorldSpace = Vector3.new(0, 2.8, 0)
-	billboard.MaxDistance = 90
+	billboard.StudsOffsetWorldSpace = Vector3.new(0, FLOAT.height, 0)
+	billboard.MaxDistance = FLOAT.range
 	billboard.Parent = anchor
 	local icon = Instance.new("ImageLabel")
 	icon.BackgroundTransparency = 1
+	icon.AnchorPoint = Vector2.new(0.5, 0.5)
+	icon.Position = UDim2.fromScale(0.5, 0.5)
 	icon.Size = UDim2.fromScale(1, 1)
 	icon.ScaleType = Enum.ScaleType.Fit
 	icon.Image = image
 	icon.Parent = billboard
+	if level then
+		local number = Instance.new("TextLabel")
+		number.Name = "Level"
+		number.BackgroundTransparency = 1
+		number.AnchorPoint = Vector2.new(0.5, 0.5)
+		number.Position = UDim2.fromScale(0.5, 0.52)
+		number.Size = UDim2.fromScale(0.62, 0.5)
+		number.FontFace = Theme.Font.display
+		number.TextScaled = true
+		number.Text = tostring(level)
+		number.TextColor3 = Color3.new(1, 1, 1)
+		number.TextStrokeColor3 = Color3.fromHex("0B1430")
+		number.TextStrokeTransparency = 0
+		number.ZIndex = 2
+		number.Parent = icon
+	end
+	local scale = Instance.new("UIScale")
+	scale.Parent = icon
+	-- Phase dérivée du nom du PNJ, dans [0 ; 1[ : les logos ne flottent pas ensemble.
+	local name = anchor.Parent and anchor.Parent.Name or key
+	local hash = 0
+	for i = 1, #name do
+		hash = (hash * 31 + string.byte(name, i)) % 1000
+	end
+	table.insert(
+		floating,
+		{ billboard = billboard, icon = icon, scale = scale, anchor = anchor, phase = hash / 1000 }
+	)
+end
+
+-- Flottaison des logos (créateur, via Design [CR-DESIGN-NPC-FLOAT]) : boucle de 2,4 s calculée chaque image,
+-- une seule boucle pour tous ; seuls les logos à moins de 90 studs sont mis à jour ; figés si animations réduites.
+local function animateLogos()
+	local camera = workspace.CurrentCamera
+	local t = os.clock()
+	for index = #floating, 1, -1 do
+		local f = floating[index]
+		if not f.billboard.Parent then
+			table.remove(floating, index)
+		elseif Theme.reducedMotion then
+			f.billboard.StudsOffsetWorldSpace = Vector3.new(0, FLOAT.height, 0)
+			f.icon.Rotation = 0
+			f.scale.Scale = 1
+		elseif camera and (camera.CFrame.Position - f.anchor.Position).Magnitude < FLOAT.range then
+			local a = 2 * math.pi * (t / FLOAT.period + f.phase)
+			f.billboard.StudsOffsetWorldSpace = Vector3.new(0, FLOAT.height + FLOAT.bob * math.sin(a), 0)
+			f.icon.Rotation = FLOAT.sway * math.sin(a + math.pi / 2)
+			f.scale.Scale = 1 + FLOAT.breathe * (0.5 + 0.5 * math.sin(a))
+		end
+	end
 end
 
 local function build(o: FieldOpponents.Opponent, parent: Folder)
@@ -67,7 +125,7 @@ local function build(o: FieldOpponents.Opponent, parent: Folder)
 
 	local prompt = Instance.new("ProximityPrompt")
 	prompt.ActionText = "DÉFIER"
-	prompt.ObjectText = ("%s · 4 contre 4"):format(o.team)
+	prompt.ObjectText = "4 contre 4"
 	prompt.KeyboardKeyCode = Enum.KeyCode.E
 	prompt.HoldDuration = 0
 	prompt.MaxActivationDistance = FieldOpponents.RANGE
@@ -201,6 +259,7 @@ end
 
 function FieldNPCs.start()
 	refresh()
+	RunService.RenderStepped:Connect(animateLogos)
 	player:GetAttributeChangedSignal("Location"):Connect(function()
 		task.delay(0.5, refresh) -- laisse le streaming charger le sol du lieu
 	end)

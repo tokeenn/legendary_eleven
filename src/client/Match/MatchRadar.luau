@@ -416,10 +416,12 @@ function MatchRadar.start(view: any)
 	local player = Players.LocalPlayer
 	local wasActive = false
 	local totalSteps, ticks = 1, 0
+	local firstTo = false -- 4v4 « premier à 3 buts » : pas de minute dans le journal
 	view.onEvent(function(event: { [string]: any })
 		if event.type == "start" then
 			clearFeed()
 			totalSteps, ticks = math.max(1, tonumber(event.actions) or 1), 0
+			firstTo = tonumber(event.goalTarget) ~= nil
 			match.home = short(type(event.home) == "table" and event.home.name)
 			match.away = short(type(event.away) == "table" and event.away.name)
 			match.score = { home = 0, away = 0 }
@@ -434,7 +436,9 @@ function MatchRadar.start(view: any)
 		end
 		local text, kind = describe(view, event)
 		if text and kind then
-			local minute = ("%d'"):format(math.clamp(math.floor(ticks / totalSteps * 90), 0, 90))
+			local minute = if firstTo
+				then ""
+				else ("%d'"):format(math.clamp(math.floor(ticks / totalSteps * 90), 0, 90))
 			push(kind, text, accentFor(event), minute)
 		end
 	end)

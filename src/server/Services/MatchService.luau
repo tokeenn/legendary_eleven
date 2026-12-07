@@ -18,6 +18,7 @@ local Techniques = require(Config:WaitForChild("Techniques"))
 local Styles = require(Config:WaitForChild("Styles"))
 local Schools = require(Config:WaitForChild("Schools"))
 local QuickMatch = require(Config:WaitForChild("QuickMatch"))
+local MatchFormats = require(Config:WaitForChild("MatchFormats"))
 local Formations = require(Config:WaitForChild("Formations"))
 local StoryMatch = require(Config:WaitForChild("StoryMatch"))
 local Teams = require(Config:WaitForChild("Teams"))
@@ -41,6 +42,7 @@ local CoachService = require(script.Parent.CoachService)
 local Analytics = require(script.Parent.Analytics)
 local StationCheck = require(script.Parent.StationCheck)
 local RouteService = require(script.Parent.RouteService)
+local LiveService = require(script.Parent.LiveService)
 
 type Kind = Techniques.Kind
 type Side = "home" | "away"
@@ -397,6 +399,13 @@ local function finish(session: Session)
 	) .. outcome
 	Analytics.currencyEarned(player, "Prestige", prestige, data.prestige, sku)
 	Analytics.currencyEarned(player, "Notoriety", notoriety, data.notoriety, sku)
+	-- Quêtes du jour (Config/Live) : « joue N matchs » / « gagne N matchs » (hors entraînement).
+	if not training then
+		LiveService.addProgress(player, "play", 1)
+		if outcome == "win" then
+			LiveService.addProgress(player, "win", 1)
+		end
+	end
 
 	send(session, {
 		type = "end",
@@ -637,6 +646,13 @@ local function playMatch(session: Session): { home: number, away: number }
 	return engine.score
 end
 
+-- 4v4 : « premier à N buts » (Config/MatchFormats.goalTarget), sans chrono ni mi-temps (créateur, 2026-12-03).
+local QUICK_STEP_CAP = 600 -- garde-fou : au-delà, le match s'arrête sur le score courant
+local function goalTargetOf(session: Session): number?
+	local format = MatchFormats.get(session.format)
+	return if format then format.goalTarget else nil
+end
+
 local function runV2(session: Session)
 	local halfSteps = session.actions * 5 -- pas plus courts (CARRIER_STEP 8) : plus de pas pour garder des occasions
 	local plays = usePlays(session)
@@ -645,6 +661,7 @@ local function runV2(session: Session)
 		home = publicTeam(session.home),
 		away = publicTeam(session.away),
 		actions = if plays then HALF_INTERACTIONS * 2 else halfSteps * 2,
+		goalTarget = if plays then nil else goalTargetOf(session), -- 4v4 : premier à 3 buts, sans chrono
 		plays = plays, -- vue 3D pilotée par les séquences (« play ») au lieu de l'IA libre
 		tutorial = session.tutorial,
 		story = session.storyTeam,
@@ -701,8 +718,14 @@ local function runV2(session: Session)
 		end
 		send(session, event)
 	end
-	for half = 1, 2 do
-		for _ = 1, halfSteps do
+	local goalTarget = goalTargetOf(session)
+	local halves = if goalTarget then 1 else 2
+	local stepsPerHalf = if goalTarget then QUICK_STEP_CAP else halfSteps
+	for half = 1, halves do
+		for _ = 1, stepsPerHalf do
+			if goalTarget and math.max(state.score.home, state.score.away) >= goalTarget then
+				break
+			end
 			if session.aborted then
 				break
 			end
@@ -718,7 +741,7 @@ local function runV2(session: Session)
 				task.wait(SEQUENCE_PACE.goal)
 			end
 		end
-		if half == 1 and not session.aborted then
+		if half == 1 and halves == 2 and not session.aborted then
 			local data = PlayerData.get(session.player)
 			session.halftimeOpen = true
 			session.halftimeDone = false

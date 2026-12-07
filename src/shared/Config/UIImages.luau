@@ -477,9 +477,19 @@ UIImages.IMAGES = {
 	btn_grey = "rbxassetid://127714929011480",
 	btn_navy = "rbxassetid://110381190749774",
 	obj_check = "rbxassetid://129573243493924",
+	-- Dialogue des PNJ et tableau des quêtes (Design, quetes_hud/ ; découpes à 2x, 9-slice dans slices.json).
+	dlg_box = "rbxassetid://119105440642817", -- 1240×230, 9-slice [60, 70, 60, 40]
+	dlg_choice = "rbxassetid://123657439393662", -- 420×64, [30, 0, 30, 0]
+	dlg_choice_sel = "rbxassetid://90883137859795",
+	qb_card = "rbxassetid://93130266902533", -- 600×118, [40, 30, 30, 30]
+	qb_card_sel = "rbxassetid://140393013797428",
+	qb_card_done = "rbxassetid://80531719299272",
+	bar_track = "rbxassetid://133411170960223", -- 320×14, [7, 0, 7, 0]
+	bar_fill = "rbxassetid://117653786811544",
+	obj_box = "rbxassetid://105661165983807", -- 30×30
 	-- Logos au-dessus des PNJ (Design, icons3d ; aucun texte au-dessus des PNJ).
-	npc_logo_4v4 = "rbxassetid://136136453086800",
-	npc_logo_routes = "rbxassetid://114145560147029",
+	npc_logo_4v4 = "rbxassetid://136136453086800", -- capitaines 4v4 : écusson rouge + VS
+	npc_logo_routes = "rbxassetid://114145560147029", -- les 2 PNJ des routes : badge bleu, ballon frappé
 } :: { [string]: string }
 
 -- Identifiant d'une image, ou nil si elle n'est pas encore téléversée.

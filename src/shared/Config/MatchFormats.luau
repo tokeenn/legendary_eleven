@@ -9,6 +9,8 @@ export type Format = {
 	displayName: string,
 	starters: number,
 	bench: number,
+	-- Match « au premier à N buts », sans chrono ni mi-temps (4v4, règle du créateur 2026-12-03) ; nil = 2 mi-temps.
+	goalTarget: number?,
 }
 
 local MatchFormats = {}
@@ -16,7 +18,7 @@ local MatchFormats = {}
 MatchFormats.ORDER = { "quick", "full" } :: { FormatId }
 
 MatchFormats.BY_ID = {
-	quick = { id = "quick", displayName = "Match rapide", starters = 4, bench = 0 },
+	quick = { id = "quick", displayName = "Match rapide", starters = 4, bench = 0, goalTarget = 3 },
 	full = { id = "full", displayName = "Match à 11", starters = 11, bench = 5 },
 } :: { [FormatId]: Format }
 

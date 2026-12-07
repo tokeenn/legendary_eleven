@@ -380,6 +380,7 @@ function MatchDecisionUI.start(playerGui: PlayerGui)
 	-- ─── État du match (score, minute) ─────────────────────────────────────────────────────
 	local totalSteps = 1
 	local ticks = 0
+	local goalTarget: number? = nil -- 4v4 : « premier à N buts », pas de chrono
 	local score = { home = 0, away = 0 }
 
 	local function setVisibleForMatch()
@@ -397,6 +398,10 @@ function MatchDecisionUI.start(playerGui: PlayerGui)
 		scoreText.Text = ("%d - %d"):format(score.home, score.away)
 	end
 	local function updateMinute()
+		if goalTarget then
+			minuteText.Text = ("1ER À %d"):format(goalTarget)
+			return
+		end
 		minuteText.Text = ("%d'"):format(math.clamp(math.floor(ticks / math.max(1, totalSteps) * 90), 0, 90))
 	end
 
@@ -513,6 +518,7 @@ function MatchDecisionUI.start(playerGui: PlayerGui)
 		local event = incoming :: any
 		if event.type == "start" then
 			totalSteps = math.max(1, tonumber(event.actions) or 1)
+			goalTarget = tonumber(event.goalTarget)
 			ticks = 0
 			score = { home = 0, away = 0 }
 			homeCode.Text = shortName(event.home and event.home.name)

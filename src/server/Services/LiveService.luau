@@ -71,7 +71,7 @@ local function ensureQuests(data: PlayerData.Data)
 end
 
 -- Appelé par les services qui font avancer une quête (ex. RecruitService pour « recrute 1 joueur »).
--- Les quêtes « win » / « play » seront branchées par le nouveau moteur de match (Claude Opus).
+-- « win » / « play » : MatchService.finish (hors entraînement).
 function LiveService.addProgress(player: Player, kind: string, amount: number)
 	local data = PlayerData.get(player)
 	if not data or amount <= 0 then
