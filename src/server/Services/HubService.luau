@@ -16,6 +16,8 @@ local LobbyLights = require(Shared:WaitForChild("Config"):WaitForChild("LobbyLig
 local AcademyMap = require(Shared:WaitForChild("Academy"):WaitForChild("AcademyMap"))
 local StadiumMap = require(Shared:WaitForChild("Stadium"):WaitForChild("StadiumMap"))
 
+local MatchService = require(script.Parent.MatchService)
+local NavAccess = require(script.Parent.NavAccess)
 local OfficeService = require(script.Parent.OfficeService)
 local Remotes = require(script.Parent.Remotes)
 
@@ -249,11 +251,68 @@ end
 -- Copie du bus du hub garée à l'arrivée d'une autre carte : même porte, même zone, même menu.
 -- Le repère de montée est une pièce séparée (le Hub du Tilleuls la range à côté du modèle, pas dedans) :
 -- on en crée un à `travel` et on pose le bus derrière, roues sur le sol de la carte.
-local function groundAt(position: Vector3): number?
+local function groundAt(position: Vector3, rise: number): number?
 	local params = RaycastParams.new()
-	local origin = position + Vector3.new(0, 40, 0)
+	local origin = position + Vector3.new(0, rise, 0)
 	local result = workspace:Raycast(origin, Vector3.new(0, -200, 0), params)
 	return result and result.Position.Y or nil
+end
+
+-- Pose le bus à plat sur le sol, centré sur `center` en X/Z. Le modèle source de la place est désormais debout
+-- (redressé à la source, pivot au centre de Bus_Body) : on ne redresse donc que par garde-fou, si le « haut »
+-- (Bus_Body.CFrame.UpVector) s'écarte de plus de 1° de +Y. Les roues touchent ensuite le sol
+-- (raycast vers le bas, repli `fallbackY`).
+local function parkBus(bus: Model, center: Vector3, fallbackY: number, rise: number)
+	local body = bus:FindFirstChild("Bus_Body")
+	if body and body:IsA("BasePart") then
+		local bodyUp = body.CFrame.UpVector
+		local tilt = math.acos(math.clamp(bodyUp:Dot(Vector3.yAxis), -1, 1))
+		if tilt > math.rad(1) then
+			local axis = bodyUp:Cross(Vector3.yAxis)
+			if axis.Magnitude < 1e-3 then
+				axis = body.CFrame.LookVector -- à l'envers : demi-tour autour de l'axe longitudinal
+			end
+			local pivot = body.Position
+			local upright = CFrame.fromAxisAngle(axis.Unit, tilt)
+			bus:PivotTo(CFrame.new(pivot) * upright * CFrame.new(-pivot) * bus:GetPivot())
+		end
+	end
+	-- Bas réel du bus en repère monde (le GetBoundingBox du modèle est dans le repère de son pivot, tourné).
+	local lowest = math.huge
+	for _, part in bus:GetDescendants() do
+		if part:IsA("BasePart") then
+			local half = part.Size / 2
+			for _, sx in { -1, 1 } do
+				for _, sy in { -1, 1 } do
+					for _, sz in { -1, 1 } do
+						local corner =
+							part.CFrame:PointToWorldSpace(Vector3.new(sx * half.X, sy * half.Y, sz * half.Z))
+						lowest = math.min(lowest, corner.Y)
+					end
+				end
+			end
+		end
+	end
+	local box = bus:GetBoundingBox()
+	local groundY = groundAt(center, rise) or fallbackY
+	bus:PivotTo(
+		bus:GetPivot() + Vector3.new(center.X - box.Position.X, groundY - lowest, center.Z - box.Position.Z)
+	)
+end
+
+-- Bus du lobby : mêmes défauts à l'import (couché, 589 studs au-dessus de son repère). Redressé et posé au sol,
+-- porte (côté +Z) tournée vers le repère de montée `Bus_TravelPoint` et vers l'apparition (au sud, +Z).
+local LOBBY_BUS_BACK = 8 -- studs entre le repère de montée et le centre du bus (porte à ~3,5 studs du repère)
+
+local function placeHubBus()
+	local bus = hubBusModel()
+	local point = Hub.part(Hub.BUS_POINT)
+	if not bus or not point then
+		warn("[Hub] TeamBus ou Bus_TravelPoint introuvable : bus du lobby non posé.")
+		return
+	end
+	local center = point.Position - Vector3.new(0, 0, LOBBY_BUS_BACK)
+	parkBus(bus, center, point.Position.Y, 4) -- départ du rayon sous les toits du lobby
 end
 
 local function placeReturnBus(mapName: string, travel: CFrame?)
@@ -279,19 +338,11 @@ local function placeReturnBus(mapName: string, travel: CFrame?)
 		warn("[Hub] Bus_Body introuvable : pas de bus de retour.")
 		return
 	end
-	local bodyPart = body :: BasePart
 
 	local clone = source:Clone()
 	clone.Name = "TeamBus"
 	-- Le bus est garé 18 studs derrière le repère de montée (le joueur apparaît dos au bus).
-	local behind = travel.Position - travel.LookVector * 18
-	local groundY = groundAt(behind) or (travel.Position.Y - 4)
-	local delta = Vector3.new(
-		behind.X - bodyPart.Position.X,
-		(groundY + bodyPart.Size.Y / 2) - bodyPart.Position.Y,
-		behind.Z - bodyPart.Position.Z
-	)
-	clone:PivotTo(clone:GetPivot() + delta)
+	parkBus(clone, travel.Position - travel.LookVector * 18, travel.Position.Y - 4, 40)
 
 	-- Repère de montée (zone automatique du menu des destinations).
 	local point = Instance.new("Part")
@@ -386,6 +437,7 @@ function HubService.start()
 	dressPlaza()
 	buildHub()
 	buildLights()
+	placeHubBus()
 	placeReturnBus(AcademyMap.MAP_NAME, AcademyMap.busTravelCFrame())
 	placeReturnBus(StadiumMap.MAP_NAME, StadiumMap.busTravelCFrame())
 
@@ -404,6 +456,13 @@ function HubService.start()
 			return { ok = false, error = "cooldown" }
 		end
 		lastMove[player] = now
+		if MatchService.inMatch(player) then
+			return { ok = false, error = "in_match" }
+		end
+		local access = NavAccess.checkLocation(player, location)
+		if not access.ok then
+			return access
+		end
 		if location == "College" then
 			-- Terrain d'entraînement du Collège des Tilleuls (bus + bouton du bureau), face à la pelouse.
 			local tilleuls = workspace:FindFirstChild("Tilleuls")

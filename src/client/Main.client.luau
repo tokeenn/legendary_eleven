@@ -30,7 +30,9 @@ local AcademyIntro = require(script.Parent:WaitForChild("Intro"):WaitForChild("A
 local ZoneLighting = require(script.Parent:WaitForChild("ZoneLighting"))
 local HubHologram = require(script.Parent:WaitForChild("HubHologram"))
 local LobbyHolo = require(script.Parent:WaitForChild("LobbyHolo"))
+local LobbyLanterns = require(script.Parent:WaitForChild("LobbyLanterns"))
 local StadiumFX = require(script.Parent:WaitForChild("StadiumFX"))
+local VenueFX = require(script.Parent:WaitForChild("VenueFX"))
 local BusTravel = require(script.Parent:WaitForChild("BusTravel"))
 local StationZones = require(script.Parent:WaitForChild("StationZones"))
 local TrainingZones = require(script.Parent:WaitForChild("Training"):WaitForChild("TrainingZones"))
@@ -56,6 +58,13 @@ local TrainingPanel = require(UI:WaitForChild("TrainingPanel"))
 local Onboarding = require(UI:WaitForChild("Onboarding"))
 local MatchMenu = require(UI:WaitForChild("MatchMenu"))
 local RoutesUI = require(UI:WaitForChild("RoutesUI"))
+local NpcDialogue = require(UI:WaitForChild("NpcDialogue"))
+local QuestsUI = require(UI:WaitForChild("QuestsUI"))
+local QuestTracker = require(UI:WaitForChild("QuestTracker"))
+local ShopUI = require(UI:WaitForChild("ShopUI"))
+local DailyUI = require(UI:WaitForChild("DailyUI"))
+local CodesUI = require(UI:WaitForChild("CodesUI"))
+local NpcTalk = require(script.Parent:WaitForChild("NpcTalk"))
 local Music = require(script.Parent:WaitForChild("Music"))
 local MatchDecisionUI = require(UI:WaitForChild("MatchDecisionUI"))
 local LoadingScreen = require(UI:WaitForChild("LoadingScreen"))
@@ -70,6 +79,11 @@ local RecruitGranted = Remotes:WaitForChild("RecruitGranted") :: RemoteEvent
 local SetFirstName = Remotes:WaitForChild("SetFirstName") :: RemoteFunction
 local StartMatch = Remotes:WaitForChild("StartMatch") :: RemoteFunction
 local GetRoutes = Remotes:WaitForChild("GetRoutes") :: RemoteFunction
+local GetQuests = Remotes:WaitForChild("GetQuests") :: RemoteFunction
+local ClaimQuest = Remotes:WaitForChild("ClaimQuest") :: RemoteFunction
+local TrackQuest = Remotes:WaitForChild("TrackQuest") :: RemoteFunction
+local TalkToNpc = Remotes:WaitForChild("TalkToNpc") :: RemoteFunction
+local QuestUpdate = Remotes:WaitForChild("QuestUpdate") :: RemoteEvent
 local ClaimRouteChest = Remotes:WaitForChild("ClaimRouteChest") :: RemoteFunction
 local GoTo = Remotes:WaitForChild("GoTo") :: RemoteFunction
 local Navigate = Remotes:WaitForChild("Navigate") :: RemoteFunction
@@ -110,6 +124,8 @@ local ERRORS = {
 	lineup_incomplete = "Composition incomplète : recrute des joueurs !",
 	in_match = "Un match est déjà en cours.",
 	story_locked = "Histoire : bats d'abord les équipes précédentes.",
+	route_required = "Finale régionale : termine d'abord la 1re branche de la Route des Tilleuls.",
+	nav_locked = "Ce lieu n'est pas encore débloqué.",
 	team_level_low = "Ton équipe n'a pas encore le niveau requis.",
 	no_field = "Le terrain n'est pas disponible pour l'instant.",
 	no_stadium = "Le Stade National n'est pas disponible pour l'instant.",
@@ -131,7 +147,9 @@ local loading = LoadingScreen.mount(playerGui)
 OfficeView.start()
 HubHologram.start()
 LobbyHolo.start()
+LobbyLanterns.start()
 StadiumFX.start()
+VenueFX.start() -- effets d'ambiance des stades de match (pluie, brume, éolienne, phare…)
 MatchView.start() -- match en 3D (MATCH-001), seule vue de match
 -- Studio uniquement : console de debug du match (F8) et labo de match scripté (MatchLabControl).
 do
@@ -615,11 +633,81 @@ AdminPanel.mount(playerGui) -- ADMIN-001 : panneau F2, créé côté client (ouv
 local onboarding = Onboarding.mount(playerGui) -- ONBOARD-001 : création du club en 4 étapes
 local matchMenu = MatchMenu.mount(playerGui)
 -- Routes de match 11v11 : arbre des matchs ouvert en parlant au PNJ des routes (Collège et Lobby), états et coffres côté serveur.
-local routesUI = RoutesUI.mount(playerGui, function()
-	return GetRoutes:InvokeServer()
+local routesUI = RoutesUI.mount(playerGui, function(npcId: string?)
+	return GetRoutes:InvokeServer(npcId)
 end, function(routeId: string, chestId: string)
 	return ClaimRouteChest:InvokeServer(routeId, chestId)
 end)
+-- Dialogues des PNJ et tableau des quêtes (étape 2 des quêtes) ; le suivi de quête est monté plus bas (il dépend du tutoriel).
+local npcDialogue = NpcDialogue.mount(playerGui)
+-- GetQuests est limité à 1 appel / 0,25 s côté serveur (RateLimit) : le suivi et le tableau le sollicitent en même
+-- temps à chaque QuestUpdate. Un refus « cooldown » est donc réessayé après un court délai décalé.
+local function fetchQuests(): any
+	local result: any = nil
+	for attempt = 1, 4 do
+		result = GetQuests:InvokeServer()
+		if type(result) ~= "table" or result.error ~= "cooldown" then
+			break
+		end
+		task.wait(0.28 + 0.1 * attempt * math.random())
+	end
+	return result
+end
+local questsUI = QuestsUI.mount(playerGui, {
+	getQuests = fetchQuests,
+	claim = function(id: string)
+		return ClaimQuest:InvokeServer(id)
+	end,
+	track = function(id: string)
+		return TrackQuest:InvokeServer(id)
+	end,
+})
+local questTracker: QuestTracker.Handle? = nil
+-- Boutique Robux, récompense quotidienne et codes (SHOP-001 / LIVE-001, UI-022 lot D) : intentions seulement, le serveur accorde.
+local PromptPurchase = Remotes:WaitForChild("PromptPurchase") :: RemoteFunction
+local MarkStarterSeen = Remotes:WaitForChild("MarkStarterSeen") :: RemoteEvent
+local ClaimDaily = Remotes:WaitForChild("ClaimDaily") :: RemoteFunction
+local RedeemCode = Remotes:WaitForChild("RedeemCode") :: RemoteFunction
+local ClaimGroupBonus = Remotes:WaitForChild("ClaimGroupBonus") :: RemoteFunction
+local shopUI: ShopUI.Handle
+local dailyUI = DailyUI.mount(playerGui, {
+	claim = function()
+		return ClaimDaily:InvokeServer()
+	end,
+	notify = function(message: string, isError: boolean?)
+		hud.toast(message, isError)
+	end,
+})
+local codesUI = CodesUI.mount(playerGui, {
+	redeem = function(code: string)
+		return RedeemCode:InvokeServer(code)
+	end,
+	claimGroup = function()
+		return ClaimGroupBonus:InvokeServer()
+	end,
+	notify = function(message: string, isError: boolean?)
+		hud.toast(message, isError)
+	end,
+})
+shopUI = ShopUI.mount(playerGui, {
+	prompt = function(kind: string, key: string)
+		return PromptPurchase:InvokeServer(kind, key)
+	end,
+	markStarterSeen = function()
+		MarkStarterSeen:FireServer()
+	end,
+	openCodes = function()
+		shopUI.close()
+		codesUI.open()
+	end,
+	openDaily = function()
+		shopUI.close()
+		dailyUI.open()
+	end,
+	notify = function(message: string, isError: boolean?)
+		hud.toast(message, isError)
+	end,
+})
 local recruitMenu = RecruitMenu.mount(playerGui)
 Music.start() -- AUDIO-001 : musique par lieu, coupée au chargement, baissée sous les cinématiques
 MatchDecisionUI.start(playerGui) -- UI-018/MATCH-005 : décision du coach (remplace l'IA automatique)
@@ -752,13 +840,50 @@ local function refreshHud()
 		or matchMenu.isOpen()
 		or matchScreen.isOpen()
 		or trainingPanel.isOpen()
+		or shopUI.isOpen()
+		or dailyUI.isOpen()
+		or codesUI.isOpen()
 		or (tutorialLock.active and tutorialLock.target == nil)
 	hud.setEnabled(not blocked)
 	-- Pendant un match (2D ou 3D) et une ouverture de pack, le HUD du hub (plaque, monnaies, menu, fond) disparaît.
 	local in3D = player:GetAttribute("Match3DActive") == true
-	hud.gui.Enabled = not (matchScreen.isOpen() or in3D or packOpen)
+	hud.gui.Enabled = not (
+		matchScreen.isOpen()
+		or in3D
+		or packOpen
+		or shopUI.isOpen()
+		or dailyUI.isOpen()
+		or codesUI.isOpen()
+		or squad.isOpen()
+	)
 	hud.setLocked(if tutorialLock.active then tutorialLock.target else nil)
+	-- Le suivi de quête (carte, flèche, chemin) se cache pendant les dialogues, les menus et les matchs.
+	local tracker = questTracker
+	if tracker then
+		tracker.setHidden(
+			blocked
+				or in3D
+				or packOpen
+				or hud.gui.Enabled == false
+				or npcDialogue.isOpen()
+				or questsUI.isOpen()
+				or routesUI.isOpen()
+				or openPanelId ~= nil
+		)
+	end
 end
+npcDialogue.onClosed(function()
+	task.defer(refreshHud)
+end)
+questsUI.onClosed(refreshHud)
+shopUI.onClosed(refreshHud)
+dailyUI.onClosed(refreshHud)
+codesUI.onClosed(refreshHud)
+for _, name in { "ShopUI", "DailyUI", "CodesUI", "Squad" } do
+	local shopGui = playerGui:WaitForChild(name) :: ScreenGui
+	shopGui:GetPropertyChangedSignal("Enabled"):Connect(refreshHud)
+end
+routesUI.onClosed(refreshHud)
 
 -- Fermer le menu de recrutement rend le HUD.
 recruitMenu.onClosed(refreshHud)
@@ -848,6 +973,10 @@ local function render(profile: any)
 		return
 	end
 	profileState = profile
+	shopUI.setProfile(profile)
+	dailyUI.setProfile(profile)
+	codesUI.setProfile(profile)
+	hud.setBadge("daily", dailyUI.claimable())
 	squad.setProfile(profile)
 	TrainingNPCs.setProfile(profile)
 	trainingPanel.setProfile(profile)
@@ -1058,6 +1187,23 @@ workspace.ChildAdded:Connect(function(instance)
 	end
 end)
 
+local function resolveStationPart(stationId: string): BasePart?
+	local character = player.Character
+	local root = if character then character:FindFirstChild("HumanoidRootPart") :: BasePart? else nil
+	local best: BasePart? = nil
+	local bestDistance = math.huge
+	for _, part in stationRegistry do
+		if part.Parent and part:GetAttribute("StationId") == stationId then
+			local distance = if root then (part.Position - root.Position).Magnitude else 0
+			if distance < bestDistance then
+				bestDistance = distance
+				best = part
+			end
+		end
+	end
+	return best
+end
+
 tutorial = Tutorial.mount(playerGui, {
 	resolveTarget = function(target)
 		-- Menu Invocation ouvert pendant l'étape « recruter » : la flèche montre le bouton ×5.
@@ -1069,26 +1215,19 @@ tutorial = Tutorial.mount(playerGui, {
 		end
 		return (hud.buttons :: any)[target]
 	end,
-	resolveStation = function(stationId)
-		local character = player.Character
-		local root = if character then character:FindFirstChild("HumanoidRootPart") :: BasePart? else nil
-		local best: BasePart? = nil
-		local bestDistance = math.huge
-		for _, part in stationRegistry do
-			if part.Parent and part:GetAttribute("StationId") == stationId then
-				local distance = if root then (part.Position - root.Position).Magnitude else 0
-				if distance < bestDistance then
-					bestDistance = distance
-					best = part
-				end
-			end
-		end
-		return best
+	resolveStation = resolveStationPart,
+	resolveNpc = function(npcId)
+		return FieldNPCs.partOf(npcId)
 	end,
 	lockHud = function(target, active)
 		tutorialLock.active = active
 		tutorialLock.target = target
 		refreshHud()
+	end,
+	onFinished = function()
+		if questTracker then
+			questTracker.fx.grandMoment("fin_tuto")
+		end
 	end,
 })
 
@@ -1345,7 +1484,7 @@ local function navigate(pin: any)
 	travelling = true
 	local result = call(Navigate, pin.id)
 	if result then
-		applyDestination(tostring(result.location), result, false)
+		applyDestination(tostring(result.location), result, true) -- l'intro de l'Académie se joue aussi depuis la carte (« à chaque visite »)
 	end
 	travelling = false
 end
@@ -1415,7 +1554,11 @@ hud.onPressed(function(id)
 			goTo("Field")
 		end
 	elseif id == "shop" then
-		hud.toast("La boutique arrive bientôt.")
+		closePanels()
+		shopUI.open()
+	elseif id == "daily" then
+		closePanels()
+		dailyUI.open()
 	elseif id == "map" then
 		closePanels()
 		if navigationMap then
@@ -1426,8 +1569,32 @@ hud.onPressed(function(id)
 	end
 end)
 
+-- Le « + » d'une monnaie ouvre la boutique : Prestige → sacs de Prestige, Notoriété → onglet Recrutement.
+hud.onPlus(function(currency)
+	closePanels()
+	if currency == "prestige" then
+		shopUI.openPlus()
+	else
+		shopUI.open("recruit")
+	end
+end)
+
+-- Mini-jeu des ateliers d'entraînement (quête « Les ateliers du carnet ») : le serveur horodate et note, le client tape.
+local drillGame = require(UI:WaitForChild("DrillGame")).mount(playerGui, {
+	start = function(drillId: string)
+		return (Remotes:WaitForChild("StartDrillGame") :: RemoteFunction):InvokeServer(drillId)
+	end,
+	submit = function(drillId: string, taps: { number })
+		return (Remotes:WaitForChild("SubmitDrillGame") :: RemoteFunction):InvokeServer(drillId, taps)
+	end,
+	notify = function(message: string, isError: boolean?)
+		hud.toast(message, isError)
+	end,
+})
+drillGame.onClosed(refreshHud)
+
 -- Rien ne se déclenche pendant une fiche, un menu, une cinématique, un voyage ou quand le joueur est assis.
-local function interactionBlocked(): boolean
+local function interactionBlocked(ignoreSeat: boolean?): boolean
 	local character = player.Character
 	local humanoid = if character then character:FindFirstChildOfClass("Humanoid") else nil
 	return packOpen
@@ -1438,9 +1605,13 @@ local function interactionBlocked(): boolean
 		or openPanelId ~= nil
 		or recruitMenu.isOpen()
 		or trainingPanel.isOpen()
+		or drillGame.isOpen()
+		or shopUI.isOpen()
+		or dailyUI.isOpen()
+		or codesUI.isOpen()
 		or travelling
 		or creationOverlay.Visible
-		or (humanoid ~= nil and humanoid.SeatPart ~= nil)
+		or (ignoreSeat ~= true and humanoid ~= nil and humanoid.SeatPart ~= nil)
 end
 
 -- Stations du terrain : entrer dans la zone d'une station ouvre la fiche correspondante (sans touche).
@@ -1481,9 +1652,28 @@ TrainingZones.start(function(drillId)
 		return
 	end
 	closePanels()
-	trainingPanel.open(drillId)
+	if player:GetAttribute("TrainingAuto") == true then
+		trainingPanel.open(drillId) -- entraînement automatique ouvert par la quête des ateliers
+	else
+		drillGame.open(drillId) -- avant : le mini-jeu de l'atelier (score cible de la quête)
+	end
 	refreshHud()
 end, interactionBlocked)
+
+-- Tutos des chapitres clés (Config/ChapterTutos) : le serveur envoie l'id une seule fois, la carte attend l'écran libre.
+do
+	local card = require(UI:WaitForChild("ChapterTutoCard")).mount(playerGui, {
+		canShow = function()
+			return not interactionBlocked(true) and not npcDialogue.isOpen()
+		end,
+	})
+	local tutoRemote = Remotes:WaitForChild("ChapterTuto") :: RemoteEvent
+	tutoRemote.OnClientEvent:Connect(function(tutoId)
+		if type(tutoId) == "string" then
+			card.show(tutoId)
+		end
+	end)
+end
 
 -- Le HUD suit le lieu du joueur ; arriver au terrain fait avancer le tutoriel.
 local function onLocationChanged()
@@ -1497,8 +1687,11 @@ local function onLocationChanged()
 			elseif location == "Nova" then "Stadium"
 			else "Office"
 	)
-	if location == "Field" then
+	if location == "Field" or location == "College" then -- « terrain » = le Collège des Tilleuls (premier hub)
 		tutorial.notify("fieldReached")
+	end
+	if location == "Field" then -- Place des Légendes : étape « go_lobby »
+		tutorial.notify("lobbyReached")
 	end
 end
 player:GetAttributeChangedSignal("Location"):Connect(onLocationChanged)
@@ -1507,10 +1700,6 @@ onLocationChanged()
 -- Carte de navigation : niveau d'équipe (11 titulaires) pour griser les destinations verrouillées.
 local function teamLevelForMap(): number?
 	if not profileState or type(profileState.lineups) ~= "table" then
-		return nil
-	end
-	local slots = (profileState.lineups :: any).full
-	if type(slots) ~= "table" then
 		return nil
 	end
 	local ok, result = pcall(GetRoster.InvokeServer, GetRoster)
@@ -1523,30 +1712,47 @@ local function teamLevelForMap(): number?
 			levels[raw.uid] = tonumber(raw.level) or 1
 		end
 	end
-	local total, count = 0, 0
-	for index = 1, 11 do
-		local uid = slots[index]
-		local level = if type(uid) == "string" then levels[uid] else nil
-		if level then
-			total += level
-			count += 1
+	-- Même règle que TeamLevel.of côté serveur : le 11 s'il est complet, sinon le 4v4, sinon 1.
+	local function ofFormat(format: string, size: number): number?
+		local slots = (profileState.lineups :: any)[format]
+		if type(slots) ~= "table" then
+			return nil
 		end
+		local total = 0
+		for index = 1, size do
+			local uid = slots[index]
+			local level = if type(uid) == "string" then levels[uid] else nil
+			if not level then
+				return nil
+			end
+			total += level
+		end
+		return math.max(1, math.floor(total / size + 0.5))
 	end
-	if count < 11 then
-		return nil
-	end
-	return math.max(1, math.floor(total / count + 0.5))
+	return ofFormat("full", 11) or ofFormat("quick", 4) or 1
 end
 
 navigationMap = NavigationMap.mount(playerGui, {
 	getTeamLevel = teamLevelForMap,
 	onNavigate = navigate,
+	getUnlocked = function()
+		-- Le serveur ne repousse pas le profil à la fin d'un match d'histoire ou d'une quête : relu à l'ouverture.
+		local ok, profile = pcall(GetProfile.InvokeServer, GetProfile)
+		if ok and type(profile) == "table" and type(profile.navUnlocked) == "table" then
+			if profileState then
+				profileState.navUnlocked = profile.navUnlocked
+			end
+			return profile.navUnlocked
+		end
+		return if profileState then profileState.navUnlocked else nil
+	end,
 })
 UserInputService.InputBegan:Connect(function(input, gameProcessed)
 	if gameProcessed then
 		return
 	end
-	if input.KeyCode == Enum.KeyCode.M and not interactionBlocked() and navigationMap then
+	-- La carte reste accessible assis (bureau : le joueur y apparaît sur le siège), comme la cellule CARTE du HUD.
+	if input.KeyCode == Enum.KeyCode.M and not interactionBlocked(true) and navigationMap then
 		navigationMap.toggle()
 	end
 end)
@@ -1580,10 +1786,82 @@ end)
 FieldNPCs.onChallenge(function(id)
 	startMatch("field", id)
 end)
-FieldNPCs.onRoutes(function()
+local talkToNpc = NpcTalk.mount({
+	dialogue = npcDialogue,
+	talk = function(npcId: string)
+		return TalkToNpc:InvokeServer(npcId)
+	end,
+	claimAll = function()
+		return ClaimQuest:InvokeServer("all")
+	end,
+	openQuests = function()
+		if not busy and not matchScreen.isOpen() then
+			closePanels()
+			questsUI.open()
+			refreshHud()
+		end
+	end,
+	openRoutes = function(npcId: string, routeId: string?, branch: number?)
+		if not busy and not matchScreen.isOpen() then
+			closePanels()
+			routesUI.openAt(routeId, branch, npcId)
+			refreshHud()
+		end
+	end,
+	headOf = function(npcId: string)
+		return FieldNPCs.headOf(npcId)
+	end,
+	notify = function(message: string, isError: boolean?)
+		hud.toast(message, isError)
+	end,
+})
+FieldNPCs.onTalk(function(npcId)
 	if not busy and not matchScreen.isOpen() then
 		closePanels()
-		routesUI.open()
+		talkToNpc(npcId)
+		refreshHud()
+	end
+end)
+questsUI.onClaimed(function(result)
+	local parts = {}
+	if type(result.reward) == "table" then
+		if (result.reward.prestige or 0) > 0 then
+			table.insert(parts, `+{result.reward.prestige} Prestige`)
+		end
+		if (result.reward.notoriety or 0) > 0 then
+			table.insert(parts, `+{result.reward.notoriety} Notoriété`)
+		end
+	end
+	if #parts > 0 then
+		hud.toast(table.concat(parts, " · "))
+	end
+end)
+questsUI.onTrackChanged(function()
+	if questTracker then
+		questTracker.refresh()
+	end
+end)
+questTracker = QuestTracker.mount(playerGui, {
+	getQuests = fetchQuests,
+	resolveStation = resolveStationPart,
+	tutorialActive = function()
+		return tutorial.isActive()
+	end,
+})
+QuestUpdate.OnClientEvent:Connect(function(payload)
+	if questTracker then
+		questTracker.onUpdate(payload)
+	end
+	questsUI.refresh()
+end)
+-- Achat Robux non livrable (équipe pleine, offre unique déjà prise) : le serveur a compensé en Prestige.
+local PurchaseNotice = Remotes:WaitForChild("PurchaseNotice") :: RemoteEvent
+PurchaseNotice.OnClientEvent:Connect(function(payload)
+	if type(payload) == "table" and type(payload.prestige) == "number" then
+		hud.toast(
+			("Achat non livrable : %d Prestige offerts en compensation."):format(payload.prestige),
+			false
+		)
 	end
 end)
 routesUI.onPlay(function(routeId, nodeId)
@@ -1727,4 +2005,50 @@ task.spawn(function()
 	ZoneLighting.start()
 	local office = workspace:FindFirstChild("Offices")
 	loading.finish(officeReady, if office then { office, gui } else { gui })
+end)
+
+-- Ouvertures automatiques (une fois par session) : récompense du jour à la première connexion du jour, puis pack de démarrage
+-- (offre unique, après le tutoriel) s'il est achetable. Rien n'est ouvert pendant un menu, un match, un dialogue ou le tutoriel.
+task.spawn(function()
+	local dailyShown, starterShown = false, false
+	while not (dailyShown and starterShown) do
+		task.wait(1.5)
+		local loadingGui = playerGui:FindFirstChild("Loading")
+		local ready = profileState ~= nil
+			and not (loadingGui ~= nil and loadingGui:IsA("ScreenGui") and loadingGui.Enabled)
+			and not onboarding.isOpen()
+			and not creationOverlay.Visible
+			and not tutorial.isActive()
+			and not npcDialogue.isOpen()
+			and not questsUI.isOpen()
+			and not routesUI.isOpen()
+			and not interactionBlocked()
+			and player:GetAttribute("Match3DActive") ~= true
+			and not matchScreen.isOpen() -- l'écran de fin de match reste affiché après la fin de la vue 3D
+		if ready then
+			-- Écrans de match (mise en place « PRÊT », intro, coach, décision) : jamais recouverts par la récompense du jour.
+			for _, name in { "MatchReady", "MatchDecision", "MatchMenu", "Match", "MatchIntro", "MatchCoach" } do
+				local child = playerGui:FindFirstChild(name)
+				if child and child:IsA("ScreenGui") and child.Enabled then
+					ready = false
+					break
+				end
+			end
+		end
+		if ready then
+			if not dailyShown then
+				dailyShown = true
+				if dailyUI.claimable() then
+					closePanels()
+					dailyUI.open()
+				end
+			elseif not starterShown then
+				starterShown = true
+				if profileState.starterSeen ~= true and shopUI.starterAvailable() then
+					closePanels()
+					shopUI.openStarter()
+				end
+			end
+		end
+	end
 end)

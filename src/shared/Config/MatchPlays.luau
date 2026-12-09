@@ -56,7 +56,7 @@ local MatchPlays = {}
 
 -- Tempo de lecture des séquences (créateur, 2026-12-05 : « le jeu hors interactions est trop rapide ») : 1 seconde
 -- écrite dure 1 / TEMPO secondes réelles ; allures et attentes du serveur suivent.
-MatchPlays.TEMPO = 0.7
+MatchPlays.TEMPO = 0.5
 
 -- Postes écrits et place type (repère de SA propre équipe) : voir Match/PlayShape (qui joue quel poste selon la
 -- formation : « LW » = ailier d'un 4-3-3, milieu gauche d'un 4-4-2, piston d'un 5-4-1…).

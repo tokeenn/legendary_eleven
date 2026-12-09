@@ -19,6 +19,7 @@ local Crests = require(Config:WaitForChild("Crests"))
 local ClubNames = require(Config:WaitForChild("ClubNames"))
 local Tutorial = require(Config:WaitForChild("Tutorial"))
 local StoryMatch = require(Config:WaitForChild("StoryMatch"))
+local Navigation = require(Config:WaitForChild("Navigation"))
 local Training = require(Config:WaitForChild("Training"))
 
 local PlayerData = require(script.Parent.PlayerData)
@@ -73,6 +74,13 @@ local lastClubAt: { [Player]: number } = {}
 
 local CoachService = {}
 
+-- Écouteurs de fin d'étape du tutoriel (QuestService : cadeau d'invocation, déblocage des quêtes).
+local tutorialListeners: { (Player, PlayerData.Data, number) -> () } = {}
+
+function CoachService.onTutorialStep(listener: (Player, PlayerData.Data, number) -> ())
+	table.insert(tutorialListeners, listener)
+end
+
 local function isKind(value: unknown): boolean
 	return value == "school" or value == "surname"
 end
@@ -100,6 +108,7 @@ local function snapshot(player: Player, data: PlayerData.Data)
 		prestige = data.prestige,
 		rosterCount = #data.roster,
 		starterSeen = data.starterSeen,
+		starterBought = data.starterBought,
 		-- LIVE-001 : données lues par l'UI (calendrier, quêtes, groupe).
 		loginStreak = data.loginStreak,
 		lastDailyDay = data.lastDailyDay,
@@ -123,6 +132,8 @@ local function snapshot(player: Player, data: PlayerData.Data)
 		kit = data.kit,
 		-- Histoire (STORY-001) : équipes battues et prochaine équipe à affronter.
 		storyBeaten = table.clone(data.storyBeaten),
+		-- Carte de navigation : lieux débloqués par l'histoire / les quêtes (id d'épingle -> true).
+		navUnlocked = Navigation.unlockedFor(data.storyBeaten, data.questLog.done, data.questLog.active),
 		nextStoryTeam = if nextStory then nextStory.id else nil,
 		recruitPity = data.recruitPity,
 		packPity = table.clone(data.packPity),
@@ -261,7 +272,8 @@ function CoachService.start()
 		return { ok = true }
 	end
 
-	-- Tutoriel : le client signale la fin de l'étape en cours (aucun effet sur l'économie).
+	-- Tutoriel : le client signale la fin de l'étape en cours ; le serveur revérifie les étapes à effet ou prouvables
+	-- (cadeau de Notoriété via QuestService.onTutorialStep, terrain, recrutement, match gagné) avant d'avancer.
 	-- L'intro a été vue (ou passée) : on ne la rejoue plus. Aucun effet sur l'économie.
 	-- Test en Studio : attribut « DevTutorialStep » (nombre) sur le joueur = place le tutoriel à cette étape.
 	if RunService:IsStudio() then
@@ -294,8 +306,33 @@ function CoachService.start()
 		if data.firstName == nil or data.tutorialStep >= #Tutorial.STEPS then
 			return { ok = false, error = "invalid" }
 		end
+		-- Le client ne peut pas enchaîner les étapes à vide : celles qui ont un effet (cadeau) ou dont l'état serveur
+		-- prouve la condition (terrain atteint, recrutement, match gagné) sont revérifiées. Les étapes purement
+		-- d'interface (fiche du coach, effectif ouvert, « suivant ») ne sont pas prouvables côté serveur.
+		local step = Tutorial.get(data.tutorialStep + 1)
+		if step then
+			local location = player:GetAttribute("Location")
+			local met = true
+			if step.id == Tutorial.GIFT_STEP then
+				met = step.place == nil or location == step.place
+			elseif step.advance == "fieldReached" then
+				met = location ~= nil and location ~= "Office"
+			elseif step.advance == "lobbyReached" then
+				met = location == "Field" -- Place des Légendes (lobby)
+			elseif step.advance == "recruited" then
+				met = #data.roster > 1
+			elseif step.advance == "matchWon" then
+				met = data.firstWinDay ~= 0 -- une victoire hors entraînement a été enregistrée par MatchService
+			end
+			if not met then
+				return { ok = false, error = "not_ready" }
+			end
+		end
 		data.tutorialStep += 1
 		Analytics.tutorialStepCompleted(player, data.tutorialStep)
+		for _, listener in tutorialListeners do
+			listener(player, data, data.tutorialStep)
+		end
 		push(player, data)
 		return { ok = true }
 	end

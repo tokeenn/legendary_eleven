@@ -300,11 +300,15 @@ function PlayEngine.step(
 			attacker = attacker,
 			attackerSide = side,
 			defender = defender,
-			attackOptions = MatchSim.SHOT_ATTACK,
-			defenseOptions = MatchSim.SHOT_DEFENSE,
+			attackOptions = Interaction.withTechnique(MatchSim.SHOT_ATTACK, attacker, "Shot"),
+			defenseOptions = Interaction.withTechnique(MatchSim.SHOT_DEFENSE, defender, "Catch"),
 		})
+		local attackTech = Interaction.spendTechnique(attacker, a)
+		local defenseTech = Interaction.spendTechnique(defender, d)
 		local result = Interaction.resolveExact(attacker, a, defender, d, state.rng)
 		emit({
+			attackTech = attackTech,
+			defenseTech = defenseTech,
 			type = "shot",
 			side = side,
 			shooter = attacker.id,
@@ -341,9 +345,11 @@ function PlayEngine.step(
 		attacker = attacker,
 		attackerSide = side,
 		defender = defender,
-		attackOptions = MatchSim.DUEL_ATTACK,
-		defenseOptions = MatchSim.DUEL_DEFENSE,
+		attackOptions = Interaction.withTechnique(MatchSim.DUEL_ATTACK, attacker, "Dribble"),
+		defenseOptions = Interaction.withTechnique(MatchSim.DUEL_DEFENSE, defender, "Block"),
 	})
+	local attackTech = Interaction.spendTechnique(attacker, a)
+	local defenseTech = Interaction.spendTechnique(defender, d)
 	local result = Interaction.resolveExact(attacker, a, defender, d, state.rng)
 	if a == "pass" then
 		-- Passe pour sortir du duel (créateur, 2026-12-05) : vers le relais ; réussie, le relais PREND LE RÔLE du
@@ -369,6 +375,8 @@ function PlayEngine.step(
 			defender = defender.id,
 			attack = a,
 			defense = d,
+			attackTech = attackTech,
+			defenseTech = defenseTech,
 			attackerWins = result.attackerWins,
 		})
 	end

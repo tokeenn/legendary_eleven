@@ -1,9 +1,10 @@
 --!strict
 -- LIVE-001 : quêtes du jour et bonus de groupe (UI à faire après les maquettes Arène de Claude Desktop).
--- Les quêtes ont un `kind` que le jeu alimente : « recruit » (branché sur RecruitService), « win » / « play »
--- (à brancher par le nouveau moteur de match, côté Opus).
+-- Les quêtes ont un `kind` que le jeu alimente : « recruit » (RecruitService), « win » / « play » / « route »
+-- (MatchService.finish), « train » (TrainingService).
 
 local DailyRewards = require(script.Parent.DailyRewards)
+local Quests = require(script.Parent.Quests)
 
 export type Quest = {
 	id: string,
@@ -11,6 +12,7 @@ export type Quest = {
 	kind: string,
 	target: number,
 	reward: DailyRewards.Reward,
+	unlock: { string }, -- conditions de déblocage (voir Config/Quests) ; vide = toujours disponible
 }
 
 local Live = {}
@@ -19,16 +21,26 @@ local Live = {}
 Live.GROUP_ID = 0
 Live.GROUP_REWARD = { notoriety = 100, items = { isotonic = 2 } } :: DailyRewards.Reward
 
-Live.QUESTS = {
-	{ id = "win_2", label = "Gagne 2 matchs", kind = "win", target = 2, reward = { prestige = 500 } },
-	{
-		id = "recruit_1",
-		label = "Recrute 1 joueur",
-		kind = "recruit",
-		target = 1,
-		reward = { notoriety = 40 },
-	},
-	{ id = "play_3", label = "Joue 3 matchs", kind = "play", target = 3, reward = { prestige = 300 } },
-} :: { Quest }
+-- Quêtes du jour : dérivées de Config/Quests (kind « daily », Data) pour rester la seule source de vérité.
+-- `kind` Live = ce que le jeu fait avancer (LiveService.addProgress) : win · play · recruit · train · route.
+local function liveKind(objective: Quests.Objective): string
+	if objective.type == "win" and string.sub(objective.target, 1, 5) == "route" then
+		return "route"
+	end
+	return objective.type
+end
+
+Live.QUESTS = {} :: { Quest }
+for _, quest in Quests.list("daily") do
+	local objective = quest.objectives[1]
+	table.insert(Live.QUESTS, {
+		id = quest.id,
+		label = quest.title,
+		kind = liveKind(objective),
+		target = objective.count,
+		reward = quest.rewards,
+		unlock = quest.unlock,
+	})
+end
 
 return Live

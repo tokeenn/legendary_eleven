@@ -9,6 +9,7 @@ local MatchSim = require(Config.MatchSim)
 local PlayerStats = require(Config.PlayerStats)
 local Styles = require(Config.Styles)
 
+export type TechInfo = { id: string, power: number, cost: number, style: Styles.Style }
 export type Actor = {
 	stats: PlayerStats.StatBlock,
 	level: number,
@@ -18,6 +19,8 @@ export type Actor = {
 	x: number, -- position sur le terrain, repère 0-100 de l'équipe (y = vers le but adverse)
 	y: number,
 	bonusPercent: number?, -- tactiques, affinités du coach
+	tp: number?, -- PT restants (coût des super-techniques)
+	techniques: { [string]: TechInfo }?, -- catégorie (Shot / Dribble / Block / Catch) → technique connue
 }
 
 export type Result = { attackerWins: boolean, attackValue: number, defenseValue: number, overwhelmed: boolean }
@@ -26,12 +29,52 @@ local LEVEL_WEIGHT = 0.5 -- même règle que Duel.power : le niveau compte en pl
 
 local Interaction = {}
 
+-- Technique associée à une option de super-technique (nil pour un geste normal ou une technique inconnue).
+function Interaction.techOf(a: Actor, optionId: MatchSim.OptionId): TechInfo?
+	for kind, id in MatchSim.TECH_OPTION do
+		if id == optionId then
+			return if a.techniques then a.techniques[kind] else nil
+		end
+	end
+	return nil
+end
+
+-- Liste d'options + le choix « super-technique » de la catégorie `kind` si le joueur la connaît et a assez de PT.
+function Interaction.withTechnique(
+	options: { MatchSim.OptionId },
+	a: Actor,
+	kind: string
+): { MatchSim.OptionId }
+	local tech = if a.techniques then a.techniques[kind] else nil
+	if not tech or (a.tp or 0) < tech.cost then
+		return options
+	end
+	local list = table.clone(options)
+	table.insert(list, MatchSim.TECH_OPTION[kind])
+	return list
+end
+
+-- Après le choix : débite les PT et renvoie l'id de la technique lancée (nil si geste normal).
+function Interaction.spendTechnique(a: Actor, optionId: MatchSim.OptionId): string?
+	local tech = Interaction.techOf(a, optionId)
+	if not tech then
+		return nil
+	end
+	a.tp = math.max(0, (a.tp or 0) - tech.cost)
+	return tech.id
+end
+
 -- Puissance d'un acteur pour une option, sans hasard (sert aussi à l'IA et au passage en force).
 function Interaction.basePower(a: Actor, optionId: MatchSim.OptionId, opponentStyle: Styles.Style): number
 	local option = MatchSim.OPTIONS[optionId]
 	local stats = a.stats :: any
 	local value = (stats[option.primary] or 0) + (stats[option.secondary] or 0) * 0.5 + a.level * LEVEL_WEIGHT
 	value *= Styles.getMultiplier(a.style, opponentStyle)
+	local tech = Interaction.techOf(a, optionId)
+	if tech then
+		local same = if tech.style == a.style then MatchSim.TECHNIQUE_SAME_STYLE else 0
+		value *= 1 + tech.power * MatchSim.TECHNIQUE_BOOST + same
+	end
 	value *= 1 + (a.bonusPercent or 0) / 100
 	value *= PlayerStats.fpEfficiency(a.fp, a.maxFp)
 	return value

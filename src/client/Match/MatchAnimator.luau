@@ -27,9 +27,9 @@ local MatchAnims = require(Shared:WaitForChild("Config"):WaitForChild("MatchAnim
 
 -- Seuils de locomotion (studs/s) et vitesse de lecture de référence de chaque cycle.
 local MOVE_SPEED = 0.5 -- en dessous : attente
-local RUN_SPEED = 8 -- marche en dessous (seuils de Claude Desktop)
-local SPRINT_SPEED = 18 -- course en dessous, sprint au-delà
-local DRIBBLE_SPRINT_SPEED = 14 -- avec ballon : conduite en dessous, sprint ballon au pied au-delà
+local RUN_SPEED = 5.5 -- marche en dessous (seuils de Claude Desktop)
+local SPRINT_SPEED = 14 -- course en dessous, sprint au-delà
+local DRIBBLE_SPRINT_SPEED = 11 -- avec ballon : conduite en dessous, sprint ballon au pied au-delà
 local REFERENCE_SPEED = { Walk = 6, Run = 14, Sprint = 24, Dribble = 10, DribbleSprint = 22 }
 local FADE = 0.15
 -- Passage d'un cycle de déplacement à l'autre (attente / marche / course / sprint) : fondu plus long et hystérésis,
@@ -239,7 +239,7 @@ function MatchAnimator.new(character: Model, animSet: AnimSet?, sequenceFolder: 
 			local t = tracks[id]
 			local reference = REFERENCE_SPEED[id]
 			if t and reference then
-				t:AdjustSpeed(math.clamp(speed / reference, 0.5, 1.6))
+				t:AdjustSpeed(math.clamp(speed / reference, 0.35, 1.6))
 			end
 		end,
 		onMarker = function(id: string, marker: string, fn: () -> ()): RBXScriptConnection?

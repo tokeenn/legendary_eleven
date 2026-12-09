@@ -14,6 +14,7 @@ local Admins = require(Config:WaitForChild("Admins"))
 local Hub = require(Config:WaitForChild("Hub"))
 local Navigation = require(Config:WaitForChild("Navigation"))
 local Teams = require(Config:WaitForChild("Teams"))
+local Tutorial = require(Config:WaitForChild("Tutorial"))
 local AcademyMap = require(Shared:WaitForChild("Academy"):WaitForChild("AcademyMap"))
 local StadiumMap = require(Shared:WaitForChild("Stadium"):WaitForChild("StadiumMap"))
 local NovaMap = require(Shared:WaitForChild("Nova"):WaitForChild("NovaMap"))
@@ -34,6 +35,18 @@ local function isAdminFor(player: Player): boolean
 	end
 	return Admins.isAdmin(player)
 end
+
+-- Nombre fini (ni NaN ni infini) ; nil sinon. `n ~= n` détecte NaN.
+local function finiteNumber(value: unknown): number?
+	local n = tonumber(value)
+	if n == nil or n ~= n or n == math.huge or n == -math.huge then
+		return nil
+	end
+	return n
+end
+
+-- Jeton de la pose courante d'AdminBypass (matchTeam) : un ancien task.delay ne retire pas le bypass d'un plus récent.
+local bypassTokens: { [Player]: number } = {}
 
 local function leaveSeat(character: Model?)
 	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
@@ -72,6 +85,9 @@ function AdminService.start()
 	local function mark(player: Player)
 		player:SetAttribute("IsAdmin", isAdminFor(player))
 	end
+	Players.PlayerRemoving:Connect(function(player: Player)
+		bypassTokens[player] = nil
+	end)
 	Players.PlayerAdded:Connect(mark)
 	for _, player in Players:GetPlayers() do
 		mark(player)
@@ -110,7 +126,11 @@ function AdminService.start()
 			end
 			return { ok = true, location = pin.location, destination = destination }
 		elseif action == "addCurrency" then
-			local amount = math.clamp(tonumber(p.amount) or 0, -100000000, 100000000)
+			local rawAmount = finiteNumber(p.amount)
+			if rawAmount == nil then
+				return { ok = false, error = "invalid" }
+			end
+			local amount = math.clamp(rawAmount, -100000000, 100000000)
 			amount = math.floor(amount)
 			if p.kind == "prestige" then
 				data.prestige = math.max(0, data.prestige + amount)
@@ -124,7 +144,7 @@ function AdminService.start()
 			CoachService.push(player)
 			return { ok = true }
 		elseif action == "teamLevel" then
-			local level = math.clamp(math.floor(tonumber(p.level) or 1), 1, 99)
+			local level = math.clamp(math.floor(finiteNumber(p.level) or 1), 1, 99)
 			for _, owned in data.roster do
 				owned.level = level
 			end
@@ -139,7 +159,11 @@ function AdminService.start()
 			CoachService.push(player)
 			return { ok = true }
 		elseif action == "tutorial" then
-			data.tutorialStep = math.max(0, math.floor(tonumber(p.step) or 0))
+			local step = finiteNumber(p.step)
+			if step == nil then
+				return { ok = false, error = "invalid" }
+			end
+			data.tutorialStep = math.clamp(math.floor(step), 0, #Tutorial.STEPS)
 			CoachService.push(player)
 			return { ok = true }
 		elseif action == "intro" then
@@ -164,7 +188,12 @@ function AdminService.start()
 			end
 			player:SetAttribute("AdminForceTeam", teamId)
 			player:SetAttribute("AdminBypass", true)
+			local token = (bypassTokens[player] or 0) + 1
+			bypassTokens[player] = token
 			task.delay(60, function()
+				if token ~= bypassTokens[player] then
+					return -- un matchTeam plus récent a repris le bypass : c'est lui qui le retirera
+				end
 				player:SetAttribute("AdminBypass", nil)
 				player:SetAttribute("AdminForceTeam", nil)
 			end)

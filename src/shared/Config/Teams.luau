@@ -20,6 +20,8 @@ export type Team = {
 	crest: string?, -- clé UIImages de l'écusson (crest_<id>), nil = pas encore livré
 	-- Terrain du match (id Config/MatchVenues) ; nil = terrain du lieu où se trouve le coach.
 	venue: string?,
+	-- Joueurs de Config/PlayerCatalog toujours alignés dans cette équipe (à leur poste), même au-dessus de sa rareté.
+	signature: { string }?,
 }
 
 local list: { Team } = {
@@ -115,6 +117,8 @@ local list: { Team } = {
 		levelMax = 24,
 		isBoss = true,
 		crest = "crest_academie_elite",
+		venue = "EliteAcademy",
+		signature = { "judd_sharpe", "davyd_samfort", "danyel_hache" }, -- la Triade Impériale
 	},
 	{
 		id = "olympe",

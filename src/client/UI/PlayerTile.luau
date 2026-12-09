@@ -3,6 +3,7 @@
 -- note générale, nom, étoiles, drapeau. Taille fixe, cliquable.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ClubName = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ClubName")) -- upper() qui gère les accents
 
 local Config = ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config")
 local PlayerCatalog = require(Config:WaitForChild("PlayerCatalog"))
@@ -221,7 +222,7 @@ function PlayerTile.new(parent: Instance, order: number): Tile
 		levelPill.Visible = true
 		level.Text = ("N%d"):format(content.level)
 		overall.Text = tostring(content.overall)
-		name.Text = string.upper(def.displayName)
+		name.Text = ClubName.upper(def.displayName)
 		local stars = C.stars(starsHolder, Theme.RARITY_STARS[def.rarity], glow, 13, 0)
 		stars.AnchorPoint = Vector2.new(1, 1)
 		stars.Position = UDim2.fromScale(1, 1)

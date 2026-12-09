@@ -10,6 +10,7 @@
 --   })  -- bloque jusqu'à la fin (lancer dans task.spawn pour ne pas bloquer)
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ClubName = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ClubName"))
 local SoundService = game:GetService("SoundService")
 local TweenService = game:GetService("TweenService")
 
@@ -390,7 +391,7 @@ function TechniqueCinematic.play(parent: Instance, info: Info)
 		name.FontFace = font.title
 		name.TextScaled = true
 		name.TextColor3 = color.white
-		name.Text = string.upper(info.playerName)
+		name.Text = ClubName.upper(info.playerName)
 		name.TextXAlignment = if fromLeft then Enum.TextXAlignment.Left else Enum.TextXAlignment.Right
 		name.AnchorPoint = Vector2.new(if fromLeft then 0 else 1, 0.5)
 		name.Position = UDim2.fromScale(if fromLeft then 0.06 else 0.94, 0.5)
@@ -406,7 +407,7 @@ function TechniqueCinematic.play(parent: Instance, info: Info)
 	title.FontFace = font.impact
 	title.TextScaled = true
 	title.TextColor3 = color.white
-	title.Text = string.upper(info.techniqueName) .. " !"
+	title.Text = ClubName.upper(info.techniqueName) .. " !"
 	title.AnchorPoint = Vector2.new(0.5, 0.5)
 	title.Position = UDim2.fromScale(0.5, 0.62)
 	title.Size = UDim2.fromScale(0.8, 0.16)

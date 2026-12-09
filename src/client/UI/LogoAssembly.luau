@@ -1,5 +1,5 @@
 --!strict
--- LogoAssembly — assemblage animé du logo Legends Eleven en interface (pas de vidéo possible sur le compte).
+-- LogoAssembly — assemblage animé du logo Soulstrike en interface (pas de vidéo possible sur le compte).
 -- Implémentation de RÉFÉRENCE écrite par Claude Desktop (2026-11-30) : à copier tel quel dans
 -- src/client/UI/LogoAssembly.luau, avec LogoRigData.luau (généré par assets/blender/ui/logo_pack.py) à côté.
 -- Reproduit image par image assets/blender/ui/renders/logo_anim/logo_0001…0118.png (24 i/s, 4,875 s).
@@ -17,6 +17,7 @@
 --   logo.exit(0.45)        -- sortie : grossit ×1,6 et disparaît en fondu
 --   logo.destroy()
 
+local ContentProvider = game:GetService("ContentProvider")
 local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 
@@ -146,22 +147,81 @@ function LogoAssembly.create(parent: Instance, sheets: Sheets): Logo
 		end
 	end
 
+	-- Précharge les planches dès la création (un ImageLabel dans une SurfaceGui désactivée ne charge rien) ; play()
+	-- n'engage l'horloge qu'une fois tout chargé (3 s au plus), sinon les lettres de la planche C arrivent en retard
+	-- et on voit leurs silhouettes blanches seules.
+	local preloaded = false
+	task.spawn(function()
+		local toLoad: { Instance } = {}
+		for _, l in layers do
+			table.insert(toLoad, l.gui)
+		end
+		pcall(ContentProvider.PreloadAsync, ContentProvider, toLoad)
+		preloaded = true
+	end)
+
+	local playToken = 0
 	local function play()
 		stop()
-		group.GroupTransparency = 0
-		local start = os.clock()
+		playToken += 1
+		local token = playToken
+		group.GroupTransparency = 0.99 -- invisible pendant l'échauffement
 		apply(0)
-		connection = RunService.RenderStepped:Connect(function()
-			local t = os.clock() - start
-			apply(math.min(t, Rig.duration))
-			if t >= Rig.duration then
-				stop()
+		task.spawn(function()
+			local waitStart = os.clock()
+			while not preloaded and os.clock() - waitStart < 3 do
+				task.wait()
+				if token ~= playToken then
+					return
+				end
 			end
+			if token ~= playToken then
+				return
+			end
+			-- Échauffement : les planches ne partent au GPU qu'au premier affichage ; sans cela les lettres de la
+			-- planche C (invisibles avant 0,4 s) arrivent en retard (silhouettes blanches seules).
+			local saved: { number } = {}
+			for i, l in layers do
+				saved[i] = l.gui.ImageTransparency
+				l.scale.Scale = 1
+				l.gui.ImageTransparency = 0.985
+			end
+			local warmStart = os.clock()
+			repeat
+				RunService.RenderStepped:Wait()
+				local all = true
+				for _, l in layers do
+					if not l.gui.IsLoaded then
+						all = false
+						break
+					end
+				end
+			until all or os.clock() - warmStart > 3 or token ~= playToken
+			for _ = 1, 8 do
+				RunService.RenderStepped:Wait()
+			end
+			for i, l in layers do
+				l.gui.ImageTransparency = saved[i]
+			end
+			apply(0)
+			group.GroupTransparency = 0
+			if token ~= playToken then
+				return
+			end
+			local start = os.clock()
+			connection = RunService.RenderStepped:Connect(function()
+				local t = os.clock() - start
+				apply(math.min(t, Rig.duration))
+				if t >= Rig.duration then
+					stop()
+				end
+			end)
 		end)
 	end
 
 	local function showFinal()
 		stop()
+		playToken += 1
 		group.GroupTransparency = 0
 		apply(Rig.duration)
 	end
@@ -175,6 +235,7 @@ function LogoAssembly.create(parent: Instance, sheets: Sheets): Logo
 
 	local function destroy()
 		stop()
+		playToken += 1
 		group:Destroy()
 	end
 

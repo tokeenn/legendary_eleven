@@ -8,6 +8,7 @@
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ClubName = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ClubName"))
 local RunService = game:GetService("RunService")
 
 local Hub = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"):WaitForChild("Hub"))
@@ -139,7 +140,7 @@ local function makeVisual(part: BasePart, radius: number, tint: Color3): Visual
 	label.TextColor3 = GOLD
 	label.TextStrokeColor3 = Color3.fromHex("0A0F1C")
 	label.TextStrokeTransparency = 0.1
-	label.Text = (part:GetAttribute("StationLabel") :: string?) or string.upper(part.Name)
+	label.Text = (part:GetAttribute("StationLabel") :: string?) or ClubName.upper(part.Name)
 	label.Parent = billboard
 	local barBack = Instance.new("Frame")
 	barBack.AnchorPoint = Vector2.new(0.5, 0)
@@ -160,6 +161,33 @@ local function makeVisual(part: BasePart, radius: number, tint: Color3): Visual
 	barFill.Parent = barBack
 
 	return { ringParts = ringParts, ringModel = ringModel, disc = disc, label = billboard, barFill = barFill }
+end
+
+-- Le pôle Entraînement fait partie des ateliers : caché (pièce, libellé, anneau) tant que la demi-finale n'est pas passée
+-- (attribut AteliersOpen posé par QuestService ; le serveur refuse aussi, StationCheck). Changement local seulement.
+local hiddenParts: { [BasePart]: boolean } = {}
+
+local function stationLocked(id: string): boolean
+	return id == "training" and player:GetAttribute("AteliersOpen") ~= true
+end
+
+local function setPartHidden(part: BasePart, hidden: boolean)
+	if (hiddenParts[part] == true) == hidden then
+		return
+	end
+	hiddenParts[part] = if hidden then true else nil
+	part.LocalTransparencyModifier = if hidden then 1 else 0
+	for _, item in part:GetDescendants() do
+		if item:IsA("BasePart") then
+			item.LocalTransparencyModifier = if hidden then 1 else 0
+		elseif item:IsA("BillboardGui") then
+			if hidden then
+				item.Enabled = false
+			elseif item.Name ~= "ZoneLabel" then
+				item.Enabled = true -- le libellé de zone se rallume seul à l'entrée
+			end
+		end
+	end
 end
 
 local function hasStationId(instance: Instance): boolean
@@ -205,6 +233,11 @@ local function collect(built: { [BasePart]: Visual }): { Zone }
 	local zones = {}
 	for _, part in candidates do
 		local id = part:GetAttribute("StationId") :: string
+		local locked = stationLocked(id)
+		setPartHidden(part, locked)
+		if locked then
+			continue
+		end
 		local station = Hub.BY_ID[id :: any]
 		local radius = if id == "bus" then Hub.BUS_ZONE_RADIUS else Hub.ZONE_RADIUS
 		local tint = if station then station.color else Color3.fromRGB(38, 230, 255)

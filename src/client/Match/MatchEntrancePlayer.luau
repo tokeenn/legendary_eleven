@@ -17,6 +17,7 @@ local UserInputService = game:GetService("UserInputService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local MatchEntrance = require(Shared:WaitForChild("Config"):WaitForChild("MatchEntrance"))
+local VenueIntroPlayer = require(script.Parent.VenueIntroPlayer)
 
 export type Walker = {
 	root: BasePart,
@@ -34,6 +35,7 @@ export type Options = {
 	center: Vector3, -- centre de la pelouse, au sol
 	axis: Vector3, -- sens d'attaque de l'équipe à domicile
 	done: () -> (),
+	started: (() -> ())?, -- appelée au début de l'entrée des joueurs (après la présentation du stade, s'il y en a une)
 }
 
 local MatchEntrancePlayer = {}
@@ -41,6 +43,16 @@ local MatchEntrancePlayer = {}
 local WAVE_AT = 0.5 -- s après le début du plan ALIGNEMENT
 local ALIGN_HOLD = 4.5 -- s de plan ALIGNEMENT une fois tout le monde arrivé (au plus tard)
 local TRAVEL_ARRIVAL_STAGGER = 0.25 -- s entre deux arrivées sur la ligne après la coupe
+-- Format 4v4 (« quick ») : entrée accélérée (marche ×1,8, plans raccourcis, tenue de ligne brève) pour tenir en ~4 s.
+local QUICK_RATE = 1.8
+local QUICK_ALIGN_HOLD = 0.8
+local QUICK_WAVE_AT = 0.2
+local QUICK_STAGGER = 0.1
+local QUICK_SHOTS: { [string]: { t: number, dur: number } } = {
+	TUNNEL = { t = 0, dur = 1 },
+	TRAVELLING = { t = 1, dur = 1.8 },
+	ALIGNEMENT = { t = 2.8, dur = 1.5 },
+}
 
 local function anim(name: string): string
 	local entry = MatchEntrance.ANIMS[name]
@@ -74,19 +86,28 @@ function MatchEntrancePlayer.available(venue: string, format: string?): boolean
 	return layout ~= nil and anim("Entree_Walk") ~= ""
 end
 
-function MatchEntrancePlayer.play(options: Options): () -> ()
+local function playEntrance(options: Options): () -> ()
 	local venue = MatchEntrance.VENUES[options.venue]
 	local layout = venue and (if options.format == "quick" then venue.quick else venue.full)
 	if not venue or not layout then
 		task.defer(options.done)
 		return function() end
 	end
-	local axis = Vector3.new(options.axis.X, 0, options.axis.Z).Unit
+	-- rot180 : stades de match du palier 1, mise en scène tournée de 180° (tunnel du côté +Z du monde).
+	if options.started then
+		options.started()
+	end
+	local axis = Vector3.new(options.axis.X, 0, options.axis.Z).Unit * (if venue.rot180 then -1 else 1)
 	local lateral = axis:Cross(Vector3.yAxis)
 	local center = options.center
 	local function world(x: number, z: number, y: number?): Vector3
 		return center + axis * x + lateral * z + Vector3.new(0, y or 0, 0)
 	end
+	local quick = options.format == "quick"
+	local rate = if quick then QUICK_RATE else 1
+	local alignHold = if quick then QUICK_ALIGN_HOLD else ALIGN_HOLD
+	local waveAt = if quick then QUICK_WAVE_AT else WAVE_AT
+	local stagger = if quick then QUICK_STAGGER else TRAVEL_ARRIVAL_STAGGER
 	local facing = (axis * layout.facing[1] + lateral * layout.facing[2]).Unit
 	local relPoints: { [string]: Vector3 } = {
 		tunnel = world(venue.tunnel[1], venue.tunnel[2]),
@@ -169,10 +190,17 @@ function MatchEntrancePlayer.play(options: Options): () -> ()
 	local shots = {}
 	for _, shot in MatchEntrance.SHOTS do
 		if relPoints[shot.rel] and shot.id ~= "COACHS" then
-			table.insert(shots, shot)
+			local quickShot = if quick then QUICK_SHOTS[shot.id] else nil
+			if quickShot then
+				local copy = table.clone(shot)
+				copy.t, copy.dur = quickShot.t, quickShot.dur
+				table.insert(shots, copy)
+			else
+				table.insert(shots, shot)
+			end
 		end
 	end
-	local speed = MatchEntrance.WALK_SPEED
+	local speed = MatchEntrance.WALK_SPEED * rate
 	local start = os.clock()
 	local finished = false
 	local cutDone = false
@@ -261,14 +289,12 @@ function MatchEntrancePlayer.play(options: Options): () -> ()
 			cutDone = true
 			for _, r in runners do
 				if not r.arrived then
-					local arrival = travelEnd
-						+ r.order * TRAVEL_ARRIVAL_STAGGER
-						+ (if r.side == "away" then 0.12 else 0)
+					local arrival = travelEnd + r.order * stagger + (if r.side == "away" then 0.12 else 0)
 					local needed = r.total - speed * (arrival - elapsed)
 					r.travelled = math.max(r.travelled, needed)
 					if not r.walking then
 						r.walking = true
-						local walk = r.walker.anim.playRaw(anim("Entree_Walk"), 0.1, 1)
+						local walk = r.walker.anim.playRaw(anim("Entree_Walk"), 0.1, rate)
 						if walk then
 							walk.Looped = true
 						end
@@ -283,9 +309,9 @@ function MatchEntrancePlayer.play(options: Options): () -> ()
 			end
 			allArrived = false
 			if not r.walking then
-				if elapsed >= r.startDelay then
+				if elapsed >= r.startDelay / rate then
 					r.walking = true
-					local walk = r.walker.anim.playRaw(anim("Entree_Walk"), 0.2, 1)
+					local walk = r.walker.anim.playRaw(anim("Entree_Walk"), 0.2, rate)
 					if walk then
 						walk.Looped = true
 					end
@@ -307,12 +333,16 @@ function MatchEntrancePlayer.play(options: Options): () -> ()
 			end
 		end
 		-- ALIGNEMENT : quand le dernier arrive (ou au plus tard 3 s après la fin du travelling).
-		if not alignStart and (allArrived or elapsed >= travelEnd + 3) and elapsed >= travelEnd then
+		if
+			not alignStart
+			and (allArrived or elapsed >= travelEnd + (if quick then 1 else 3))
+			and elapsed >= travelEnd
+		then
 			alignStart = elapsed
 		end
 		if alignStart then
 			for _, r in runners do
-				if r.arrived and not r.greeted and elapsed >= alignStart + WAVE_AT + r.greetAt then
+				if r.arrived and not r.greeted and elapsed >= alignStart + waveAt + r.greetAt / rate then
 					r.greeted = true
 					r.walker.anim.playRaw(
 						anim(if r.side == "home" then "Entree_Wave" else "Entree_Clap"),
@@ -321,7 +351,7 @@ function MatchEntrancePlayer.play(options: Options): () -> ()
 					)
 				end
 			end
-			if allArrived and elapsed >= alignStart + ALIGN_HOLD then
+			if allArrived and elapsed >= alignStart + alignHold then
 				finish()
 				return
 			end
@@ -352,6 +382,38 @@ function MatchEntrancePlayer.play(options: Options): () -> ()
 			for _, name in USED do
 				r.walker.anim.stopRaw(anim(name), 0)
 			end
+		end
+	end
+end
+
+-- Entrée complète : présentation du stade (Config/VenueIntros, ~5 s, passable) s'il y en a une, puis l'entrée des joueurs.
+-- Pendant la présentation, les joueurs sont rangés sous la pelouse (hors champ), puis placés par l'entrée.
+function MatchEntrancePlayer.play(options: Options): () -> ()
+	-- 4v4 : jamais de présentation caméra du stade (entrée directe).
+	if options.format == "quick" or not VenueIntroPlayer.available(options.venue) then
+		return playEntrance(options)
+	end
+	for _, side in { "home", "away" } do
+		for _, walker in (options.teams :: any)[side] :: { Walker } do
+			walker.root.CFrame = CFrame.new(options.center + Vector3.new(0, -290, 0))
+		end
+	end
+	local cancelled = false
+	local cancelEntrance: (() -> ())? = nil
+	local cancelIntro = VenueIntroPlayer.play({
+		venue = options.venue,
+		center = options.center,
+		done = function()
+			if not cancelled then
+				cancelEntrance = playEntrance(options)
+			end
+		end,
+	})
+	return function()
+		cancelled = true
+		cancelIntro()
+		if cancelEntrance then
+			cancelEntrance()
 		end
 	end
 end

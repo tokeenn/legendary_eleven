@@ -7,6 +7,7 @@
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ClubName = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ClubName")) -- upper() qui gère les accents
 local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 local Workspace = game:GetService("Workspace")
@@ -241,7 +242,7 @@ function MatchPlates.start(view: any)
 			plate.actor = a
 			local info = infos[a.id]
 			plate.number.Text = tostring(if info then info.number else "")
-			plate.name.Text = string.upper(a.name or view.actorName(a.id) or "")
+			plate.name.Text = ClubName.upper(a.name or view.actorName(a.id) or "")
 			plate.crest.Image = crestFor(a.side, teamNames[a.side])
 			plate.rarity = a.rarity
 			local rarity = a.rarity

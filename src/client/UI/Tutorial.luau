@@ -10,6 +10,7 @@
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ClubName = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ClubName"))
 local RunService = game:GetService("RunService")
 
 local TutorialConfig =
@@ -67,8 +68,12 @@ export type Options = {
 	resolveTarget: (target: TutorialConfig.Target) -> GuiObject?,
 	-- Renvoie la pièce d'une station du terrain (avec son attachement « Guide »), pour le guide 3D.
 	resolveStation: ((stationId: string) -> BasePart?)?,
+	-- Renvoie la pièce d'ancrage d'un PNJ du terrain (cible « npc:… »), pour le repère et le chemin.
+	resolveNpc: ((npcId: string) -> BasePart?)?,
 	-- Verrouillage du HUD : toujours désactivé (`active` = false), le joueur garde la main.
 	lockHud: (target: TutorialConfig.Target?, active: boolean) -> (),
+	-- Dernière étape validée : le tutoriel est terminé (moment fort « LE CLUB EST À TOI »).
+	onFinished: (() -> ())?,
 }
 
 export type Controller = {
@@ -176,7 +181,7 @@ function Tutorial.mount(playerGui: PlayerGui, options: Options): Controller
 	nameTag.frame.Position = UDim2.fromOffset(10, 0)
 	nameTag.frame.ZIndex = 4
 	local nameLabel = C.text({
-		text = string.upper(("%s · %s"):format(TutorialConfig.SPEAKER, TutorialConfig.SPEAKER_ROLE)),
+		text = ClubName.upper(("%s · %s"):format(TutorialConfig.SPEAKER, TutorialConfig.SPEAKER_ROLE)),
 		font = font.title,
 		size = 13,
 		color = color.white,
@@ -201,8 +206,8 @@ function Tutorial.mount(playerGui: PlayerGui, options: Options): Controller
 	stepIconRow.Parent = card
 	local stepIcon = Instance.new("ImageLabel")
 	stepIcon.BackgroundTransparency = 1
-	stepIcon.Position = UDim2.fromOffset(0, 2)
-	stepIcon.Size = UDim2.fromOffset(28, 28)
+	stepIcon.Position = UDim2.fromOffset(0, 0)
+	stepIcon.Size = UDim2.fromOffset(32, 32)
 	stepIcon.Image = UIImages.get("sprite_star") or ""
 	stepIcon.Parent = stepIconRow
 	local message =
@@ -241,10 +246,10 @@ function Tutorial.mount(playerGui: PlayerGui, options: Options): Controller
 	local edgeArrow = Instance.new("ImageLabel")
 	edgeArrow.BackgroundTransparency = 1
 	edgeArrow.Active = false
-	edgeArrow.Size = UDim2.fromOffset(44, 44)
+	edgeArrow.Size = UDim2.fromOffset(56, 56)
 	edgeArrow.AnchorPoint = Vector2.new(0.5, 0.5)
-	edgeArrow.Image = UIImages.get("sprite_chevron") or ""
-	edgeArrow.ImageColor3 = color.orange
+	-- Flèche de bord TUTO-001 v2 : pointe à droite, tournée vers la cible (remplace sprite_chevron).
+	edgeArrow.Image = UIImages.get("guide_fleche_bord") or UIImages.get("sprite_chevron") or ""
 	edgeArrow.Visible = false
 	edgeArrow.ZIndex = 6
 	edgeArrow.Parent = gui
@@ -264,7 +269,37 @@ function Tutorial.mount(playerGui: PlayerGui, options: Options): Controller
 		return TutorialConfig.get(done + 1)
 	end
 
+	-- Cible réellement désignée : celle de l'étape, sauf si le joueur n'est pas au lieu prévu (`place`).
+	-- • Étape du lobby (« Field ») depuis le Collège : bouton TERRAIN ; depuis ailleurs : bouton CARTE.
+	-- • Étape à PNJ du Collège depuis le lobby : le bus du lobby (la carte reste utilisable).
+	local function targetOf(step: TutorialConfig.Step?): TutorialConfig.Target?
+		if step == nil then
+			return nil
+		end
+		local location = player:GetAttribute("Location")
+		if step.place == "Field" and location ~= "Field" then
+			return if location == "College" then "field" else "map"
+		elseif step.place == "College" and location == "Field" and TutorialConfig.npcOf(step.target) then
+			return "station:bus"
+		end
+		return step.target
+	end
+
 	-- Icône de l'étape : cible du HUD, station du terrain, ou étoile par défaut.
+	-- Icône 3D de chaque étape (Design, CR-DESIGN-TUTO-QUETES-V2) ; repli sur l'icône de la cible.
+	local STEP_ICONS: { [string]: string } = {
+		welcome = "ico_tuto_sifflet",
+		coach = "menu_coach",
+		field = "ico_tuto_lieu",
+		gift = "ico_tuto_cadeau",
+		go_lobby = "menu_carte",
+		invocation = "menu_recrutement",
+		squad = "menu_effectif",
+		formation4 = "ico_tuto_formation",
+		match = "npc_logo_4v4",
+		quests = "menu_quetes",
+		["end"] = "ico_tuto_chapitre",
+	}
 	local function iconForTarget(target: TutorialConfig.Target?): string
 		if target == nil then
 			return UIImages.get("sprite_star") or ""
@@ -290,7 +325,7 @@ function Tutorial.mount(playerGui: PlayerGui, options: Options): Controller
 
 	local function refresh()
 		local step = currentStep()
-		options.lockHud(if step then step.target else nil, false)
+		options.lockHud(targetOf(step), false)
 		if step == nil then
 			column.Visible = false
 			return
@@ -300,7 +335,8 @@ function Tutorial.mount(playerGui: PlayerGui, options: Options): Controller
 			text = string.format(text, profile.firstName)
 		end
 		message.Text = text
-		stepIcon.Image = iconForTarget(step.target)
+		stepIcon.Image = (STEP_ICONS[step.id] and UIImages.get(STEP_ICONS[step.id]))
+			or iconForTarget(targetOf(step))
 		nextSlot.Visible = step.advance == "next"
 		nextPress.setAction(if done + 1 == #TutorialConfig.STEPS then "TERMINER" else "SUIVANT")
 		if shownStepId ~= step.id then
@@ -317,6 +353,9 @@ function Tutorial.mount(playerGui: PlayerGui, options: Options): Controller
 		sending = true
 		local completed = done
 		done += 1
+		if done >= #TutorialConfig.STEPS and options.onFinished then
+			task.defer(options.onFinished)
+		end
 		refresh()
 		task.spawn(function()
 			local ok, result = pcall(AdvanceTutorial.InvokeServer, AdvanceTutorial, completed)
@@ -342,39 +381,70 @@ function Tutorial.mount(playerGui: PlayerGui, options: Options): Controller
 	-- Flèche + nom + distance, toujours visible ; disparaît une fois le joueur arrivé (le bouton E prend le relais).
 	local marker = Instance.new("BillboardGui")
 	marker.Name = "TutorialMarker"
-	marker.Size = UDim2.fromOffset(180, 96)
+	marker.Size = UDim2.fromOffset(160, 150)
 	marker.StudsOffsetWorldSpace = Vector3.new(0, 8, 0)
-	marker.AlwaysOnTop = false -- « toujours devant » ne s'affichait pas de façon fiable
+	marker.AlwaysOnTop = false -- « toujours devant » masque le repère en Play (testé 2026-12-08) : désactivé
 	marker.LightInfluence = 0
 	marker.ResetOnSpawn = false
 	marker.Enabled = false
+	-- Halo derrière le repère : onde orange (1 → 1,6 en 1,2 s, opacité 0,8 → 0).
+	local markerHalo = Instance.new("ImageLabel")
+	markerHalo.BackgroundTransparency = 1
+	markerHalo.AnchorPoint = Vector2.new(0.5, 0.5)
+	markerHalo.Position = UDim2.new(0.5, 0, 0, 33)
+	markerHalo.Size = UDim2.fromOffset(80, 80)
+	markerHalo.Image = UIImages.get("guide_cible_halo") or ""
+	markerHalo.ImageColor3 = color.orange
+	markerHalo.ZIndex = 1
+	markerHalo.Parent = marker
+	local markerPin = Instance.new("ImageLabel")
+	markerPin.BackgroundTransparency = 1
+	markerPin.AnchorPoint = Vector2.new(0.5, 0)
+	markerPin.Position = UDim2.new(0.5, 0, 0, 0)
+	markerPin.Size = UDim2.fromOffset(64, 80)
+	markerPin.Image = UIImages.get("guide_cible") or ""
+	markerPin.ZIndex = 2
+	markerPin.Parent = marker
+	-- Icône de la station dans le disque bleu nuit (Ø 30 px), jamais teintée.
 	local markerIcon = Instance.new("ImageLabel")
 	markerIcon.BackgroundTransparency = 1
-	markerIcon.AnchorPoint = Vector2.new(0.5, 0)
-	markerIcon.Position = UDim2.new(0.5, 0, 0, 0)
-	markerIcon.Size = UDim2.fromOffset(48, 48)
+	markerIcon.AnchorPoint = Vector2.new(0.5, 0.5)
+	markerIcon.Position = UDim2.fromOffset(32, 33)
+	markerIcon.Size = UDim2.fromOffset(30, 30)
 	markerIcon.Image = UIImages.get("sprite_star") or ""
-	markerIcon.Parent = marker
+	markerIcon.ZIndex = 3
+	markerIcon.Parent = markerPin
+	-- Plaque de distance sous le repère : « 24 m » en 900i blanc (9-slice [24, 8, 156, 48]).
+	local markerPlate = Instance.new("ImageLabel")
+	markerPlate.BackgroundTransparency = 1
+	markerPlate.AnchorPoint = Vector2.new(0.5, 0)
+	markerPlate.Position = UDim2.fromOffset(80, 86)
+	markerPlate.Size = UDim2.fromOffset(90, 28)
+	markerPlate.Image = UIImages.get("guide_distance") or ""
+	markerPlate.ScaleType = Enum.ScaleType.Slice
+	markerPlate.SliceCenter = Rect.new(24, 8, 156, 48)
+	markerPlate.SliceScale = 0.5
+	markerPlate.ZIndex = 2
+	markerPlate.Parent = marker
+	local markerDistance = Instance.new("TextLabel")
+	markerDistance.BackgroundTransparency = 1
+	markerDistance.Size = UDim2.fromScale(1, 1)
+	markerDistance.FontFace = font.title
+	markerDistance.TextSize = 16
+	markerDistance.TextColor3 = color.white
+	markerDistance.ZIndex = 3
+	markerDistance.Parent = markerPlate
 	local markerTitle = Instance.new("TextLabel")
 	markerTitle.BackgroundTransparency = 1
-	markerTitle.Position = UDim2.fromOffset(0, 50)
+	markerTitle.Position = UDim2.fromOffset(0, 118)
 	markerTitle.Size = UDim2.new(1, 0, 0, 18)
 	markerTitle.FontFace = font.label
-	markerTitle.TextSize = 16
+	markerTitle.TextSize = 15
 	markerTitle.TextColor3 = color.white
 	markerTitle.TextStrokeColor3 = color.ink
 	markerTitle.TextStrokeTransparency = 0
+	markerTitle.ZIndex = 2
 	markerTitle.Parent = marker
-	local markerDistance = Instance.new("TextLabel")
-	markerDistance.BackgroundTransparency = 1
-	markerDistance.Position = UDim2.fromOffset(0, 68)
-	markerDistance.Size = UDim2.new(1, 0, 0, 16)
-	markerDistance.FontFace = font.label
-	markerDistance.TextSize = 14
-	markerDistance.TextColor3 = color.lightning
-	markerDistance.TextStrokeColor3 = color.ink
-	markerDistance.TextStrokeTransparency = 0
-	markerDistance.Parent = marker
 
 	local ARRIVED = 10 -- studs : le joueur est dans la zone de la station
 	local currentStation: BasePart? = nil
@@ -392,8 +462,10 @@ function Tutorial.mount(playerGui: PlayerGui, options: Options): Controller
 			then guideAttachment.WorldPosition
 			else station.Position
 		local distance = (root.Position - targetPosition).Magnitude
-		if marker.Parent ~= station then
-			marker.Parent = station -- copie locale : seul ce joueur voit son repère
+		-- Copie locale (seul ce joueur voit son repère), portée par l'interface : elle survit à la destruction d'un PNJ.
+		marker.Adornee = station
+		if marker.Parent ~= gui then
+			marker.Parent = gui
 		end
 		local stationId = station:GetAttribute("StationId")
 		local iconId = if type(stationId) == "string" then iconForStation(stationId) else nil
@@ -407,11 +479,26 @@ function Tutorial.mount(playerGui: PlayerGui, options: Options): Controller
 	task.spawn(function()
 		while gui.Parent do
 			local step = currentStep()
-			local stationId = if step and not suspended then TutorialConfig.stationOf(step.target) else nil
+			if
+				step
+				and step.advance == "lobbyReached"
+				and player:GetAttribute("Location") == "Field"
+				and not sending
+			then
+				advance() -- déjà au lobby quand l'étape commence (profil recalé, retour au lobby)
+				step = currentStep()
+			end
+			local guideTarget = targetOf(step)
+			local stationId = if step and not suspended then TutorialConfig.stationOf(guideTarget) else nil
+			local npcId = if step and not suspended then TutorialConfig.npcOf(guideTarget) else nil
 			local station = if stationId and options.resolveStation
 				then options.resolveStation(stationId)
+				elseif npcId and options.resolveNpc then options.resolveNpc(npcId)
 				else nil
 			local label = if station then station:GetAttribute("StationLabel") else nil
+			if station and npcId and label == nil then
+				label = if npcId == "manager" then "Lina" else "Capitaine"
+			end
 			setWorldGuide(station, if type(label) == "string" then label else nil)
 			if station and not suspended then
 				guide:setTarget(station)
@@ -426,7 +513,8 @@ function Tutorial.mount(playerGui: PlayerGui, options: Options): Controller
 	RunService.RenderStepped:Connect(function()
 		local step = currentStep()
 		local active = step ~= nil and not suspended
-		local target = if active and step and step.target then options.resolveTarget(step.target) else nil
+		local stepTarget = if active then targetOf(step) else nil
+		local target = if stepTarget then options.resolveTarget(stepTarget) else nil
 		local hasTarget = target ~= nil and target.Visible and target.AbsoluteSize.X > 0
 
 		ring.Visible = hasTarget
@@ -434,8 +522,15 @@ function Tutorial.mount(playerGui: PlayerGui, options: Options): Controller
 		column.Visible = active and (hasTarget or not dialogHidden)
 		local pulse = math.sin(os.clock() * 5)
 		if marker.Enabled then
-			local iconSize = 48 + math.floor((pulse + 1) * 2)
-			markerIcon.Size = UDim2.fromOffset(iconSize, iconSize)
+			if not Theme.reducedMotion then
+				-- Flottement ±6 px (1,6 s) et onde du halo (1,2 s) : discrets, le repère revient souvent.
+				local clock = os.clock()
+				markerPin.Position = UDim2.new(0.5, 0, 0, -6 * math.sin(clock * (2 * math.pi / 1.6)))
+				local wave = (clock % 1.2) / 1.2
+				local haloSize = 80 * (1 + 0.6 * wave)
+				markerHalo.Size = UDim2.fromOffset(haloSize, haloSize)
+				markerHalo.ImageTransparency = 0.2 + 0.8 * wave
+			end
 		end
 		-- Flèche de bord quand la cible 3D sort du champ.
 		local station = if active then currentStation else nil
@@ -456,16 +551,20 @@ function Tutorial.mount(playerGui: PlayerGui, options: Options): Controller
 			local offScreen = (not onScreen) or point.Z <= 0
 			if offScreen and direction.Magnitude > 0.001 then
 				direction = direction.Unit
-				local margin = 56
+				local margin = 68 -- 40 px du bord + demi-flèche
 				local maxX = math.max(center.X - margin, 1)
 				local maxY = math.max(center.Y - margin, 1)
 				local distanceToEdge = math.min(
 					maxX / math.max(math.abs(direction.X), 0.001),
 					maxY / math.max(math.abs(direction.Y), 0.001)
 				)
+				-- Rebond de 12 px vers la cible (période 0,7 s), coupé avec « Réduire les animations ».
+				local nudge = if Theme.reducedMotion
+					then 0
+					else (math.sin(os.clock() * (2 * math.pi / 0.7)) + 1) * 6
 				edgeArrow.Position = UDim2.fromOffset(
-					center.X + direction.X * distanceToEdge,
-					center.Y + direction.Y * distanceToEdge
+					center.X + direction.X * (distanceToEdge - 12 + nudge),
+					center.Y + direction.Y * (distanceToEdge - 12 + nudge)
 				)
 				edgeArrow.Rotation = math.deg(math.atan2(direction.Y, direction.X))
 				edgeArrow.Visible = true
@@ -508,8 +607,9 @@ function Tutorial.mount(playerGui: PlayerGui, options: Options): Controller
 				column.Position = UDim2.fromOffset(x, y)
 			end
 		else
-			-- Sans bouton à désigner : bulle discrète en bas à droite (laisse le centre de l'écran libre).
-			column.Position = UDim2.fromOffset(screen.X - bubble.X - 18, screen.Y - bubble.Y - 18)
+			-- Sans bouton à désigner : bulle discrète en bas à droite, au-dessus du bouton contextuel du HUD (laisse le centre de l'écran libre).
+			column.Position =
+				UDim2.fromOffset(screen.X - bubble.X - 18, screen.Y - bubble.Y - 140 * bubbleScale.Scale)
 		end
 	end)
 

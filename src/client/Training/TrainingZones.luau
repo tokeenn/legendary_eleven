@@ -2,6 +2,7 @@
 -- TRAIN-001 : zones des 7 ateliers de la pelouse des Tilleuls. Entrer dans la zone d'un atelier ouvre son panneau
 -- (comme les stations du hub), avec un anneau à la couleur de la stat, un disque qui respire et le nom de l'atelier.
 -- Actif seulement quand le joueur est au collège (attribut Location = "College") ; il faut ressortir pour redéclencher.
+-- Cachées tant que la demi-finale n'est pas passée (attribut AteliersOpen, posé par QuestService ; le serveur refuse aussi).
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -9,6 +10,7 @@ local RunService = game:GetService("RunService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local PlayerStats = require(Shared:WaitForChild("Config"):WaitForChild("PlayerStats"))
+local ClubName = require(Shared:WaitForChild("ClubName"))
 local TrainingDrills = require(Shared:WaitForChild("Config"):WaitForChild("TrainingDrills"))
 local Theme = require(script.Parent.Parent:WaitForChild("UI"):WaitForChild("Theme"))
 
@@ -35,6 +37,7 @@ type Zone = {
 	inside: boolean,
 	pendingUntil: number?,
 	token: number,
+	hidden: boolean, -- ateliers pas encore ouverts : anneau, disque et étiquette invisibles
 }
 
 local TrainingZones = {}
@@ -104,7 +107,7 @@ local function makeZone(drill: TrainingDrills.Drill, cframe: CFrame, folder: Fol
 	label.TextColor3 = drill.color
 	label.TextStrokeColor3 = color.night
 	label.TextStrokeTransparency = 0.1
-	label.Text = "ATELIER · " .. string.upper(PlayerStats.DISPLAY_NAME[drill.stat])
+	label.Text = "ATELIER · " .. ClubName.upper(PlayerStats.DISPLAY_NAME[drill.stat])
 	label.Parent = billboard
 
 	local barBack = Instance.new("Frame")
@@ -136,6 +139,7 @@ local function makeZone(drill: TrainingDrills.Drill, cframe: CFrame, folder: Fol
 		inside = false,
 		pendingUntil = nil,
 		token = 0,
+		hidden = false,
 	}
 end
 
@@ -213,8 +217,26 @@ function TrainingZones.start(onEnter: (drillId: string) -> (), isBlocked: (() ->
 			local blocked = isBlocked ~= nil and isBlocked()
 			local now = os.clock()
 			local breathe = 1 + 0.04 * math.sin(now * 2 * math.pi / 2.5)
+			local open = player:GetAttribute("AteliersOpen") == true
 
 			for _, zone in zones do
+				if not open then
+					if not zone.hidden then
+						zone.hidden = true
+						zone.inside = false
+						zone.pendingUntil = nil
+						zone.token += 1
+						zone.billboard.Enabled = false
+						zone.bar.Size = UDim2.fromScale(0, 1)
+						setRing(zone, 1)
+						zone.disc.Transparency = 1
+					end
+					continue
+				elseif zone.hidden then
+					zone.hidden = false
+					setRing(zone, 0.35)
+					zone.disc.Transparency = 0.88
+				end
 				if not active or not root then
 					zone.inside = false
 					zone.pendingUntil = nil

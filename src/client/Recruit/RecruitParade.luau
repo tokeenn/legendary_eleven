@@ -12,6 +12,7 @@
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ClubName = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ClubName"))
 local RunService = game:GetService("RunService")
 local StarterGui = game:GetService("StarterGui")
 local UserInputService = game:GetService("UserInputService")
@@ -300,9 +301,9 @@ function RecruitParade.play(playerGui: PlayerGui, results: { Result }): () -> ()
 		local glow = Theme.rarityGlow(def.rarity)
 		nameRibbon.set(def.displayName, glow)
 		setBarsTint(glow)
-		bannerRole.Text = string.upper(Recruitment.ROLE_NAME[def.role] or ROLE_CODE[def.role] or "")
+		bannerRole.Text = ClubName.upper(Recruitment.ROLE_NAME[def.role] or ROLE_CODE[def.role] or "")
 			.. " · "
-			.. string.upper(def.origin)
+			.. ClubName.upper(def.origin)
 		for _, child in starsSlot:GetChildren() do
 			child:Destroy()
 		end

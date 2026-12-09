@@ -3,6 +3,7 @@
 -- Tout est accordé ici (jamais par le client) ; les données vivent dans PlayerData et le profil client expose
 -- l'état pour l'UI (loginStreak, lastDailyDay, quests, groupRewardClaimed). L'UI attend les maquettes Arène.
 
+local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Config = ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config")
@@ -17,6 +18,8 @@ local CoachService = require(script.Parent.CoachService)
 
 local LiveService = {}
 
+local progressListeners: { (Player, string, number) -> () } = {}
+
 local COOLDOWN = 1 -- s entre deux actions de récompense (spam de remotes)
 local lastAt: { [number]: number } = {}
 
@@ -24,6 +27,7 @@ local function today(): number
 	return os.time() // 86400
 end
 
+-- Cooldown commun aux actions de récompense (partagé avec QuestService pour ClaimQuest).
 local function allowed(player: Player): boolean
 	local now = os.time()
 	local last = lastAt[player.UserId] or 0
@@ -70,6 +74,15 @@ local function ensureQuests(data: PlayerData.Data)
 	end
 end
 
+local function findQuest(id: string): Live.Quest?
+	for _, quest in Live.QUESTS do
+		if quest.id == id then
+			return quest
+		end
+	end
+	return nil
+end
+
 -- Appelé par les services qui font avancer une quête (ex. RecruitService pour « recrute 1 joueur »).
 -- « win » / « play » : MatchService.finish (hors entraînement).
 function LiveService.addProgress(player: Player, kind: string, amount: number)
@@ -84,18 +97,52 @@ function LiveService.addProgress(player: Player, kind: string, amount: number)
 			data.quests.progress[quest.id] = math.min(quest.target, value + amount)
 		end
 	end
+	for _, listener in progressListeners do
+		listener(player, kind, amount)
+	end
 end
 
-local function findQuest(id: string): Live.Quest?
-	for _, quest in Live.QUESTS do
-		if quest.id == id then
-			return quest
-		end
+-- Écoute les avancements (kind, quantité) : QuestService y branche « recruit » et « train » (quêtes d'histoire).
+function LiveService.onProgress(listener: (Player, string, number) -> ())
+	table.insert(progressListeners, listener)
+end
+
+-- Services partagés avec QuestService (quêtes d'histoire et de la semaine, même cooldown et même crédit).
+LiveService.allowed = allowed
+LiveService.grant = grant
+LiveService.ensureDaily = ensureQuests
+
+-- Récompense d'une quête du jour terminée, versée une seule fois. Renvoie la réponse du remote ClaimQuest.
+function LiveService.claimDaily(player: Player, questId: string, skipCooldown: boolean?): { [string]: any }
+	local data = PlayerData.get(player)
+	if not data then
+		return { ok = false, error = "not_loaded" }
 	end
-	return nil
+	ensureQuests(data)
+	local quest = findQuest(questId)
+	if not quest then
+		return { ok = false, error = "invalid" }
+	end
+	local progress = data.quests.progress[quest.id] or 0
+	if progress < quest.target then
+		return { ok = false, error = "incomplete" }
+	end
+	if data.quests.claimed[quest.id] then
+		return { ok = false, error = "claimed" }
+	end
+	if not skipCooldown and not allowed(player) then
+		return { ok = false, error = "cooldown" }
+	end
+	data.quests.claimed[quest.id] = true
+	grant(player, data, quest.reward)
+	return { ok = true, reward = quest.reward }
 end
 
 function LiveService.start()
+	Players.PlayerRemoving:Connect(function(player: Player)
+		lastAt[player.UserId] = nil
+	end)
+
 	-- Récompense de connexion : série recalculée (jour consécutif ou remise à zéro).
 	Remotes.ClaimDaily.OnServerInvoke = function(player: Player)
 		if not allowed(player) then
@@ -121,34 +168,7 @@ function LiveService.start()
 		return { ok = true, day = data.loginStreak, reward = reward }
 	end
 
-	-- Quête terminée : la récompense n'est versée qu'une fois.
-	Remotes.ClaimQuest.OnServerInvoke = function(player: Player, questId: unknown)
-		if type(questId) ~= "string" then
-			return { ok = false, error = "invalid" }
-		end
-		local data = PlayerData.get(player)
-		if not data then
-			return { ok = false, error = "not_loaded" }
-		end
-		ensureQuests(data)
-		local quest = findQuest(questId)
-		if not quest then
-			return { ok = false, error = "invalid" }
-		end
-		local progress = data.quests.progress[quest.id] or 0
-		if progress < quest.target then
-			return { ok = false, error = "incomplete" }
-		end
-		if data.quests.claimed[quest.id] then
-			return { ok = false, error = "claimed" }
-		end
-		if not allowed(player) then
-			return { ok = false, error = "cooldown" }
-		end
-		data.quests.claimed[quest.id] = true
-		grant(player, data, quest.reward)
-		return { ok = true, reward = quest.reward }
-	end
+	-- ClaimQuest (quêtes du jour, d'histoire et de la semaine) : géré par QuestService, qui appelle claimDaily.
 
 	-- Codes : un code par joueur, comparaison insensible à la casse, date de fin facultative.
 	Remotes.RedeemCode.OnServerInvoke = function(player: Player, raw: unknown)

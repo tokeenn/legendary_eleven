@@ -11,7 +11,7 @@ local FieldOpponents =
 	require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"):WaitForChild("FieldOpponents"))
 local MatchAnims =
 	require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"):WaitForChild("MatchAnims"))
-local Routes = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"):WaitForChild("Routes"))
+local Npcs = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"):WaitForChild("Npcs"))
 local UIImages =
 	require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"):WaitForChild("UIImages"))
 
@@ -24,7 +24,7 @@ local player = Players.LocalPlayer
 local FieldNPCs = {}
 
 local challengeCallback: ((id: string) -> ())? = nil
-local routesCallback: (() -> ())? = nil
+local talkCallback: ((npcId: string) -> ())? = nil
 local folder: Folder? = nil
 local built: { [string]: Model } = {}
 
@@ -125,7 +125,7 @@ local function build(o: FieldOpponents.Opponent, parent: Folder)
 
 	local prompt = Instance.new("ProximityPrompt")
 	prompt.ActionText = "DÉFIER"
-	prompt.ObjectText = "4 contre 4"
+	prompt.ObjectText = `Niveau {o.level} · 4 contre 4`
 	prompt.KeyboardKeyCode = Enum.KeyCode.E
 	prompt.HoldDuration = 0
 	prompt.MaxActivationDistance = FieldOpponents.RANGE
@@ -154,15 +154,19 @@ local function build(o: FieldOpponents.Opponent, parent: Folder)
 	built[o.id] = model
 end
 
--- PNJ des routes (Config/Routes.KEEPERS) : un PNJ ordinaire à qui on parle ; invite « PARLER », qui ouvre
--- l'arbre des routes de match 11v11 (UI/RoutesUI).
+-- PNJ à qui l'on parle (Config/Npcs) : la manager Lina (quêtes) et les PNJ des routes. Invite « PARLER » ; la touche E
+-- ouvre le dialogue (voir NpcTalk), qui passe par TalkToNpc.
 -- Modèle vierge (créateur, 2026-12-07 : « pas de modèle particulier pour l'instant, prends un modèle vierge »).
 local KEEPER_SHIRT = Color3.fromHex("A3A2A5")
 local KEEPER_SHORTS = Color3.fromHex("A3A2A5")
 
-local function buildKeeper(k: Routes.Keeper, parent: Folder)
-	local model =
-		MatchRig.build({ shirt = KEEPER_SHIRT, shorts = KEEPER_SHORTS }, "RouteKeeper_" .. k.id, "R15")
+-- Logo flottant : un par type de PNJ (routes : npc_logo_routes ; manager Lina : npc_logo_manager).
+local function buildNpc(npc: Npcs.Npc, parent: Folder)
+	local at, facing = npc.position, npc.facing
+	if not at or not facing then
+		return
+	end
+	local model = MatchRig.build({ shirt = KEEPER_SHIRT, shorts = KEEPER_SHORTS }, "Npc_" .. npc.id, "R15")
 	local root = model.PrimaryPart
 	if not root then
 		model:Destroy()
@@ -171,19 +175,23 @@ local function buildKeeper(k: Routes.Keeper, parent: Folder)
 	model.Parent = parent
 	local humanoid = model:FindFirstChildOfClass("Humanoid")
 	local height = if humanoid then humanoid.HipHeight + root.Size.Y / 2 else 3
-	local position = k.position + Vector3.new(0, height, 0)
-	root.CFrame = CFrame.lookAt(position, position + k.facing)
+	local position = at + Vector3.new(0, height, 0)
+	root.CFrame = CFrame.lookAt(position, position + facing)
 
 	local head = model:FindFirstChild("Head")
 	local anchor: BasePart = if head and head:IsA("BasePart") then head else root
-	logo(anchor, "npc_logo_routes")
+	if npc.routes then
+		logo(anchor, "npc_logo_routes")
+	else
+		logo(anchor, "npc_logo_manager")
+	end
 
 	local prompt = Instance.new("ProximityPrompt")
 	prompt.ActionText = "PARLER"
-	prompt.ObjectText = "Routes de match"
+	prompt.ObjectText = if npc.routes then "Routes de match" else "Manager"
 	prompt.KeyboardKeyCode = Enum.KeyCode.E
 	prompt.HoldDuration = 0
-	prompt.MaxActivationDistance = Routes.KEEPER_RANGE
+	prompt.MaxActivationDistance = Npcs.RANGE
 	prompt.RequiresLineOfSight = false
 	local promptPart = Instance.new("Part")
 	promptPart.Name = "PromptAnchor"
@@ -192,12 +200,12 @@ local function buildKeeper(k: Routes.Keeper, parent: Folder)
 	promptPart.CanTouch = false
 	promptPart.Transparency = 1
 	promptPart.Size = Vector3.new(2, 2, 2)
-	promptPart.CFrame = CFrame.new(k.position + Vector3.new(0, 3, 0))
+	promptPart.CFrame = CFrame.new(at + Vector3.new(0, 3, 0))
 	promptPart.Parent = model
 	prompt.Parent = promptPart
 	prompt.Triggered:Connect(function()
-		if routesCallback then
-			routesCallback()
+		if talkCallback then
+			talkCallback(npc.id)
 		end
 	end)
 
@@ -205,7 +213,7 @@ local function buildKeeper(k: Routes.Keeper, parent: Folder)
 		local anim = MatchAnimator.new(model, MatchAnims, "MatchAnims")
 		anim.play("Idle")
 	end
-	built[k.id] = model
+	built[npc.id] = model
 end
 
 -- Construit les capitaines du lieu courant ; les autres sont retirés (pas de rigs animés loin du joueur).
@@ -229,15 +237,15 @@ local function refresh()
 			built[o.id] = nil
 		end
 	end
-	for _, k in Routes.KEEPERS do
-		local model = built[k.id]
-		if k.location == location then
+	for _, npc in Npcs.LIST do
+		local model = built[npc.id]
+		if npc.location == location and npc.position then
 			if not model or not model.Parent then
-				buildKeeper(k, parent)
+				buildNpc(npc, parent)
 			end
 		elseif model then
 			model:Destroy()
-			built[k.id] = nil
+			built[npc.id] = nil
 		end
 	end
 end
@@ -249,8 +257,22 @@ local function setVisible(visible: boolean)
 	end
 end
 
-function FieldNPCs.onRoutes(callback: () -> ())
-	routesCallback = callback
+function FieldNPCs.onTalk(callback: (npcId: string) -> ())
+	talkCallback = callback
+end
+
+-- Pièce d'ancrage d'un PNJ construit (id de Config/Npcs, ou id de capitaine 4v4) : cible de guide.
+function FieldNPCs.partOf(id: string): BasePart?
+	local model = built[id]
+	local part = if model then model:FindFirstChild("PromptAnchor") else nil
+	return if part and part:IsA("BasePart") then part else nil
+end
+
+-- Tête du PNJ (cadrage de la caméra pendant un dialogue).
+function FieldNPCs.headOf(id: string): BasePart?
+	local model = built[id]
+	local head = if model then model:FindFirstChild("Head") else nil
+	return if head and head:IsA("BasePart") then head else FieldNPCs.partOf(id)
 end
 
 function FieldNPCs.onChallenge(callback: (id: string) -> ())

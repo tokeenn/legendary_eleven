@@ -104,6 +104,28 @@ local list: { Technique } = {
 		mpCost = 22,
 		longShot = true,
 	},
+	{
+		id = "imperial_triad",
+		displayName = "Triade Impériale",
+		description = "Trois tireurs en triangle qui tourne : la sphère d'énergie part d'un seul coup.",
+		kind = "Shot",
+		roles = { "FW", "MF" },
+		style = "Power",
+		power = 70,
+		mpCost = 36,
+		duoWith = 2,
+	},
+	{
+		id = "twin_thunder",
+		displayName = "Foudre Jumelle",
+		description = "Feu et foudre mêlés par deux attaquants : le tir transperce la barrière du gardien.",
+		kind = "Shot",
+		roles = { "FW", "MF" },
+		style = "Power",
+		power = 62,
+		mpCost = 30,
+		duoWith = 1,
+	},
 	-- Dribbles
 	{
 		id = "beat_drop",

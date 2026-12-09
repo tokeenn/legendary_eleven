@@ -1,6 +1,6 @@
 --!strict
 -- Révélation du logo de l'intro (UI-015, spec assets/blender/PROMPT_Studio_Logo_Intro.md § 3).
--- Le logo Legends Eleven s'assemble en interface (`UI/LogoAssembly`, rejoue l'animation Blender) : pas de vidéo
+-- Le logo Soulstrike s'assemble en interface (`UI/LogoAssembly`, rejoue l'animation Blender) : pas de vidéo
 -- possible sur le compte du créateur. API inchangée pour IntroPlayer : slam → play, exit → exit(0,45), hide → destroy,
 -- shine ne fait plus rien (étincelles et respiration du logo). « Réduire les animations » → état final direct.
 -- Dernier recours, si les planches ne sont pas téléversées : titre en texte (IntroConfig.TITLE_TEXT).
@@ -21,11 +21,11 @@ local font = Theme.Font
 
 -- Placement identique à la vidéo de référence (§ 3.2).
 local LOGO_POSITION = UDim2.fromScale(0.4949, 0.3612)
-local LOGO_WIDTH = 0.634
--- Boîte maximale : 63,4 % de la largeur en 16:9 (hauteur = largeur ÷ ratio du logo 1,4022) ; plus large que 16:9, le
+local LOGO_WIDTH = 0.504 -- 0,634 × 1,1138 ÷ 1,4022 : même hauteur qu'avant malgré le nouveau ratio
+-- Boîte maximale : 63,4 % de la largeur en 16:9 (hauteur = largeur ÷ ratio du logo 1,1138) ; plus large que 16:9, le
 -- logo se cale sur cette hauteur. `fromScale(0.634, 0)` (spec) donne une taille nulle : la contrainte de ratio fait
 -- tenir le logo DANS la taille donnée.
-local LOGO_BOX = UDim2.fromScale(LOGO_WIDTH, LOGO_WIDTH * (16 / 9) / 1.4022)
+local LOGO_BOX = UDim2.fromScale(LOGO_WIDTH, LOGO_WIDTH * (16 / 9) / 1.1138)
 local EXIT_SECONDS = 0.45
 
 export type Title = {

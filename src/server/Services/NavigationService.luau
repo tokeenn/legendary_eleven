@@ -5,7 +5,6 @@
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local RunService = game:GetService("RunService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Hub = require(Shared:WaitForChild("Config"):WaitForChild("Hub"))
@@ -15,7 +14,8 @@ local StadiumMap = require(Shared:WaitForChild("Stadium"):WaitForChild("StadiumM
 local NovaMap = require(Shared:WaitForChild("Nova"):WaitForChild("NovaMap"))
 
 local OfficeService = require(script.Parent.OfficeService)
-local PlayerData = require(script.Parent.PlayerData)
+local MatchService = require(script.Parent.MatchService)
+local NavAccess = require(script.Parent.NavAccess)
 local Remotes = require(script.Parent.Remotes)
 
 local COOLDOWN = 1
@@ -39,35 +39,6 @@ local function leaveSeat(character: Model)
 	end
 end
 
--- Niveau d'équipe = moyenne des 11 titulaires (même calcul que MatchService/le menu Histoire).
-local function teamLevel(player: Player): (number?, number)
-	local data = PlayerData.get(player)
-	if not data then
-		return nil, 0
-	end
-	local levels: { [string]: number } = {}
-	for _, owned in ipairs(data.roster) do
-		levels[owned.uid] = owned.level
-	end
-	local slots = data.lineups and data.lineups.full
-	if type(slots) ~= "table" then
-		return nil, 0
-	end
-	local total, count = 0, 0
-	for index = 1, 11 do
-		local uid = slots[index]
-		local level = if type(uid) == "string" then levels[uid] else nil
-		if level then
-			total += level
-			count += 1
-		end
-	end
-	if count < 11 then
-		return nil, count
-	end
-	return math.max(1, math.floor(total / count + 0.5)), count
-end
-
 function NavigationService.start()
 	Remotes.Navigate.OnServerInvoke = function(player: Player, pinId: unknown)
 		if type(pinId) ~= "string" then
@@ -83,19 +54,13 @@ function NavigationService.start()
 		end
 		lastMove[player] = now
 
-		-- Studio et propriétaire de l'expérience : niveau ignoré pour inspecter les lieux déjà livrés.
-		local bypassLevel = RunService:IsStudio() or player.UserId == game.CreatorId
-		if pin.requiredLevel and not bypassLevel then
-			local current, count = teamLevel(player)
-			if current == nil or current < pin.requiredLevel then
-				return {
-					ok = false,
-					error = "level_low",
-					required = pin.requiredLevel,
-					current = current,
-					lineup = count,
-				}
-			end
+		-- Pas de déplacement pendant un match ; déblocage et niveau : contrôle commun avec GoTo (NavAccess).
+		if MatchService.inMatch(player) then
+			return { ok = false, error = "in_match" }
+		end
+		local access = NavAccess.check(player, pin)
+		if not access.ok then
+			return access
 		end
 
 		if pin.location == "Office" then

@@ -27,12 +27,13 @@ LobbyMap.LIGHTING = {
 }
 
 LobbyMap.ATMOSPHERE = {
-	Density = 0.35,
-	Haze = 2,
-	Color = Color3.fromRGB(42, 53, 96),
-	Decay = Color3.fromRGB(107, 112, 128),
-	Glare = 0,
-	Offset = 0,
+	-- Brume du lobby (Design, [CR-DESIGN-MSG007] pt 6 : volume `Lobby_FogVolume` du Blender) : rend visibles les faisceaux.
+	Density = 0.32,
+	Haze = 1.6,
+	Color = Color3.fromHex("C7D2FF"),
+	Decay = Color3.fromHex("5A6A9E"),
+	Glare = 0.2,
+	Offset = 0.1,
 }
 
 LobbyMap.BLOOM = {

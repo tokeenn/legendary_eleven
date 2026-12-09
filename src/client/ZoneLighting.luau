@@ -12,6 +12,7 @@ local AcademyMap = require(Shared:WaitForChild("Academy"):WaitForChild("AcademyM
 local StadiumMap = require(Shared:WaitForChild("Stadium"):WaitForChild("StadiumMap"))
 local LobbyMap = require(Shared:WaitForChild("Lobby"):WaitForChild("LobbyMap"))
 local NovaData = require(Shared:WaitForChild("Nova"):WaitForChild("NovaData"))
+local VenueLights = require(Shared:WaitForChild("Config"):WaitForChild("VenueLights"))
 
 export type Profile = {
 	LIGHTING: { [string]: any },
@@ -28,6 +29,11 @@ local PROFILES: { [string]: Profile } = {
 	Nova = NovaData :: any,
 	-- Office : plus de profil propre — le bureau est dans le collège, il garde le jour des Tilleuls (ART-005 § 5).
 }
+-- Stades de match du palier 1 (PortGris, RanchTornado, VilleNeon, Brumenoire) : une ambiance chacun, clé = id du stade
+-- (MatchVenues.lighting). Générée depuis les *_lights.json de Design.
+for id, venue in VenueLights.VENUES do
+	PROFILES[id] = venue.profile
+end
 
 local player = Players.LocalPlayer
 

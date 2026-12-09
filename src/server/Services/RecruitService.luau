@@ -32,12 +32,20 @@ type Rarity = Rarities.Rarity
 
 local rng = Random.new()
 local lastAt: { [Player]: number } = {}
-local recruitable = PlayerCatalog.recruitable()
+-- Pool de chaque pack (Config/RecruitPacks.pool = ids de PlayerCatalog) résolu une fois au démarrage.
+local packPools: { [string]: { PlayerCatalog.PlayerDef } } = {}
 
 -- Chaque pack doit pouvoir tirer chacune de ses raretés.
 for _, pack in RecruitPacks.LIST do
+	local defs: { PlayerCatalog.PlayerDef } = {}
+	for _, playerId in pack.pool do
+		local def = PlayerCatalog.get(playerId)
+		assert(def, ("Pack %s : joueur inconnu %s"):format(pack.id, playerId))
+		table.insert(defs, def)
+	end
+	packPools[pack.id] = defs
 	if not pack.soon then
-		RarityRoll.validatePool(recruitable, function(def)
+		RarityRoll.validatePool(defs, function(def)
 			return def.rarity
 		end, pack.rates, "Pack " .. pack.id)
 	end
@@ -125,7 +133,7 @@ local function pull(data: PlayerData.Data, pack: RecruitPacks.Pack, count: numbe
 
 	local results = {}
 	for _, rarity in rarities do
-		local def = RarityRoll.pickItem(recruitable, function(d)
+		local def = RarityRoll.pickItem(packPools[pack.id], function(d)
 			return d.rarity
 		end, rarity, rng)
 		-- « NOUVEAU » au récapitulatif : aucun exemplaire de ce joueur dans l'effectif avant ce tirage.
@@ -238,6 +246,11 @@ function RecruitService.grantStarterPack(player: Player): boolean
 	if not data then
 		return false
 	end
+	-- Idempotent : offre unique. Déjà acheté = rien n'est accordé (renvoie false ; MonetizationService clôt le reçu et
+	-- compense en Prestige).
+	if data.starterBought then
+		return false
+	end
 	local pack = RecruitPacks.LIST[1]
 	if not pack or pack.soon then
 		return false
@@ -247,6 +260,7 @@ function RecruitService.grantStarterPack(player: Player): boolean
 		return false
 	end
 	local results = pull(data, pack, amount)
+	data.starterBought = true -- offre unique : plus proposée à l’achat
 	LiveService.addProgress(player, "recruit", amount)
 	data.prestige += Monetization.STARTER.prestige
 	for itemId, count in Monetization.STARTER.items do

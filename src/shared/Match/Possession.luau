@@ -171,12 +171,16 @@ function Possession.step(state: State, decide: Decide, emit: Emit): boolean
 			attacker = carrier,
 			attackerSide = side,
 			defender = keeper,
-			attackOptions = MatchSim.SHOT_ATTACK,
-			defenseOptions = MatchSim.SHOT_DEFENSE,
+			attackOptions = Interaction.withTechnique(MatchSim.SHOT_ATTACK, carrier, "Shot"),
+			defenseOptions = Interaction.withTechnique(MatchSim.SHOT_DEFENSE, keeper, "Catch"),
 		}
 		local a, d = decide(decision)
+		local attackTech = Interaction.spendTechnique(carrier, a)
+		local defenseTech = Interaction.spendTechnique(keeper, d)
 		local result = Interaction.resolve(carrier, a, keeper, d, state.rng)
 		emit({
+			attackTech = attackTech,
+			defenseTech = defenseTech,
 			type = "shot",
 			side = side,
 			shooter = carrier.id,
@@ -220,10 +224,12 @@ function Possession.step(state: State, decide: Decide, emit: Emit): boolean
 				attacker = carrier,
 				attackerSide = side,
 				defender = defender,
-				attackOptions = MatchSim.DUEL_ATTACK,
-				defenseOptions = MatchSim.DUEL_DEFENSE,
+				attackOptions = Interaction.withTechnique(MatchSim.DUEL_ATTACK, carrier, "Dribble"),
+				defenseOptions = Interaction.withTechnique(MatchSim.DUEL_DEFENSE, defender, "Block"),
 			}
 			local a, d = decide(decision)
+			local attackTech = Interaction.spendTechnique(carrier, a)
+			local defenseTech = Interaction.spendTechnique(defender, d)
 			if a == "pass" then
 				-- Passe choisie : l'IA de passes désigne le receveur ; interception possible par le défenseur.
 				local receiver = bestFieldPass(carrier, mates, opponents)
@@ -244,6 +250,8 @@ function Possession.step(state: State, decide: Decide, emit: Emit): boolean
 					defender = defender.id,
 					attack = a,
 					defense = d,
+					attackTech = attackTech,
+					defenseTech = defenseTech,
 					attackerWins = result.attackerWins,
 				})
 				if result.attackerWins then

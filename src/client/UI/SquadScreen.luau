@@ -7,6 +7,7 @@
 -- Interaction : toucher une carte du terrain (ou du banc), puis un joueur de l'effectif ; le serveur valide.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ClubName = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ClubName"))
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = Shared:WaitForChild("Config")
@@ -78,6 +79,7 @@ local ERRORS = {
 	cooldown = "Doucement, coach !",
 	not_loaded = "Chargement du dossier…",
 	invalid = "Choix refusé, réessaie.",
+	duplicate_version = "Ce personnage est déjà aligné (autre version).",
 	no_item = "Tu n'as plus cet objet.",
 	max_level = "Ce joueur est déjà au niveau maximum.",
 	network = "Erreur réseau, réessaie.",
@@ -698,7 +700,7 @@ function SquadScreen.mount(playerGui: PlayerGui): Screen
 		levelText.TextYAlignment = Enum.TextYAlignment.Center
 		levelText.ZIndex = 4
 		local name = C.text({
-			text = string.upper(def.displayName),
+			text = ClubName.upper(def.displayName),
 			font = font.title,
 			size = 22,
 			color = color.night,
@@ -781,7 +783,7 @@ function SquadScreen.mount(playerGui: PlayerGui): Screen
 		local stars = C.stars(detailLayer, Theme.RARITY_STARS[def.rarity], glow, 18, 0)
 		stars.Position = UDim2.fromOffset(170, 78)
 		local rarity = C.text({
-			text = string.upper(Theme.RARITY_NAME[def.rarity]),
+			text = ClubName.upper(Theme.RARITY_NAME[def.rarity]),
 			font = font.title,
 			size = 16,
 			color = glow,
@@ -791,7 +793,7 @@ function SquadScreen.mount(playerGui: PlayerGui): Screen
 		rarity.Position = UDim2.fromOffset(170, 104)
 		rarity.Size = UDim2.fromOffset(240, 20)
 		local style = C.text({
-			text = ("%s · %s"):format(string.upper(def.style), string.upper(def.origin or "")),
+			text = ("%s · %s"):format(ClubName.upper(def.style), ClubName.upper(def.origin or "")),
 			font = font.uiBold,
 			size = 12,
 			color = color.dim,
@@ -827,7 +829,7 @@ function SquadScreen.mount(playerGui: PlayerGui): Screen
 			statIcon.Image = UIImages.get("stat_" .. statId) or ""
 			statIcon.Parent = row
 			local statName = C.text({
-				text = string.upper(PlayerStats.DISPLAY_NAME[statId] or statId),
+				text = ClubName.upper(PlayerStats.DISPLAY_NAME[statId] or statId),
 				font = font.title,
 				size = 11,
 				color = color.white,
@@ -994,7 +996,7 @@ function SquadScreen.mount(playerGui: PlayerGui): Screen
 				row.Text = ""
 				row.Parent = scroll
 				local text = C.text({
-					text = ("%s"):format(string.upper(def.displayName)),
+					text = ("%s"):format(ClubName.upper(def.displayName)),
 					font = font.title,
 					size = 13,
 					color = color.white,
@@ -1238,7 +1240,7 @@ function SquadScreen.mount(playerGui: PlayerGui): Screen
 			local face = C.slant(holder, Vector2.new(width - 8, 28), color.night, 0.15)
 			face.frame.Position = UDim2.fromOffset(0, 0)
 			local label = C.text({
-				text = string.upper(f.displayName),
+				text = ClubName.upper(f.displayName),
 				font = font.title,
 				size = 11,
 				color = color.white,

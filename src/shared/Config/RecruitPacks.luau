@@ -4,6 +4,7 @@
 -- ⚠ PROPOSITIONS À VALIDER avec le créateur : prix en Notoriété, taux et prix Robux des packs Élite et Tournoi,
 --   seuils des garanties. Tout est ici, rien en dur ailleurs.
 
+local PlayerCatalog = require(script.Parent.PlayerCatalog)
 local Rarities = require(script.Parent.Rarities)
 
 type Rarity = Rarities.Rarity
@@ -21,7 +22,9 @@ export type Pack = {
 	accent: string, -- clé de Theme.Accent (un seul accent par écran)
 	image: string, -- clé de Config/UIImages (emblème du pack)
 	banner: string, -- clé de Config/UIImages (bannière plein cadre)
-	rates: { [Rarity]: number }, -- pourcentages, total = 100
+	pool: { string }, -- ids de Config/PlayerCatalog tirables dans ce pack (chaque rareté à taux > 0 doit y figurer)
+	rates: { [Rarity]: number }, -- taux EFFECTIFS (affichés et tirés) : taux de base, raretés vides reportées (voir plus bas)
+	baseRates: { [Rarity]: number }?, -- taux nominaux saisis ci-dessous, avant report ; renseigné au chargement
 	showcase: { Rarity }, -- raretés mises en avant à gauche (les plus hautes)
 	featured: Rarity, -- « Recrue vedette »
 	cost: { single: number, multi: number }, -- Notoriété
@@ -39,6 +42,24 @@ local RecruitPacks = {}
 RecruitPacks.MULTI_COUNT = 5
 RecruitPacks.CURRENCY = "notoriety" -- les packs se paient en Notoriété (★)
 
+-- Pools d'invocation ([MSG-021-DATA], 2026-12-08) : les porteurs des techniques remplacent les génériques.
+-- Les définitions des génériques retirés restent dans PlayerCatalog (anciens profils valides), hors pools.
+-- Remplissage provisoire (en attendant la liste complète, DATA-001) : communs et rares sans technique volée,
+-- plus un Légendaire (Zéro) pour les Tilleuls et un Mythique (Ayame) pour Élite / Tournoi, sinon ces raretés
+-- (taux affichés > 0) seraient vides.
+local FILLER_COMMON = { "lucas_perrin", "hugo_lemaire", "jules_caron" }
+local FILLER_RARE = { "nina_volkova", "aiko_hoshino", "ren_aiza", "milo_okonkwo" }
+
+local function pool(...: { string }): { string }
+	local result = {}
+	for _, part in { ... } do
+		for _, id in part do
+			table.insert(result, id)
+		end
+	end
+	return result
+end
+
 RecruitPacks.LIST = {
 	{
 		id = "tilleuls",
@@ -51,6 +72,16 @@ RecruitPacks.LIST = {
 		accent = "tilleuls",
 		image = "pack_tilleuls",
 		banner = "banner_tilleuls",
+		-- Axel Blaze, Jack Wallside, Celia Hills, Erik Eagle, Seymour Hillman (+ remplissage)
+		pool = pool(FILLER_COMMON, FILLER_RARE, {
+			"jak_wallsade",
+			"selia_hilles",
+			"seymor_hilmane",
+			"axul_braise",
+			"axul_braise_rare", -- version Rare (seulement le Cyclone Ardent)
+			"eryk_eagel",
+			-- axul_braise_mythic : déplacé dans le pack tournoi (créateur, 2026-12-08 : pas de Mythique tirable ici)
+		}),
 		rates = { Common = 70, Rare = 22, Epic = 6.5, Legendary = 1.5 },
 		showcase = { "Legendary" },
 		featured = "Legendary",
@@ -71,6 +102,12 @@ RecruitPacks.LIST = {
 		accent = "elite",
 		image = "pack_elite",
 		banner = "banner_elite",
+		-- Jude Sharp, David Samford, Daniel Hatch (+ remplissage)
+		pool = pool(
+			FILLER_COMMON,
+			FILLER_RARE,
+			{ "davyd_samfort", "danyel_hache", "judd_sharpe", "judd_sharpe_mythic" }
+		),
 		rates = { Common = 40, Rare = 38, Epic = 15, Legendary = 6, Mythic = 1 },
 		showcase = { "Mythic", "Legendary" },
 		featured = "Mythic",
@@ -87,11 +124,20 @@ RecruitPacks.LIST = {
 		tag = "PACK D'ÉVÉNEMENT",
 		title = "Grand Stade",
 		subtitle = "Tournoi national",
-		highlight = "Seul pack où la rareté Secret peut sortir",
+		highlight = "Mythique garanti en 90 tirages au plus",
 		description = "Le pack du tournoi, révélé au Grand Stade National de nuit, devant 35 000 supporters.",
 		accent = "tournoi",
 		image = "pack_tournoi",
 		banner = "banner_tournoi",
+		-- Shawn Froste, Byron Love, Paul Siddon (+ remplissage ; Silas Corvin sort du pool : recrue de quête plus tard)
+		pool = pool(FILLER_COMMON, FILLER_RARE, {
+			"pol_siddan",
+			"pol_siddan_rare",
+			"shaun_frosti",
+			"biron_lowe",
+			"biron_lowe_mythic", -- remplace Ayame
+			"axul_braise_mythic", -- venu de tilleuls (créateur, 2026-12-08)
+		}),
 		rates = { Common = 50, Rare = 30, Epic = 14, Legendary = 5, Mythic = 0.9, Secret = 0.1 },
 		showcase = { "Secret", "Mythic", "Legendary" },
 		featured = "Secret",
@@ -113,6 +159,7 @@ RecruitPacks.LIST = {
 		accent = "stadium",
 		image = "pack_cible",
 		banner = "banner_cible",
+		pool = {},
 		rates = { Common = 100 },
 		showcase = {},
 		featured = "Common",
@@ -125,9 +172,71 @@ RecruitPacks.LIST = {
 } :: { Pack }
 
 RecruitPacks.BY_ID = {} :: { [string]: Pack }
+
+-- Rareté la plus proche de `rarity` (vers le bas d'abord, puis vers le haut) qui vérifie `ok`.
+local function nearest(rarity: Rarity, ok: (Rarity) -> boolean): Rarity?
+	local index = table.find(Rarities.ORDER, rarity) :: number
+	for i = index, 1, -1 do
+		if ok(Rarities.ORDER[i]) then
+			return Rarities.ORDER[i]
+		end
+	end
+	for i = index + 1, #Rarities.ORDER do
+		if ok(Rarities.ORDER[i]) then
+			return Rarities.ORDER[i]
+		end
+	end
+	return nil
+end
+
+-- Report des raretés vides ([ROSTER_IE.md]) : le taux d'une rareté sans fiche dans le pool du pack passe à la rareté
+-- inférieure non vide (à défaut, la supérieure). Remplace `rates` par les taux effectifs et recale garanties, vedette et
+-- vitrine sur des raretés réellement tirables. Le taux affiché d'une rareté vide vaut donc 0 % et le total reste 100 %.
+local function applyEmptyRarityCarry(pack: Pack)
+	local present: { [Rarity]: boolean } = {}
+	for _, playerId in pack.pool do
+		local def = PlayerCatalog.get(playerId)
+		assert(def, ("Pack %s : joueur inconnu %s"):format(pack.id, playerId))
+		present[def.rarity] = true
+	end
+	local function inPool(rarity: Rarity): boolean
+		return present[rarity] == true
+	end
+
+	local effective: { [Rarity]: number } = {}
+	for _, rarity in Rarities.ORDER do
+		local rate = pack.rates[rarity] or 0
+		if rate > 0 then
+			local target = nearest(rarity, inPool)
+			assert(target, ("Pack %s : aucune rareté non vide dans le pool"):format(pack.id))
+			effective[target] = (effective[target] or 0) + rate
+		end
+	end
+	pack.baseRates = pack.rates
+	pack.rates = effective
+
+	local function drawable(rarity: Rarity): boolean
+		return (effective[rarity] or 0) > 0
+	end
+	pack.pity = {
+		threshold = pack.pity.threshold,
+		minRarity = nearest(pack.pity.minRarity, drawable) :: Rarity,
+	}
+	pack.multiGuarantee = nearest(pack.multiGuarantee, drawable) :: Rarity
+	pack.featured = nearest(pack.featured, drawable) :: Rarity
+	local showcase: { Rarity } = {}
+	for _, rarity in pack.showcase do
+		if drawable(rarity) then
+			table.insert(showcase, rarity)
+		end
+	end
+	pack.showcase = showcase
+end
+
 for _, pack in RecruitPacks.LIST do
 	RecruitPacks.BY_ID[pack.id] = pack
 	if not pack.soon then
+		applyEmptyRarityCarry(pack)
 		local total = 0
 		for _, rarity in Rarities.ORDER do
 			total += pack.rates[rarity] or 0

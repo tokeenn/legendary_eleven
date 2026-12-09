@@ -26,6 +26,8 @@ local Squad = require(Shared:WaitForChild("Squad"))
 local PlayerData = require(script.Parent.PlayerData)
 local Remotes = require(script.Parent.Remotes)
 local CoachService = require(script.Parent.CoachService)
+local LiveService = require(script.Parent.LiveService)
+local QuestService = require(script.Parent.QuestService)
 
 local TrainingService = {}
 
@@ -43,6 +45,9 @@ type PassSet = {
 }
 
 local lastStart: { [Player]: number } = {}
+local lastDrillStart: { [Player]: number } = {}
+-- Mini-jeu en cours par joueur : le départ est horodaté par le serveur (un seul rendu de score par départ).
+local drillRuns: { [Player]: { drillId: string, startedAt: number } } = {}
 local passCache: { [Player]: { fetchedAt: number, set: PassSet } } = {}
 
 local function findOwned(data: PlayerData.Data, uid: string): PlayerData.OwnedPlayer?
@@ -223,6 +228,13 @@ function TrainingService.start()
 		if not drill or not session or not data then
 			return { ok = false, error = "invalid" }
 		end
+		-- Ateliers cachés avant la demi-finale ; entraînement automatique ouvert par la quête des ateliers.
+		if
+			not TrainingDrills.ateliersOpen(data.questLog.done)
+			or not TrainingDrills.autoOpen(data.questLog.claimed)
+		then
+			return { ok = false, error = "locked" }
+		end
 		if not nearDrill(player, drill) then
 			return { ok = false, error = "not_at_drill" }
 		end
@@ -262,8 +274,94 @@ function TrainingService.start()
 			statPoints = session.statPoints,
 		}
 		table.insert(data.training, record)
+		LiveService.addProgress(player, "train", 1) -- quêtes « entraîne » (du jour, d'histoire, de la semaine)
 		CoachService.push(player)
 		return { ok = true, session = record, slots = slots }
+	end
+
+	-- Mini-jeu d'un atelier (quête p1_c5b_ateliers). Départ : le serveur vérifie l'ouverture des ateliers et la
+	-- proximité, puis horodate. Rendu : le client envoie seulement les instants de ses taps (s depuis son départ) ; le
+	-- serveur contrôle le délai et la forme des données, recalcule le score (TrainingDrills.score) et garde le meilleur.
+	Remotes.StartDrillGame.OnServerInvoke = function(player: Player, drillId: unknown)
+		local drill = TrainingDrills.get(drillId)
+		local data = PlayerData.get(player)
+		if not drill or not data then
+			return { ok = false, error = "invalid" }
+		end
+		local now = os.clock()
+		if now - (lastDrillStart[player] or 0) < START_COOLDOWN then
+			return { ok = false, error = "cooldown" }
+		end
+		lastDrillStart[player] = now
+		if not TrainingDrills.ateliersOpen(data.questLog.done) then
+			return { ok = false, error = "locked" }
+		end
+		if not nearDrill(player, drill) then
+			return { ok = false, error = "not_at_drill" }
+		end
+		drillRuns[player] = { drillId = drill.id, startedAt = now }
+		return { ok = true, duration = TrainingDrills.duration(drill) }
+	end
+
+	Remotes.SubmitDrillGame.OnServerInvoke = function(player: Player, drillId: unknown, taps: unknown)
+		local drill = TrainingDrills.get(drillId)
+		local data = PlayerData.get(player)
+		local run = drillRuns[player]
+		drillRuns[player] = nil -- un départ = un seul rendu
+		if not drill or not data or type(taps) ~= "table" then
+			return { ok = false, error = "invalid" }
+		end
+		if not run or run.drillId ~= drill.id then
+			return { ok = false, error = "no_run" }
+		end
+		if not TrainingDrills.ateliersOpen(data.questLog.done) then
+			return { ok = false, error = "locked" }
+		end
+		local game = TrainingDrills.GAME
+		local duration = TrainingDrills.duration(drill)
+		local elapsed = os.clock() - run.startedAt
+		if elapsed < duration - 0.5 then
+			return { ok = false, error = "too_early" } -- le mini-jeu dure `duration` : rendu impossible avant
+		elseif elapsed > duration + game.submitSlack then
+			return { ok = false, error = "expired" }
+		end
+		-- Forme des données : tableau dense de nombres finis, dans la durée du mini-jeu, en nombre limité.
+		local list = taps :: { [unknown]: unknown }
+		local clean: { number } = {}
+		local count = 0
+		for key, value in list do
+			count += 1
+			if
+				type(key) ~= "number"
+				or type(value) ~= "number"
+				or value ~= value
+				or value < 0
+				or value > duration + 1
+			then
+				return { ok = false, error = "invalid" }
+			end
+			table.insert(clean, value)
+		end
+		if count ~= #list or count > #drill.rhythm + game.maxExtraTaps then
+			return { ok = false, error = "invalid" }
+		end
+		local score = TrainingDrills.score(drill, clean)
+		local previous = data.drillBest[drill.id] or 0
+		local passed = score >= drill.targetScore
+		if score > previous then
+			data.drillBest[drill.id] = score
+		end
+		if passed then
+			QuestService.refresh(player) -- objectif « drill_score » de la quête des ateliers
+		end
+		return {
+			ok = true,
+			score = score,
+			max = TrainingDrills.maxScore(drill),
+			target = drill.targetScore,
+			best = math.max(previous, score),
+			passed = passed,
+		}
 	end
 
 	-- Boucle serveur : termine les séances des joueurs connectés (les autres attendent leur prochain chargement).
@@ -286,6 +384,8 @@ function TrainingService.start()
 
 	Players.PlayerRemoving:Connect(function(player)
 		lastStart[player] = nil
+		lastDrillStart[player] = nil
+		drillRuns[player] = nil
 		passCache[player] = nil
 	end)
 end

@@ -25,6 +25,12 @@ MatchAnims.BALL_DIAMETER = 1.111 -- studs (Match_Ball.fbx)
 -- Ballon de match usé v2 (Desktop, assets/blender/ball, 2026-12-05) : maillage Ø 1 stud + texture couleur.
 MatchAnims.BALL_MESH = "rbxassetid://98070711567689"
 MatchAnims.BALL_TEXTURE = "rbxassetid://104558534206647"
+-- Ballon officiel du tournoi « Football Frontier » (Design, Match_Ball_Frontier.fbx, modèle Open Cloud 96404458978032) :
+-- même maillage que le v2 (même id), autre texture ; la couleur et la normale viennent de son SurfaceAppearance.
+-- Branché sur tous les matchs : rien dans la config d'un match ne distingue encore le tournoi des autres.
+MatchAnims.BALL_MODEL_FRONTIER = 96404458978032
+MatchAnims.BALL_COLOR_FRONTIER = "rbxassetid://136713243041566"
+MatchAnims.BALL_NORMAL_FRONTIER = "rbxassetid://77766103218816"
 
 MatchAnims.BY_ID = {
 	Celebrate = {

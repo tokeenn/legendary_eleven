@@ -48,6 +48,7 @@ local ERRORS: { [string]: string } = {
 	cooldown = "Doucement, coach !",
 	invalid = "Requête invalide.",
 	not_at_drill = "Approche-toi de l'atelier pour lancer la séance.",
+	locked = "L'entraînement automatique s'ouvre avec la quête des ateliers.",
 	no_slot = "Tous les créneaux d'entraînement sont occupés.",
 	player_busy = "Ce joueur est déjà en séance.",
 	max_level = "Ce joueur est au niveau maximum de sa rareté.",
@@ -362,8 +363,8 @@ function TrainingPanel.mount(playerGui: PlayerGui, opts: Options): Controller
 			button.AutoButtonColor = false
 			button.BorderSizePixel = 0
 			button.BackgroundColor3 = color.nightLight
-			button.Size = UDim2.fromOffset(74, 26)
-			button.Position = UDim2.fromOffset(276 + (index - 1) * 78, 5)
+			button.Size = UDim2.fromOffset(70, 26)
+			button.Position = UDim2.fromOffset(250 + (index - 1) * 74, 5)
 			button.Parent = durationRow
 			C.corner(button, 4)
 			sessionButtons[sessionId] = button
@@ -457,8 +458,8 @@ function TrainingPanel.mount(playerGui: PlayerGui, opts: Options): Controller
 		font.uiBold,
 		10,
 		color.night,
-		UDim2.fromOffset(1050, 524),
-		UDim2.fromOffset(90, 12),
+		UDim2.fromOffset(862, 526),
+		UDim2.fromOffset(240, 12),
 		Enum.TextXAlignment.Center
 	)
 	speed.Activated:Connect(function()

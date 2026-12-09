@@ -13,7 +13,10 @@ local Players = game:GetService("Players")
 local PathfindingService = game:GetService("PathfindingService")
 local RunService = game:GetService("RunService")
 
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Theme = require(script.Parent:WaitForChild("UI"):WaitForChild("Theme"))
+local UIImages =
+	require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"):WaitForChild("UIImages"))
 
 local player = Players.LocalPlayer
 
@@ -46,8 +49,8 @@ type Sample = {
 local DEFAULTS = {
 	color = Theme.Color.orange,
 	width = 0.6,
-	length = 1.1,
-	gap = 0.9,
+	length = 1.4, -- Parts plats 0,6 × 0,05 × 1,4 (TUTO-001 v2), un tiret tous les 2 studs
+	gap = 0.6,
 	height = 0.08,
 	speed = 3.5,
 	recalcDistance = 4,
@@ -55,6 +58,10 @@ local DEFAULTS = {
 	maxDashes = 64,
 	updateHz = 30,
 }
+local DASH_THICKNESS = 0.05
+local ARROW_DASHES = 2 -- les 2 derniers tirets avant la cible : tiret-flèche
+local ARRIVAL_DIAMETER = 12 -- studs (rayon d'arrivée 6)
+local ARRIVAL_SPIN = 22.5 -- degrés par seconde (8 s par demi-tour)
 
 local GuidePath = {}
 
@@ -175,7 +182,11 @@ function GuidePath.new(options: Options?): Guide
 	folder.Name = "GuidePath"
 	folder.Parent = workspace
 
+	-- Tirets : Parts plats transparents portant un Decal (face Top) ; le grand axe de l'image suit le sens de la marche.
+	local dashImage = UIImages.get("guide_tiret")
+	local arrowImage = UIImages.get("guide_tiret_fleche")
 	local dashes: { Part } = {}
+	local dashDecals: { Decal } = {}
 	for i = 1, config.maxDashes do
 		local dash = Instance.new("Part")
 		dash.Name = "Dash"
@@ -184,16 +195,40 @@ function GuidePath.new(options: Options?): Guide
 		dash.CanTouch = false
 		dash.CanQuery = false
 		dash.CastShadow = false
-		dash.Material = Enum.Material.Neon
+		dash.Material = Enum.Material.SmoothPlastic
 		dash.Color = config.color
-		dash.Size = Vector3.new(config.width, config.height, config.length)
+		dash.Size = Vector3.new(config.width, DASH_THICKNESS, config.length)
 		dash.Transparency = 1
-		local mesh = Instance.new("SpecialMesh")
-		mesh.MeshType = Enum.MeshType.Sphere
-		mesh.Parent = dash
+		local decal = Instance.new("Decal")
+		decal.Face = Enum.NormalId.Top
+		decal.Texture = dashImage or ""
+		decal.Transparency = 1
+		decal.Parent = dash
 		dash.Parent = folder
 		dashes[i] = dash
+		dashDecals[i] = decal
 	end
+
+	-- Zone d'arrivée : Decal au sol sous la cible, qui tourne lentement.
+	local arrival = Instance.new("Part")
+	arrival.Name = "Arrival"
+	arrival.Anchored = true
+	arrival.CanCollide = false
+	arrival.CanTouch = false
+	arrival.CanQuery = false
+	arrival.CastShadow = false
+	arrival.Material = Enum.Material.SmoothPlastic
+	arrival.Transparency = 1
+	arrival.Size = Vector3.new(ARRIVAL_DIAMETER, DASH_THICKNESS, ARRIVAL_DIAMETER)
+	local arrivalDecal = Instance.new("Decal")
+	arrivalDecal.Face = Enum.NormalId.Top
+	arrivalDecal.Texture = UIImages.get("guide_arrivee") or ""
+	arrivalDecal.Transparency = 1
+	arrivalDecal.Parent = arrival
+	arrival.Parent = folder
+	local arrivalAngle = 0
+	local arrivalGoal: Vector3? = nil
+	local arrivalGround = Vector3.zero
 
 	local active = false
 	local targetPart: BasePart? = nil
@@ -207,9 +242,10 @@ function GuidePath.new(options: Options?): Guide
 	local lastUpdate = 0
 
 	local function hideDashes()
-		for _, dash in dashes do
-			dash.Transparency = 1
+		for _, decal in dashDecals do
+			decal.Transparency = 1
 		end
+		arrivalDecal.Transparency = 1
 	end
 
 	local function currentGoal(): Vector3?
@@ -277,10 +313,19 @@ function GuidePath.new(options: Options?): Guide
 				if flat.Magnitude < 0.001 then
 					flat = Vector3.new(0, 0, -1)
 				end
+				local decal = dashDecals[i]
+				-- Les 2 derniers tirets avant la cible deviennent des tirets-flèches (Part 1,2 × 0,05 × 1,2).
+				local isArrow = arrowImage ~= nil and arc > totalLength - ARROW_DASHES * spacing
+				-- Le haut de l'image d'un Decal Top regarde vers l'arrière de la Part (vérifié en Play) : demi-tour de la flèche.
 				dash.CFrame = CFrame.lookAt(position, position + flat.Unit)
-				dash.Transparency = 0.05
+					* (if isArrow then CFrame.Angles(0, math.pi, 0) else CFrame.identity)
+				dash.Size = if isArrow
+					then Vector3.new(1.2, DASH_THICKNESS, 1.2)
+					else Vector3.new(config.width, DASH_THICKNESS, config.length)
+				decal.Texture = if isArrow then arrowImage :: string else (dashImage or "")
+				decal.Transparency = 0.05
 			else
-				dash.Transparency = 1
+				dashDecals[i].Transparency = 1
 			end
 		end
 	end
@@ -300,8 +345,18 @@ function GuidePath.new(options: Options?): Guide
 			hideDashes()
 			return
 		end
+		-- Zone d'arrivée : posée au sol sous la cible (le sol est mesuré quand la cible change), elle reste visible.
+		if arrivalGoal == nil or (goal - arrivalGoal).Magnitude > 1 then
+			arrivalGoal = goal
+			arrivalGround = groundPosition(goal, ignoreList(), 0.06)
+		end
+		arrivalAngle = (arrivalAngle + delta * ARRIVAL_SPIN) % 360
+		arrival.CFrame = CFrame.new(arrivalGround) * CFrame.Angles(0, math.rad(arrivalAngle), 0)
+		arrivalDecal.Transparency = 0.1
 		if (root.Position - goal).Magnitude <= config.arriveRadius then
-			hideDashes()
+			for _, decal in dashDecals do
+				decal.Transparency = 1
+			end
 			return
 		end
 		local now = os.clock()

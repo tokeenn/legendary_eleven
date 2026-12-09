@@ -14,6 +14,11 @@ local UserInputService = game:GetService("UserInputService")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local MatchAnims = require(Shared:WaitForChild("Config"):WaitForChild("MatchAnims"))
 local MatchInteractions = require(Shared:WaitForChild("Config"):WaitForChild("MatchInteractions"))
+local SigClips =
+	require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"):WaitForChild("SigClips"))
+local Techniques =
+	require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"):WaitForChild("Techniques"))
+local SigClipPlayer = require(script.Parent.SigClipPlayer)
 local MatchSequences = require(Shared:WaitForChild("Config"):WaitForChild("MatchSequences"))
 local MatchPitch = require(Shared:WaitForChild("Match"):WaitForChild("MatchPitch"))
 local PlayShape = require(Shared:WaitForChild("Match"):WaitForChild("PlayShape"))
@@ -30,17 +35,18 @@ local Lib = {
 	Theme = require(script.Parent.Parent:WaitForChild("UI"):WaitForChild("Theme")),
 	MatchEntrancePlayer = require(script.Parent.MatchEntrancePlayer),
 	MatchReadyUI = require(script.Parent.Parent:WaitForChild("UI"):WaitForChild("MatchReadyUI")),
+	MatchIntro = require(script.Parent.Parent:WaitForChild("UI"):WaitForChild("MatchIntro")),
 }
 
 type Side = MatchPitch.Side
 
 -- Vitesses (studs/s) et réglages de mise en scène.
-local SPRINT = 14 -- ralenti trois fois (créateur, 2026-12-04 : « ralentis le jeu pour mieux le contrôler »)
-local JOG = 8.5
-local WALK = 4
-local CARRY_FAST, CARRY_SLOW = 12.5, 9 -- porteur : conduite rapide / près du but
-local BALL_SPEED = 50 -- passes lisibles à l'œil
-local SLIDE_SPEED = 14 -- studs/s (temps réel) : écartement des joueurs figés autour d'une interaction
+local SPRINT = 10.5 -- ralenti (créateur, 2026-12-04 puis 2026-12-08 : « la course est trop rapide »)
+local JOG = 6.5
+local WALK = 3.2
+local CARRY_FAST, CARRY_SLOW = 9.5, 7 -- porteur : conduite rapide / près du but
+local BALL_SPEED = 38 -- passes lisibles à l'œil
+local SLIDE_SPEED = 10 -- studs/s (temps réel) : écartement des joueurs figés autour d'une interaction
 local BOX_DEPTH = 59 -- studs : profondeur de la surface de réparation (16,5 m) sur la grande pelouse
 local CAMERA_LERP = 0.12 -- amorti du point visé (0,07/image à 30 i/s)
 -- Réalisation « production » (créateur, 2026-12-03 : « alterner entre zoom, changement d'angle et grand plan, pas un
@@ -91,7 +97,7 @@ type Actor = {
 	pace: number?, -- vitesse réelle lissée (studs/s), pilote le cycle d'animation
 	name: string?,
 	rarity: string?, -- rareté du personnage (Config/Rarities) : aura et traînée à partir d'Épique
-	speedFactor: number?, -- stat Vitesse relative aux 22 joueurs (0,8 → 1,25) : un rapide va vraiment plus vite
+	speedFactor: number?, -- stat Vitesse relative aux 22 joueurs (0,85 → 1,15) : un rapide va vraiment plus vite
 	phase: number?, -- décalage propre à chaque joueur pour les appels de balle et le mouvement sans ballon
 	trail: Trail?,
 	openSpot: Vector3?, -- espace libre choisi (démarquage)
@@ -105,6 +111,8 @@ type Actor = {
 	kinematic: boolean?, -- séquence : posé sur sa trajectoire (updatePlay), hors pilotage par cible
 	faceAt: Vector3?, -- séquence : regard imposé (passe : vers le receveur) jusqu'à faceUntil
 	faceUntil: number?,
+	rawPos: Vector3?, -- séquence : position sur la trajectoire, avant l'évitement doux
+	sepOff: Vector3?, -- séquence : décalage d'évitement (PlayTrack.separate), lissé
 }
 
 local MatchView = {}
@@ -149,7 +157,16 @@ task.spawn(function()
 		end)
 	end
 	if ok and typeof(part) == "Instance" and part:IsA("MeshPart") then
-		part.TextureID = MatchAnims.BALL_TEXTURE
+		-- Ballon officiel Football Frontier (voir MatchAnims) : même maillage que le v2, autre texture.
+		part.TextureID = MatchAnims.BALL_COLOR_FRONTIER
+		-- Studio : écrire ColorMap depuis un script client lève « lacking capability Plugin » ; sans pcall le fil mourait ici
+		-- et le ballon restait la sphère de secours. On garde alors la TextureID seule.
+		pcall(function()
+			local look = Instance.new("SurfaceAppearance")
+			look.ColorMap = MatchAnims.BALL_COLOR_FRONTIER
+			look.NormalMap = MatchAnims.BALL_NORMAL_FRONTIER
+			look.Parent = part
+		end)
 		ballLook.template = part
 	else
 		warn("[MatchView] ballon 3D indisponible, sphère de secours :", part)
@@ -624,6 +641,7 @@ local function clear()
 	lastBallPosition, tacticalFocus = nil, nil
 	local camera = workspace.CurrentCamera
 	camera.CameraType = Enum.CameraType.Custom
+	camera.FieldOfView = 70 -- les séquences de but / coup d'envoi laissaient leur champ (33,4°) à la sortie du match
 	local character = Players.LocalPlayer.Character
 	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
 	if humanoid then
@@ -1396,7 +1414,7 @@ type ActivePlay = {
 -- Trajectoires des séquences (regroupées dans une table : limite de 200 registres locaux du module).
 local PlayTrack = {
 	SAMPLE = 1.5, -- s de séquence entre deux points de la partition collective
-	MAX_SPEED = 15, -- studs/s réels : allure maximale d'un joueur hors acteurs (× sa stat Vitesse)
+	MAX_SPEED = 11, -- studs/s réels : allure maximale d'un joueur hors acteurs (× sa stat Vitesse)
 	PASS_TIME = 0.8, -- s de séquence : vol d'une passe écrite (position du ballon prévue)
 	-- Gardien battu tenu dans sa pose de plongeon jusqu'à la cinématique de but.
 	held = nil :: { actor: Actor, track: AnimationTrack }?,
@@ -1619,6 +1637,7 @@ function PlayTrack.rejoin(p: ActivePlay, only: { Actor }?)
 		end
 		local offset = a.root.Position - PlayTrack.sample(track, p.elapsed)
 		offset = Vector3.new(offset.X, 0, offset.Z)
+		a.sepOff = Vector3.zero -- absorbé par le raccord
 		if offset.Magnitude > 0.3 then
 			local total = math.max(0.6, offset.Magnitude / 12)
 			p.blend[a] = { offset = offset, left = total, total = total }
@@ -1723,6 +1742,58 @@ local function playPass(from: Actor?, to: Actor)
 	end)
 end
 
+-- Évitement doux pendant les séquences : deux joueurs sur leurs trajectoires qui passent à moins de SEQ_GAP studs
+-- s'écartent d'un décalage lissé (jamais le porteur ni un duelliste, qui servent de points fixes).
+PlayTrack.SEQ_GAP = 5
+function PlayTrack.separate(p: ActivePlay, dt: number)
+	local list: { Actor } = {}
+	local desired: { [Actor]: Vector3 } = {}
+	for _, team in teams do
+		for _, a in team do
+			table.insert(list, a)
+		end
+	end
+	local function free(a: Actor): boolean
+		return p.tracks[a] ~= nil and a.kinematic == true and a ~= carrier and not a.locked and not a.slideTo
+	end
+	for i = 1, #list do
+		for j = i + 1, #list do
+			local a, b = list[i], list[j]
+			local aFree, bFree = free(a), free(b)
+			if aFree or bFree then
+				local pa = if aFree and a.rawPos then a.rawPos else a.root.Position
+				local pb = if bFree and b.rawPos then b.rawPos else b.root.Position
+				local gap = Vector3.new(pa.X - pb.X, 0, pa.Z - pb.Z)
+				local d = gap.Magnitude
+				if d < PlayTrack.SEQ_GAP then
+					local dir = if d > 0.05 then gap.Unit else a.root.CFrame.RightVector
+					local push = dir * (PlayTrack.SEQ_GAP - d)
+					local share = if aFree and bFree then 0.5 else 1
+					if aFree then
+						desired[a] = (desired[a] or Vector3.zero) + push * share
+					end
+					if bFree then
+						desired[b] = (desired[b] or Vector3.zero) - push * share
+					end
+				end
+			end
+		end
+	end
+	for _, a in list do
+		local current = a.sepOff or Vector3.zero
+		local want = desired[a] or Vector3.zero
+		if want.Magnitude > 3.5 then
+			want = want.Unit * 3.5
+		end
+		local step = want - current
+		local maxStep = 9 * dt
+		if step.Magnitude > maxStep then
+			step = step.Unit * maxStep
+		end
+		a.sepOff = current + step
+	end
+end
+
 local function updatePlay(dt: number)
 	local p = activePlay
 	if not p then
@@ -1774,6 +1845,9 @@ local function updatePlay(dt: number)
 		action = p.data.actions[p.actionIndex]
 	end
 	-- Les 22 joueurs sur leur trajectoire.
+	if not freezeOthers then
+		PlayTrack.separate(p, dt)
+	end
 	for _, list in teams do
 		for _, a in list do
 			local track = p.tracks[a]
@@ -1800,6 +1874,11 @@ local function updatePlay(dt: number)
 					local k = b.left / b.total
 					position += b.offset * (k * k * (3 - 2 * k))
 				end
+			end
+			a.rawPos = position
+			local sepOff = a.sepOff
+			if sepOff and sepOff.Magnitude > 0.01 then
+				position = insidePitch(position + sepOff, if a.role == "GK" then 0.5 else 2)
 			end
 			local moved = Vector3.new(position.X - start.X, 0, position.Z - start.Z)
 			local speed = if dt > 0 then moved.Magnitude / dt else 0
@@ -2054,12 +2133,17 @@ local function playDataSequence(
 	local rootIndex: { [string]: number } = {}
 	local started: { [string]: boolean } = {}
 	local stopped: { [string]: boolean } = {}
+	-- Position de chacun à l'ouverture de la séquence : les acteurs la rejoignent en glissant (les données les posent
+	-- d'un coup à 18–25 studs de leur place d'avant le coup d'envoi : « positions bizarres » vues par le créateur).
+	local fromPos: { [string]: Vector3 } = {}
 	for actorName, who in cast do
 		if who then
 			who.target = who.root.Position
+			fromPos[actorName] = who.root.Position
 		end
 		rootIndex[actorName] = 1
 	end
+	local SETTLE_SEC = 0.9
 	local function update(elapsed: number)
 		local frame = seq.start + (skipFrames or 0) + elapsed * MatchSequences.FPS
 		-- Caméra : clé courante interpolée vers la suivante.
@@ -2120,6 +2204,13 @@ local function playDataSequence(
 					r0[4] + (r1[4] - r0[4]) * u
 				)
 				local rootPos = spot + Vector3.new(0, who.height, 0)
+				local from = fromPos[actorName]
+				if from and elapsed < SETTLE_SEC then
+					local s = elapsed / SETTLE_SEC
+					local k = s * s * (3 - 2 * s)
+					local blended = from:Lerp(rootPos, k)
+					rootPos = Vector3.new(blended.X, rootPos.Y, blended.Z)
+				end
 				who.root.CFrame = CFrame.lookAt(rootPos, rootPos + toDir(r0[5] + (r1[5] - r0[5]) * u))
 				who.target = rootPos
 				-- Gardien battu tenu dans sa pose de plongeon : placé par la cinématique, mais sans son clip « battu »
@@ -2178,22 +2269,54 @@ local function fieldPlayers(side: Side): { Actor }
 	return list
 end
 
-local function kickoffSequence()
+-- Acteurs de la séquence KICKOFF (données Desktop) → joueurs du match.
+function PlayTrack.kickoffCast(): { [string]: Actor? }
 	local home, away = fieldPlayers("home"), fieldPlayers("away")
-	if
-		playDataSequence("KICKOFF", "home", {
-			CapHome = home[1],
-			CapAway = away[1],
-			Striker = home[#home],
-			Home2 = home[2],
-			Home3 = home[3],
-			Away2 = away[2],
-			Away3 = away[3],
-			Keeper = teams.away[1],
-		}, function()
-			PlayTrack.cut()
-		end)
-	then
+	return {
+		CapHome = home[1],
+		CapAway = away[1],
+		Striker = home[#home],
+		Home2 = home[2],
+		Home3 = home[3],
+		Away2 = away[2],
+		Away3 = away[3],
+		Keeper = teams.away[1],
+	}
+end
+
+-- Places où la séquence KICKOFF pose ses acteurs à sa première image : la mise en place d'avant le coup d'envoi s'y
+-- rend directement (sinon ils étaient téléportés à 18–130 studs de leur poste à l'ouverture de la séquence).
+function PlayTrack.kickoffSpots(): { [Actor]: Vector3 }
+	local spots: { [Actor]: Vector3 } = {}
+	local seq = MatchSequences.SEQUENCES.KICKOFF
+	local center = MatchPitch.slotToWorld(50, 50, "home")
+	local goal = MatchPitch.goalToWorld("home")
+	if not seq or not center or not goal then
+		return spots
+	end
+	local xAxis = MatchPitch.attackDirection("home")
+	local zAxis = xAxis:Cross(Vector3.yAxis)
+	local scale = (goal - center).Magnitude / DATA_GOAL_X
+	for actorName, who in PlayTrack.kickoffCast() do
+		local data = MatchSequences.ACTORS[actorName]
+		if who and data and #data.root > 0 then
+			local list = data.root
+			local i = 1
+			while i < #list and list[i + 1][1] <= seq.start do
+				i += 1
+			end
+			local r = list[i]
+			local spot = center + xAxis * (r[2] * scale) + zAxis * (r[4] * scale)
+			spots[who] = Vector3.new(spot.X, who.root.Position.Y, spot.Z)
+		end
+	end
+	return spots
+end
+
+local function kickoffSequence()
+	if playDataSequence("KICKOFF", "home", PlayTrack.kickoffCast(), function()
+		PlayTrack.cut()
+	end) then
 		return
 	end
 	local center = MatchPitch.slotToWorld(50, 50, "home")
@@ -2424,18 +2547,22 @@ local FORMATION_TIME = 6 -- s visés pour la mise en place
 local FORMATION_MAX_SPEED = 20 -- studs/s : le gardien traverse ~150 studs depuis l'alignement
 local KICKOFF_LINE_GAP = 4 -- studs : distance minimale à la ligne médiane avant le coup d'envoi
 local matchNames: { home: string?, away: string? } = {}
+local quickFormat = false -- 4v4 : mise en place accélérée (positions proches, pas besoin de 6 s)
+local FORMATION_QUICK_WALK, FORMATION_QUICK_TIME = 9, 2.2
 
 local function beginFormation(matchId: unknown)
 	entranceActive = false
 	preKickoff = true
 	local token = entranceToken
+	local spots = PlayTrack.kickoffSpots()
 	for side, list in teams do
 		local forward = MatchPitch.attackDirection(side :: Side)
 		for _, a in list do
 			-- Poste de coup d'envoi : celui de la formation, ramené dans son propre camp (les attaquants ont leur
-			-- poste dans la moitié adverse ; au coup d'envoi, chacun reste chez soi).
-			local target = a.slot
-			if pitchCenter then
+			-- poste dans la moitié adverse ; au coup d'envoi, chacun reste chez soi). Les acteurs de la séquence de
+			-- coup d'envoi vont directement à leur place de départ de la séquence.
+			local target = spots[a] or a.slot
+			if spots[a] == nil and pitchCenter then
 				local ahead = (target - pitchCenter):Dot(forward)
 				if ahead > -KICKOFF_LINE_GAP then
 					target -= forward * (ahead + KICKOFF_LINE_GAP)
@@ -2444,8 +2571,17 @@ local function beginFormation(matchId: unknown)
 			a.target = target
 			local flat = (target - a.root.Position) * Vector3.new(1, 0, 1)
 			-- Marche sous 40 studs, course au-delà (Desktop), assez vite pour être en place en ~FORMATION_TIME s.
-			a.speed = if flat.Magnitude > 40
-				then math.clamp(flat.Magnitude / FORMATION_TIME, JOG, FORMATION_MAX_SPEED)
+			a.speed = if quickFormat
+				then math.clamp(
+					flat.Magnitude / FORMATION_QUICK_TIME,
+					FORMATION_QUICK_WALK,
+					FORMATION_MAX_SPEED
+				)
+				elseif flat.Magnitude > 40 then math.clamp(
+					flat.Magnitude / FORMATION_TIME,
+					JOG,
+					FORMATION_MAX_SPEED
+				)
 				else FORMATION_WALK
 		end
 	end
@@ -2480,7 +2616,8 @@ local function beginFormation(matchId: unknown)
 			for _, list in teams do
 				for _, a in list do
 					local flat = (a.target - a.root.Position) * Vector3.new(1, 0, 1)
-					if flat.Magnitude > ARRIVE + 0.6 then
+					-- 4v4 : sous DEPART le joueur ne repart plus (hystérésis) ; l'attendre plus bas bloquait jusqu'au délai.
+					if flat.Magnitude > (if quickFormat then DEPART else ARRIVE + 0.6) then
 						placed = false
 					end
 				end
@@ -2510,6 +2647,8 @@ local function onKickoff()
 	end
 	entranceActive, preKickoff = false, false
 	Lib.MatchReadyUI.hide()
+	Lib.MatchIntro.stop()
+	Lib.MatchIntro.kickoff() -- calque COUP D'ENVOI par-dessus la séquence de coup d'envoi
 	kickoffSequence()
 end
 
@@ -2619,7 +2758,7 @@ local function onStart(event: { [string]: any })
 		slowest, fastest = math.min(slowest, value), math.max(fastest, value)
 	end
 	for a, value in speeds do
-		a.speedFactor = if fastest > slowest then 0.8 + 0.45 * (value - slowest) / (fastest - slowest) else 1
+		a.speedFactor = if fastest > slowest then 0.85 + 0.3 * (value - slowest) / (fastest - slowest) else 1
 	end
 	-- Ballon usé v2 (maillage texturé) ; sphère de secours tant qu'il n'est pas chargé.
 	local b: BasePart
@@ -2696,6 +2835,7 @@ local function onStart(event: { [string]: any })
 		cameraFocus = center
 		snapCamera = true
 	end
+	quickFormat = event.format == "quick"
 	stepConnection = RunService.RenderStepped:Connect(step)
 	-- Streaming : le match se joue au Stade National, souvent loin du personnage (lobby). Sans ce chargement,
 	-- la caméra ne voit que du vide. On attend la zone autour du terrain avant de lancer le coup d'envoi.
@@ -2725,9 +2865,15 @@ local function onStart(event: { [string]: any })
 				teams = teams :: any,
 				center = center,
 				axis = MatchPitch.attackDirection("home"),
+				started = function()
+					if token == entranceToken then
+						Lib.MatchIntro.begin(event) -- calques VS puis compositions, par-dessus l'entrée
+					end
+				end,
 				done = function()
 					if token == entranceToken then
 						entranceCancel = nil
+						Lib.MatchIntro.stop()
 						beginFormation(event.matchId)
 					end
 				end,
@@ -2825,6 +2971,9 @@ local function onGoalNow(event: { [string]: any })
 		a.anim.play("Dejected")
 	end
 	PlayTrack.dip(function()
+		if folder == nil then
+			return -- match déjà nettoyé (événement « end » arrivé pendant le fondu) : pas de séquence, la caméra reste libre
+		end
 		goalSequence(scorers, function()
 			task.spawn(hardReset, nil)
 		end)
@@ -3748,7 +3897,64 @@ local function onV2Duel(event: { [string]: any })
 	end
 end
 
-local function onV2Shot(event: { [string]: any })
+-- Cinématique de super-technique (Config/SigClips) : jouée avant l'issue normale ; sans animation publiée
+-- (id vide) ou sans clip pour cette technique, rien ne change. Tir : clip du tireur (s'arrête sur la traînée) ;
+-- arrêt du gardien : clip réussi / raté selon l'issue. Dribble / Rempart de Fer (2 rigs) : pas encore branchés.
+local function playSigClip(
+	event: { [string]: any },
+	shooter: Actor,
+	keeper: Actor?,
+	goal: boolean,
+	after: () -> ()
+): boolean
+	local function run(
+		techId: unknown,
+		outcome: string,
+		user: Actor,
+		from: Vector3,
+		to: Vector3,
+		flip: boolean
+	): boolean
+		if type(techId) ~= "string" then
+			return false
+		end
+		local clip = SigClips.find(techId, outcome, nil)
+		local tech = Techniques.get(techId)
+		if not clip or not tech or #clip.rigs ~= 1 or not SigClipPlayer.available(clip) then
+			return false
+		end
+		local anchor = CFrame.lookAt(from, to) * (if flip then CFrame.Angles(0, math.pi, 0) else CFrame.new())
+		return SigClipPlayer.play(clip, { user :: any }, anchor, tech.displayName, after)
+	end
+	if
+		keeper
+		and run(
+			event.defenseTech,
+			if goal then "fail" else "success",
+			keeper,
+			keeper.root.Position,
+			shooter.root.Position,
+			false
+		)
+	then
+		return true
+	end
+	if
+		run(
+			event.attackTech,
+			"success",
+			shooter,
+			shooter.root.Position,
+			if keeper then keeper.root.Position else shooter.root.Position + Vector3.zAxis,
+			true
+		)
+	then
+		return true
+	end
+	return false
+end
+
+local function onV2ShotNormal(event: { [string]: any })
 	local shooter = actorForId(event.shooter)
 	local keeper = actorForId(event.keeper)
 	if not shooter then
@@ -3780,6 +3986,21 @@ local function onV2Shot(event: { [string]: any })
 			keeper.anim.play("Receive")
 		end)
 	end
+end
+
+local function onV2Shot(event: { [string]: any })
+	local shooter = actorForId(event.shooter)
+	local keeper = actorForId(event.keeper)
+	if shooter and (event.attackTech ~= nil or event.defenseTech ~= nil) then
+		if
+			playSigClip(event, shooter, keeper, event.goal == true, function()
+				onV2ShotNormal(event)
+			end)
+		then
+			return
+		end
+	end
+	onV2ShotNormal(event)
 end
 
 -- Décision (duel au ralenti) encore ouverte sur ce porteur ? Une passe ou une interception la conclut : sans

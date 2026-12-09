@@ -13,6 +13,7 @@ local TweenService = game:GetService("TweenService")
 local Academy = ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Academy")
 local AcademyData = require(Academy:WaitForChild("AcademyData"))
 local AcademyMap = require(Academy:WaitForChild("AcademyMap"))
+local IntroCharacter = require(script.Parent:WaitForChild("IntroCharacter"))
 local ZoneLighting = require(script.Parent.Parent:WaitForChild("ZoneLighting"))
 local UI = script.Parent.Parent:WaitForChild("UI")
 local Theme = require(UI:WaitForChild("Theme"))
@@ -89,6 +90,20 @@ local function glowColor(base: Color3, factor: number): Color3
 	return base:Lerp(Color3.new(1, 1, 1), math.min((factor - 1) * 0.5, 0.6))
 end
 
+-- Le bus de retour (garé derrière le point d'apparition) ne doit pas apparaître dans l'intro : invisible
+-- côté client pendant l'animation, rendu ensuite.
+local function setBusHidden(map: Model, hidden: boolean)
+	local bus = map:FindFirstChild("TeamBus")
+	if not bus then
+		return
+	end
+	for _, part in bus:GetDescendants() do
+		if part:IsA("BasePart") then
+			part.LocalTransparencyModifier = if hidden then 1 else 0
+		end
+	end
+end
+
 local function setCoreGui(enabled: boolean)
 	pcall(function()
 		StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.All, enabled)
@@ -147,6 +162,15 @@ function AcademyIntro.play(playerGui: PlayerGui): boolean
 	skipButton.ZIndex = 13
 	skipButton.Activated:Connect(function()
 		skipped = true
+	end)
+
+	local characterHandle = IntroCharacter.hide()
+	setBusHidden(map, true)
+	-- Un bus qui se charge (streaming) en cours d'intro reste masqué aussi.
+	local busWatcher = map.DescendantAdded:Connect(function(instance)
+		if instance:IsA("BasePart") and instance:FindFirstAncestor("TeamBus") then
+			instance.LocalTransparencyModifier = 1
+		end
 	end)
 
 	-- Masque le reste de l'interface pendant l'intro.
@@ -222,6 +246,9 @@ function AcademyIntro.play(playerGui: PlayerGui): boolean
 		grade.Brightness = 0
 	end
 	skipSlot.Visible = false
+	busWatcher:Disconnect()
+	characterHandle.restore()
+	setBusHidden(map, false) -- sous le fondu au noir : le bus réapparaît, droit, sur le terrain
 	task.delay(0.15, function()
 		TweenService:Create(fade, TweenInfo.new(0.6), { BackgroundTransparency = 1 }):Play()
 		task.wait(0.7)

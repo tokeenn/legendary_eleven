@@ -25,6 +25,8 @@ local levelBypassed = RunService:IsStudio() or player.UserId == game.CreatorId
 export type Options = {
 	getTeamLevel: () -> number?,
 	onNavigate: (pin: Navigation.Pin) -> (),
+	-- Épingles ouvertes par une condition `unlock` (profil : navUnlocked) ; relu à chaque ouverture de la carte.
+	getUnlocked: (() -> { [string]: boolean }?)?,
 }
 
 export type Controller = {
@@ -194,8 +196,9 @@ function NavigationMap.mount(playerGui: PlayerGui, options: Options): Controller
 	partButton.frame.ZIndex = 7
 
 	local backButton = C.button(panel, "B · RETOUR", color.nightLight, 20)
-	backButton.Position = UDim2.fromOffset(18, 446)
-	backButton.Size = UDim2.fromOffset(320, 46)
+	local backHolder = backButton.Parent :: GuiObject
+	backHolder.Position = UDim2.fromOffset(18, 446)
+	backHolder.Size = UDim2.fromOffset(320, 52)
 	backButton.ZIndex = 7
 
 	local legend = Instance.new("Frame")
@@ -243,6 +246,7 @@ function NavigationMap.mount(playerGui: PlayerGui, options: Options): Controller
 	local views: { [string]: PinView } = {}
 	local selected: Navigation.Pin? = nil
 	local currentId: string? = nil
+	local unlocked: { [string]: boolean } = {}
 	local pulseConnection: RBXScriptConnection? = nil
 
 	local function effectiveState(pin: Navigation.Pin): string
@@ -251,6 +255,10 @@ function NavigationMap.mount(playerGui: PlayerGui, options: Options): Controller
 		end
 		if pin.state == "current" then
 			return "open"
+		end
+		if pin.unlock then
+			-- Épingle à condition : ouverte par le serveur (navUnlocked), le niveau n'est pas contourné.
+			return if pin.state == "locked" and unlocked[pin.id] then "open" else pin.state
 		end
 		if pin.state == "locked" and levelBypassed then
 			return "open"
@@ -271,7 +279,9 @@ function NavigationMap.mount(playerGui: PlayerGui, options: Options): Controller
 					else ""
 				view.icon.Visible = state ~= "soon"
 				view.badge.Visible = state == "locked" or state == "soon"
-				view.badge.Text = if state == "locked" then ("NIV. %d"):format(pin.level) else "BIENTÔT"
+				view.badge.Text = if state == "locked"
+					then (if pin.unlock then "VERROUILLÉ" else ("NIV. %d"):format(pin.level))
+					else "BIENTÔT"
 				view.badge.TextColor3 = if state == "locked" then color.white else color.dim
 				view.label.TextColor3 = if state == "current" or state == "open"
 					then color.white
@@ -427,6 +437,8 @@ function NavigationMap.mount(playerGui: PlayerGui, options: Options): Controller
 
 	local function open()
 		currentId = currentPinId()
+		local getUnlocked = options.getUnlocked
+		unlocked = if getUnlocked then getUnlocked() or {} else {}
 		gui.Enabled = true
 		fit()
 		local target = currentId and Navigation.BY_ID[currentId] or Navigation.PINS[1]

@@ -11,6 +11,7 @@ local UserInputService = game:GetService("UserInputService")
 local Config = ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config")
 local UIImages = require(Config:WaitForChild("UIImages"))
 local Routes = require(Config:WaitForChild("Routes"))
+local Npcs = require(Config:WaitForChild("Npcs"))
 
 local Theme = require(script.Parent:WaitForChild("Theme"))
 
@@ -171,15 +172,18 @@ local function button(
 end
 
 export type Handle = {
-	open: () -> (),
+	open: (npcId: string?) -> (),
+	-- Ouvre sur une route (et sa branche en cours : sélection du nœud « open ») ; ids inconnus = ouverture normale.
+	openAt: (routeId: string?, branchIndex: number?, npcId: string?) -> (),
 	close: () -> (),
 	isOpen: () -> boolean,
+	onClosed: (callback: () -> ()) -> (),
 	onPlay: (callback: (routeId: string, nodeId: string) -> ()) -> (),
 }
 
 function RoutesUI.mount(
 	playerGui: PlayerGui,
-	getRoutes: () -> any,
+	getRoutes: (npcId: string?) -> any,
 	claimChest: (string, string) -> any
 ): Handle
 	local gui = Instance.new("ScreenGui")
@@ -286,6 +290,7 @@ function RoutesUI.mount(
 	local playCallback: ((string, string) -> ())? = nil
 	local pulses: { Tween } = {}
 	local busy = false
+	local askedNpc: string? = nil -- PNJ des routes à qui l'on parle : le serveur ne renvoie que ses routes
 
 	local function stopPulses()
 		for _, t in pulses do
@@ -309,6 +314,32 @@ function RoutesUI.mount(
 	end
 
 	local render: () -> ()
+
+	-- Une route invisible (conditions de visibilité non remplies) n'a pas d'onglet.
+	local closedHint = ""
+	local function visibleRoutes(list: { any }): { any }
+		local out = {}
+		closedHint = ""
+		local npc = Npcs.get(askedNpc)
+		local allowed: { string }? = if npc then npc.routeIds else nil
+		for _, route in list do
+			if route.visible ~= false and (allowed == nil or table.find(allowed, route.id) ~= nil) then
+				table.insert(out, route)
+			elseif
+				route.visible == false
+				and closedHint == ""
+				and (allowed == nil or table.find(allowed, route.id) ~= nil)
+			then
+				-- Condition lisible pour une route encore fermée (premier prérequis non rempli).
+				local def = Routes.BY_ID[route.id]
+				local first = if def then def.visible[1] else nil
+				if first then
+					closedHint = `{Routes.conditionText(first)} pour ouvrir {route.name or "cette route"}.`
+				end
+			end
+		end
+		return out
+	end
 
 	local function reached(entry: any): boolean
 		local s = entry.state
@@ -451,22 +482,41 @@ function RoutesUI.mount(
 				22,
 				Theme.ChestHalo[rarity] or Theme.Color.white
 			)
-			local hint = if entry.state == "locked" or entry.state == "unknown"
-				then (if b.unlockName
-					then `Gagne {b.unlockName} pour ouvrir la branche {b.index}`
-					else "Termine la branche précédente pour l'ouvrir")
+			local lockedBranch = entry.state == "locked" or entry.state == "unknown"
+			local hint = if lockedBranch
+				then (if b.unlockText then b.unlockText else "Termine la branche précédente pour l'ouvrir")
 				elseif entry.state == "next" then "Gagne le match précédent pour le jouer"
 				elseif entry.state == "done" then "Déjà gagné : rejouer pour améliorer la note"
 				else "Gagne ce match pour avancer sur la branche"
-			text(
-				detailLayer,
-				hint,
-				Vector2.new(left, 800),
-				Vector2.new(width, 34),
-				Theme.Font.body,
-				20,
-				Theme.RouteColor.label
-			)
+			if lockedBranch and type(b.conditions) == "table" and #b.conditions > 0 then
+				-- Toutes les conditions d'ouverture, remplies en vert (venues de RouteService).
+				local lines = {}
+				for _, condition in b.conditions do
+					local color = if condition.met then Theme.RouteColor.won else Theme.RouteColor.label
+					table.insert(lines, `<font color="#{color:ToHex()}">• {condition.text}</font>`)
+				end
+				local list = text(
+					detailLayer,
+					table.concat(lines, "\n"),
+					Vector2.new(left, 788),
+					Vector2.new(width, 58),
+					Theme.Font.body,
+					18,
+					Theme.RouteColor.label
+				)
+				list.RichText = true
+				list.TextYAlignment = Enum.TextYAlignment.Top
+			else
+				text(
+					detailLayer,
+					hint,
+					Vector2.new(left, 800),
+					Vector2.new(width, 34),
+					Theme.Font.body,
+					20,
+					Theme.RouteColor.label
+				)
+			end
 			local playable = entry.state == "open" or entry.state == "done"
 			local play = button(
 				detailLayer,
@@ -545,7 +595,7 @@ function RoutesUI.mount(
 				local ok, result = pcall(claimChest, route.id, entry.id)
 				busy = false
 				if ok and type(result) == "table" and result.ok and type(result.routes) == "table" then
-					routes = result.routes
+					routes = visibleRoutes(result.routes)
 					render()
 				end
 			end)
@@ -774,6 +824,20 @@ function RoutesUI.mount(
 		local route = routes[currentRoute]
 		renderTabs()
 		if not route then
+			mapLayer:ClearAllChildren()
+			detailLayer:ClearAllChildren()
+			text(
+				mapLayer,
+				if closedHint ~= ""
+					then closedHint
+					else "Aucune route n'est encore ouverte. Avance dans les quêtes de la manager !",
+				Vector2.new(260, 420),
+				Vector2.new(1400, 80),
+				Theme.Font.body,
+				34,
+				Theme.RouteColor.label,
+				Enum.TextXAlignment.Center
+			)
 			return
 		end
 		if not selectedId or not find(route, selectedId) then
@@ -784,17 +848,54 @@ function RoutesUI.mount(
 	end
 
 	local handle: Handle
+	local closedCallback: (() -> ())? = nil
 	local function close()
+		local wasOpen = gui.Enabled
 		gui.Enabled = false
 		stopPulses()
+		if wasOpen and closedCallback then
+			closedCallback()
+		end
 	end
 	handle = {
-		open = function()
-			local ok, result = pcall(getRoutes)
+		open = function(npcId)
+			askedNpc = npcId
+			local ok, result = pcall(getRoutes, npcId)
 			if not ok or type(result) ~= "table" or not result.ok then
 				return
 			end
-			routes = result.routes
+			routes = visibleRoutes(result.routes)
+			currentRoute = math.min(currentRoute, math.max(1, #routes))
+			gui.Enabled = true
+			render()
+		end,
+		openAt = function(routeId, branchIndex, npcId)
+			askedNpc = npcId
+			local ok, result = pcall(getRoutes, npcId)
+			if not ok or type(result) ~= "table" or not result.ok then
+				return
+			end
+			routes = visibleRoutes(result.routes)
+			currentRoute = 1
+			selectedId = nil
+			for index, route in routes do
+				if route.id == routeId then
+					currentRoute = index
+				end
+			end
+			local route = routes[currentRoute]
+			if route and branchIndex then
+				for _, b in route.branches do
+					if b.index == branchIndex then
+						for _, item in b.items do
+							if item.kind == "match" and item.state == "open" then
+								selectedId = item.id
+								break
+							end
+						end
+					end
+				end
+			end
 			gui.Enabled = true
 			render()
 		end,
@@ -802,17 +903,18 @@ function RoutesUI.mount(
 		isOpen = function()
 			return gui.Enabled
 		end,
+		onClosed = function(callback)
+			closedCallback = callback
+		end,
 		onPlay = function(callback)
 			playCallback = callback
 		end,
 	}
 	closeButton.Activated:Connect(close)
-	-- (Le voile ne ferme pas : un clic dans un vide du panneau le traverserait.)
-	UserInputService.InputBegan:Connect(function(input, processed)
+	-- (Le voile ne ferme pas : un clic dans un vide du panneau le traverserait.) Échap est « traité » par Roblox : on ne filtre pas processed.
+	UserInputService.InputBegan:Connect(function(input)
 		if
-			gui.Enabled
-			and not processed
-			and (input.KeyCode == Enum.KeyCode.Escape or input.KeyCode == Enum.KeyCode.ButtonB)
+			gui.Enabled and (input.KeyCode == Enum.KeyCode.Escape or input.KeyCode == Enum.KeyCode.ButtonB)
 		then
 			close()
 		end

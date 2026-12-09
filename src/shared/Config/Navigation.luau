@@ -16,7 +16,8 @@ export type Pin = {
 	color: Color3,
 	screen: Vector2, -- position de l'épingle dans le repère 1280×720
 	location: string?, -- "Field" | "Office" | "Academy" | "Stadium" (nil = bientôt)
-	requiredLevel: number?, -- refus serveur si le niveau d'équipe est inférieur (nil = ouvert)
+	requiredLevel: number?, -- refus serveur si le niveau d'équipe est inférieur (nil = pas de niveau requis)
+	unlock: string?, -- condition de déblocage : "story:<équipe>" (battue) ou "quest:<id>" (lancée ou terminée) ; nil = aucune
 	image: string?, -- clé Config/UIImages de la miniature
 	recruitment: string, -- ligne « recrutement » du panneau
 }
@@ -56,11 +57,11 @@ Navigation.PINS = {
 		name = "ACADÉMIE D'ÉLITE",
 		sub = "Recrutement prestige · stade de verre",
 		level = 10,
-		state = "open",
+		state = "locked", -- ouverte par la quête de repérage (unlock)
 		color = Color3.fromHex("E9B949"),
 		screen = Vector2.new(645.4, 259.2),
 		location = "Academy",
-		requiredLevel = 10,
+		unlock = "quest:p1_c3b_academie",
 		image = "travel_academy",
 		recruitment = "Packs prestige",
 	},
@@ -73,7 +74,7 @@ Navigation.PINS = {
 		color = Color3.fromHex("9B5CF0"),
 		screen = Vector2.new(811.9, 365.0),
 		location = "Stadium",
-		requiredLevel = 20,
+		unlock = "story:academie_elite", -- victoire contre l'Académie d'Élite (finale régionale)
 		image = "travel_stadium",
 		recruitment = "Pas de tirage ici",
 	},
@@ -81,12 +82,12 @@ Navigation.PINS = {
 		id = "nova",
 		name = "STADE INVASION NOVA",
 		sub = "Stade du boss · statue oni",
-		level = 45,
+		level = 99,
 		state = "locked",
 		color = Color3.fromHex("C13BFF"),
 		screen = Vector2.new(752.0, 132.0),
 		location = "Nova",
-		requiredLevel = 45,
+		requiredLevel = 99,
 		image = "travel_stadium",
 		recruitment = "—",
 	},
@@ -115,6 +116,46 @@ Navigation.PINS = {
 Navigation.BY_ID = {} :: { [DestinationId]: Pin }
 for _, pin in Navigation.PINS do
 	Navigation.BY_ID[pin.id] = pin
+end
+
+-- Contexte du déblocage (rempli côté serveur par NavigationService) : équipes battues, quêtes terminées / lancées.
+export type UnlockContext = {
+	storyBeaten: { [string]: boolean },
+	questsDone: { [string]: boolean },
+	questsActive: { [string]: boolean },
+}
+
+-- Condition `unlock` remplie ? (« quest: » = quête lancée ou terminée : le repérage se termine en arrivant sur le lieu.)
+function Navigation.unlockMet(pin: Pin, context: UnlockContext): boolean
+	local condition = pin.unlock
+	if condition == nil then
+		return true
+	end
+	local kind, id = string.match(condition, "^(%a+):(.+)$")
+	if kind == "story" and id then
+		return context.storyBeaten[id] == true
+	elseif kind == "quest" and id then
+		return context.questsDone[id] == true or context.questsActive[id] == true
+	end
+	return false
+end
+
+-- Lieux débloqués d'un joueur (id de l'épingle -> true) d'après ses données (PlayerData : storyBeaten, questLog).
+function Navigation.unlockedFor(
+	storyBeaten: { [string]: boolean },
+	done: { [string]: boolean },
+	active: { [string]: any }
+): { [string]: boolean }
+	local active_: { [string]: boolean } = {}
+	for id in active do
+		active_[id] = true
+	end
+	local context: UnlockContext = { storyBeaten = storyBeaten, questsDone = done, questsActive = active_ }
+	local result: { [string]: boolean } = {}
+	for _, pin in Navigation.PINS do
+		result[pin.id] = Navigation.unlockMet(pin, context)
+	end
+	return result
 end
 
 -- Épingle du lieu courant d'après l'attribut Location.

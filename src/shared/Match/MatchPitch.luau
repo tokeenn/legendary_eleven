@@ -26,7 +26,7 @@ local GOAL_MARGIN = 10
 function MatchPitch.setStadium(name: string, format: string?)
 	venue = MatchVenues.LIST[name] or MatchVenues.LIST.NationalStadium
 	MatchPitch.STADIUM = venue.id
-	local quick = format == "quick"
+	local quick = format == "quick" and venue.court ~= true -- un terrain 4v4 dédié est déjà à la bonne taille
 	halfLength = venue.halfLength * (if quick then MatchVenues.QUICK_SCALE.length else 1)
 	halfWidth = venue.halfWidth * (if quick then MatchVenues.QUICK_SCALE.width else 1)
 end

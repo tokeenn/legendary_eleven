@@ -8,6 +8,7 @@
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ClubName = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ClubName"))
 local TweenService = game:GetService("TweenService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
@@ -351,10 +352,10 @@ local function openMenu()
 	local primary = {
 		button = partir.button,
 		setAction = function(text: string)
-			partir.setAction(string.upper(text))
+			partir.setAction(ClubName.upper(text))
 		end,
 		setCost = function(text: string?, _: boolean?)
-			partir.setCost(if text then string.upper(text) else "")
+			partir.setCost(if text then ClubName.upper(text) else "")
 		end,
 		setEnabled = partir.setEnabled,
 	}

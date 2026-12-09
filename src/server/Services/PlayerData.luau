@@ -24,6 +24,7 @@ local Tutorial =
 	require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"):WaitForChild("Tutorial"))
 local Rarities =
 	require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"):WaitForChild("Rarities"))
+local Quests = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"):WaitForChild("Quests"))
 local Squad = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Squad"))
 
 export type IdentityKind = "school" | "surname"
@@ -54,6 +55,19 @@ export type TrainingSession = {
 	statPoints: number, -- DATA-002 : points de stat gagnés à la fin (0 tant que la collecte n'est pas livrée)
 }
 
+-- Quêtes d'histoire et de la semaine, cadeaux d'invocation, dialogues vus (QuestService, Config/Quests).
+-- Progression par quête : `obj` = objectif courant (1 à #objectives), `n` = compteur de cet objectif.
+-- Terminée (`done`) = tous les objectifs remplis ; réclamée (`claimed`) = récompense versée.
+export type QuestLog = {
+	active: { [string]: { obj: number, n: number } },
+	done: { [string]: boolean },
+	claimed: { [string]: boolean },
+	tracked: string, -- quête suivie (une seule) ; "" = aucune
+	week: number, -- semaine UTC courante (les quêtes de la semaine sont remises à zéro au changement)
+	seen: { [string]: boolean }, -- PNJ déjà parlés (npcId), nouvelle route vue (« route:<id> »)
+	gifts: { tutorial: boolean, level5: boolean }, -- invocations offertes déjà versées
+}
+
 export type Data = {
 	version: number,
 	roster: { OwnedPlayer },
@@ -62,6 +76,8 @@ export type Data = {
 	packPity: { [string]: number },
 	-- Achats Robux déjà accordés (PurchaseId → true) : un reçu n'est jamais accordé deux fois.
 	receipts: { [string]: boolean },
+	-- Ordre des reçus (tableau dense, du plus ancien au plus récent) : sert à plafonner `receipts` (200 derniers).
+	receiptOrder: { string },
 	-- Objets d'XP possédés (Config/XpItems : id → quantité).
 	inventory: { [string]: number },
 	-- Jour (os.time() // 86400, UTC) de la dernière « première victoire du jour » (XP ×2).
@@ -71,6 +87,7 @@ export type Data = {
 	titles: { [string]: number },
 	titlePity: number,
 	starterGranted: boolean,
+	starterBought: boolean, -- pack de démarrage acheté (offre unique)
 	starterSeen: boolean, -- pack de démarrage proposé une fois après le tutoriel (SHOP-001)
 	-- LIVE-001 : connexion 7 jours, quêtes du jour, codes utilisés, bonus de groupe.
 	loginStreak: number, -- jour du calendrier (1 à 7)
@@ -78,6 +95,7 @@ export type Data = {
 	quests: { day: number, progress: { [string]: number }, claimed: { [string]: boolean } },
 	usedCodes: { [string]: boolean },
 	groupRewardClaimed: boolean,
+	questLog: QuestLog,
 	firstName: string?, -- choisi à la création, définitif (nil = création pas encore faite)
 	clubName: string?, -- nom du club choisi à l'onboarding (ONBOARD-001, nil = pas encore)
 	crestId: string?, -- écusson du club (Config/Crests, nil = pas encore)
@@ -97,17 +115,26 @@ export type Data = {
 	-- Formation choisie par format (Config/Formations, id validé par le serveur ; DATA-001).
 	formations: { quick: string, full: string },
 	kit: string, -- maillot porté (Config/Kits ; validé par le serveur)
+	tutorialFlags: { duelHint: boolean }, -- drapeaux du tutoriel : bulle d'aide du 1er duel déjà montrée
 	tutorialStep: number, -- nombre d'étapes du tutoriel terminées (Config/Tutorial)
+	tutorialMigrated: boolean, -- déroulé du 2026-12-08 (étape go_lobby insérée) appliqué à tutorialStep
 	introSeen: boolean, -- intro de première connexion déjà vue (ou passée)
 	matchCamera: string, -- caméra de match choisie : "production" | "tactical" | "free" (MATCH-004)
 	-- Ateliers d'entraînement des Tilleuls en cours (TRAIN-001), tableau dense.
 	training: { TrainingSession },
+	-- Meilleur score du mini-jeu de chaque atelier (id Config/TrainingDrills → score, validé par le serveur).
+	drillBest: { [string]: number },
+	-- Tutos des chapitres clés déjà montrés (id Config/ChapterTutos → true) : chacun ne s'affiche qu'une fois.
+	chapterTutos: { [string]: boolean },
 }
 
 -- Les tests en Studio écrivent dans une base séparée : ils ne touchent jamais aux vraies données.
 local STORE_NAME = if RunService:IsStudio() then "PlayerProfiles_Studio" else "PlayerProfiles_v1"
 
 local STARTING_SPINS = 10
+
+-- Index (1-based) de l'étape « go_lobby » dans Config/Tutorial.STEPS (migration des profils existants).
+local TUTORIAL_GO_LOBBY_INDEX = 5
 
 local function defaultData(): Data
 	return {
@@ -116,18 +143,29 @@ local function defaultData(): Data
 		recruitPity = 0,
 		packPity = {},
 		receipts = {},
+		receiptOrder = {},
 		inventory = {},
 		firstWinDay = 0,
 		insignes = 0,
 		titles = {},
 		titlePity = 0,
 		starterGranted = false,
+		starterBought = false,
 		starterSeen = false,
 		loginStreak = 0,
 		lastDailyDay = 0,
 		quests = { day = 0, progress = {}, claimed = {} },
 		usedCodes = {},
 		groupRewardClaimed = false,
+		questLog = {
+			active = {},
+			done = {},
+			claimed = {},
+			tracked = "",
+			week = 0,
+			seen = {},
+			gifts = { tutorial = false, level5 = false },
+		},
 		firstName = if RunService:IsStudio() and Features.DEV_SKIP_ONBOARDING then "Test" else nil,
 		clubName = if RunService:IsStudio() and Features.DEV_SKIP_ONBOARDING then "Les Étoiles" else nil,
 		crestId = if RunService:IsStudio() and Features.DEV_SKIP_ONBOARDING then "eclair" else nil,
@@ -148,10 +186,14 @@ local function defaultData(): Data
 		},
 		formations = { quick = Formations.DEFAULT.quick, full = Formations.DEFAULT.full },
 		kit = "club_home", -- Config/Kits.DEFAULT
+		tutorialFlags = { duelHint = false },
 		tutorialStep = 0,
+		tutorialMigrated = false, -- passe à true au chargement (migration) : un profil neuf n'est jamais décalé
 		introSeen = if RunService:IsStudio() and Features.DEV_SKIP_ONBOARDING then true else false,
 		matchCamera = "production",
 		training = {},
+		drillBest = {},
+		chapterTutos = {},
 	}
 end
 
@@ -194,11 +236,18 @@ local function devMatchData(): Data
 		local size = MatchFormats.size(MatchFormats.BY_ID[format])
 		local slots = table.create(size, "")
 		local used: { [string]: boolean } = {}
+		local usedBase: { [string]: boolean } = {} -- jamais deux versions du même personnage
 		local function pick(role: string?): string
 			for _, owned in ordered do
 				local def = PlayerCatalog.get(owned.playerId)
-				if not used[owned.uid] and def and (role == nil or def.role == role) then
+				if
+					not used[owned.uid]
+					and def
+					and not usedBase[def.baseId]
+					and (role == nil or def.role == role)
+				then
 					used[owned.uid] = true
+					usedBase[def.baseId] = true
 					return owned.uid
 				end
 			end
@@ -220,6 +269,15 @@ local function devMatchData(): Data
 	data.clubName = "Les Étoiles"
 	data.crestId = "eclair"
 	data.introSeen = true
+	-- Histoire : quêtes d'histoire rendues (routes jouables), sans toucher aux équipes battues ; attribut
+	-- Workspace.DevQuestsFresh = true pour tester le parcours des quêtes depuis le début.
+	if workspace:GetAttribute("DevQuestsFresh") ~= true then
+		for _, quest in Quests.list("story") do
+			data.questLog.done[quest.id] = true
+			data.questLog.claimed[quest.id] = true
+		end
+		data.questLog.gifts = { tutorial = true, level5 = true }
+	end
 	return data
 end
 
@@ -282,6 +340,15 @@ local function load(player: Player)
 	-- ProfileStore n'est pas typé finement : on passe par `any` pour annoncer notre schéma.
 	local data: Data = profile.Data :: any
 
+	-- Migration du tutoriel : l'étape « go_lobby » (index 5) a été insérée avant « invocation ». Un joueur qui avait
+	-- déjà terminé l'invocation (ancien index >= 5) est recalé d'un cran ; les autres gardent leur index.
+	if not data.tutorialMigrated then
+		if data.tutorialStep >= TUTORIAL_GO_LOBBY_INDEX then
+			data.tutorialStep = math.min(data.tutorialStep + 1, #Tutorial.STEPS)
+		end
+		data.tutorialMigrated = true
+	end
+
 	-- Studio : profil de match de test en mémoire. Le profil réel reste attaché à ProfileStore (il continue de
 	-- sauvegarder ses propres données, jamais celles du test) ; le profil dev n'est jamais sauvegardé.
 	if RunService:IsStudio() and workspace:GetAttribute("DevMatchProfile") == true then
@@ -309,6 +376,7 @@ end
 -- Jamais appelé en jeu ; aucune sauvegarde (il n'y a pas de profil ProfileStore derrière).
 function PlayerData.devSet(player: Player, data: Data?): Data
 	local value = data or defaultData()
+	value.tutorialMigrated = true
 	loaded[player] = value
 	for _, callback in loadedCallbacks do
 		task.spawn(callback, player, value)
@@ -319,6 +387,7 @@ end
 -- ADMIN-001 : réinitialise le profil (le profil ProfileStore réel est réécrit et sauvegardé).
 function PlayerData.reset(player: Player): Data
 	local value = defaultData()
+	value.tutorialMigrated = true
 	loaded[player] = value
 	local profile = profiles[player]
 	if profile then

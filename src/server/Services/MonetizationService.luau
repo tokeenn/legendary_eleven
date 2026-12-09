@@ -71,6 +71,83 @@ function MonetizationService.grantProduct(player: Player, key: string): boolean
 	return false
 end
 
+-- Reçus déjà accordés : `data.receipts` (set) + `data.receiptOrder` (tableau dense, ordre d'arrivée) ; on ne garde
+-- que les RECEIPT_CAP derniers (Roblox ne rappelle ProcessReceipt que pour les achats non confirmés, récents).
+local RECEIPT_CAP = 200
+-- Compensation quand un achat ne peut pas être livré durablement (équipe pleine, offre unique déjà prise, pack fermé) :
+-- le reçu est clos et le joueur reçoit du Prestige (≈ le tarif du plus petit pack Prestige : 5 000 / 49 R$ ≈ 100 par Robux).
+local COMPENSATION_PRESTIGE_PER_ROBUX = 100
+-- Reçus en cours de traitement (un yield peut laisser un second appel du même reçu s'intercaler).
+local inFlight: { [string]: boolean } = {}
+
+local function recordReceipt(data: PlayerData.Data, purchaseId: string)
+	if data.receipts[purchaseId] then
+		return
+	end
+	data.receipts[purchaseId] = true
+	local order = data.receiptOrder
+	if #order == 0 then
+		-- Profil d'avant `receiptOrder` : reçus anciens rangés sans ordre connu.
+		for id in data.receipts do
+			if id ~= purchaseId then
+				table.insert(order, id)
+			end
+		end
+	end
+	table.insert(order, purchaseId)
+	while #order > RECEIPT_CAP do
+		local oldest = table.remove(order, 1)
+		if oldest then
+			data.receipts[oldest] = nil
+		end
+	end
+end
+
+-- Traite un reçu non encore accordé. Après chaque yield, le profil et `receipts` sont relus.
+local function processReceipt(
+	player: Player,
+	data: PlayerData.Data,
+	purchaseId: string,
+	productId: number
+): Enum.ProductPurchaseDecision
+	local product = productById[productId]
+	if not product then
+		warn("[Monétisation] produit inconnu : " .. tostring(productId))
+		return Enum.ProductPurchaseDecision.NotProcessedYet
+	end
+	-- Défense en profondeur : même un achat direct (hors bouton du jeu) ne doit pas servir un tirage aléatoire
+	-- à un joueur soumis à ArePaidRandomItemsRestricted.
+	if product.paidRandom and MonetizationService.paidRandomRestricted(player) then
+		warn("[Monétisation] achat aléatoire refusé (restriction) : " .. product.key)
+		return Enum.ProductPurchaseDecision.NotProcessedYet
+	end
+	-- paidRandomRestricted a cédé la main : le joueur a pu partir, ou le reçu être accordé entre-temps.
+	local current = PlayerData.get(player)
+	if not current or current ~= data then
+		return Enum.ProductPurchaseDecision.NotProcessedYet
+	end
+	if current.receipts[purchaseId] then
+		return Enum.ProductPurchaseDecision.PurchaseGranted
+	end
+	local granted = MonetizationService.grantProduct(player, product.key)
+	if not granted then
+		-- Refus durable (équipe pleine, offre unique déjà prise…) : ne pas bloquer le reçu indéfiniment.
+		local prestige = math.max(1, product.price) * COMPENSATION_PRESTIGE_PER_ROBUX
+		current.prestige += prestige
+		recordReceipt(current, purchaseId)
+		warn(("[Monétisation] %s non livré : compensation de %d Prestige"):format(product.key, prestige))
+		CoachService.push(player)
+		Remotes.PurchaseNotice:FireClient(player, {
+			kind = "compensation",
+			product = product.displayName,
+			prestige = prestige,
+		})
+		return Enum.ProductPurchaseDecision.PurchaseGranted
+	end
+	recordReceipt(current, purchaseId)
+	return Enum.ProductPurchaseDecision.PurchaseGranted
+end
+
 function MonetizationService.start()
 	-- Boutique : demande d'achat d'un gamepass ou d'un produit (le serveur vérifie id, disponibilité et règles).
 	Remotes.PromptPurchase.OnServerInvoke = function(player: Player, kind: unknown, key: unknown)
@@ -94,6 +171,12 @@ function MonetizationService.start()
 			local product = Monetization.PRODUCT_BY_KEY[key :: string]
 			if not product or product.id == 0 or not Monetization.IMPLEMENTED_PRODUCTS[key :: string] then
 				return { ok = false, error = "product_unavailable" }
+			end
+			if key == "starter_pack" then
+				local data = PlayerData.get(player)
+				if not data or data.starterBought then
+					return { ok = false, error = "already_owned" }
+				end
 			end
 			if product.paidRandom and MonetizationService.paidRandomRestricted(player) then
 				return { ok = false, error = "paid_random_restricted" }
@@ -149,23 +232,18 @@ function MonetizationService.start()
 		if data.receipts[purchaseId] then
 			return Enum.ProductPurchaseDecision.PurchaseGranted
 		end
-		local product = productById[receipt.ProductId]
-		if not product then
-			warn("[Monétisation] produit inconnu : " .. tostring(receipt.ProductId))
+		-- Rappel concurrent du même reçu pendant un yield (PolicyService) : on laisse le premier finir.
+		if inFlight[purchaseId] then
 			return Enum.ProductPurchaseDecision.NotProcessedYet
 		end
-		-- Défense en profondeur : même un achat direct (hors bouton du jeu) ne doit pas servir un tirage aléatoire
-		-- à un joueur soumis à ArePaidRandomItemsRestricted.
-		if product.paidRandom and MonetizationService.paidRandomRestricted(player) then
-			warn("[Monétisation] achat aléatoire refusé (restriction) : " .. product.key)
+		inFlight[purchaseId] = true
+		local ok, decision = pcall(processReceipt, player, data, purchaseId, receipt.ProductId)
+		inFlight[purchaseId] = nil
+		if not ok then
+			warn("[Monétisation] ProcessReceipt a échoué : " .. tostring(decision))
 			return Enum.ProductPurchaseDecision.NotProcessedYet
 		end
-		local granted = MonetizationService.grantProduct(player, product.key)
-		if not granted then
-			return Enum.ProductPurchaseDecision.NotProcessedYet
-		end
-		data.receipts[purchaseId] = true
-		return Enum.ProductPurchaseDecision.PurchaseGranted
+		return decision :: Enum.ProductPurchaseDecision
 	end
 
 	Players.PlayerRemoving:Connect(function(player)

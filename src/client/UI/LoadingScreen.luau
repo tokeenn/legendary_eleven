@@ -1,6 +1,6 @@
 --!strict
 -- Écran de chargement (UI-015, spec assets/blender/PROMPT_Studio_Logo_Intro.md § 4).
--- Logo Legends Eleven assemblé (`UI/LogoAssembly`) sur l'un des 3 fonds (Sakura / Énergie / Stade, tiré au hasard),
+-- Logo Soulstrike assemblé (`UI/LogoAssembly`) sur l'un des 3 fonds (Sakura / Énergie / Stade, tiré au hasard),
 -- barre ancrée en bas : astuce, « CHARGEMENT », pourcentage, 20 segments cyan et toupie.
 -- Pas de canevas fixe (ART-004) : le fond couvre l'écran, le logo est placé en échelle, la barre a un UIScale
 -- clamp(hauteur / 720 ; 0,6 ; 1,5).
@@ -25,7 +25,7 @@ local MIN_SECONDS = math.max(2.5, (LogoRig.duration :: number) or 4.875) -- lais
 local MAX_SECONDS = 15 -- on n'attend jamais plus longtemps
 local SEGMENTS = 20
 local BAR_W, BAR_H = 1280, 122
-local LOGO_RATIO = 1.4022
+local LOGO_RATIO = 1.1138
 
 local CYAN = Color3.fromHex("2EE6FF")
 local ORANGE = Color3.fromHex("FF8A1F")
@@ -35,9 +35,9 @@ local ASTUCE_COLOR = Color3.fromHex("0A1024")
 -- Placement du logo par fond (spec § 4.2) : centre et largeur en fractions de l'écran.
 -- Fonds HD : 3 × 2 tuiles par fond (`loading_<fond>_r<r>c<c>`, spec § 7).
 local BACKGROUNDS = {
-	{ key = "sakura", position = Vector2.new(0.4641, 0.3415), width = 0.5921 },
-	{ key = "energie", position = Vector2.new(0.7308, 0.3701), width = 0.4500 },
-	{ key = "stade", position = Vector2.new(0.4951, 0.3531), width = 0.6158 },
+	{ key = "sakura", position = Vector2.new(0.4641, 0.3415), width = 0.4703 },
+	{ key = "energie", position = Vector2.new(0.7308, 0.3701), width = 0.3574 },
+	{ key = "stade", position = Vector2.new(0.4951, 0.3531), width = 0.4891 },
 }
 
 local TIPS = {
@@ -65,7 +65,7 @@ type Logo = {
 
 local LoadingScreen = {}
 
--- Logo : assemblage animé si les planches sont téléversées ; sinon image fixe `logo_main` (ratio 1,263) ou texte.
+-- Logo : assemblage animé si les planches sont téléversées ; sinon image fixe `logo_main` (ratio 1,1138) ou texte.
 local function makeLogo(parent: Instance): Logo
 	local sheetA = UIImages.get("logo_sheet_a")
 	local sheetB = UIImages.get("logo_sheet_b")
@@ -105,12 +105,12 @@ local function makeLogo(parent: Instance): Logo
 		image.ZIndex = 5
 		image.Parent = holder
 		local ratio = Instance.new("UIAspectRatioConstraint")
-		ratio.AspectRatio = 1.263
+		ratio.AspectRatio = 1.1138
 		ratio.DominantAxis = Enum.DominantAxis.Width
 		ratio.Parent = image
 	else
 		local label = C.text({
-			text = "LEGENDS ELEVEN",
+			text = "SOULSTRIKE",
 			font = font.title,
 			size = 64,
 			color = color.white,
@@ -448,7 +448,7 @@ function LoadingScreen.mount(playerGui: PlayerGui): Loading
 			end
 		end
 		logo.frame.Position = UDim2.fromScale(background.position.X, background.position.Y)
-		-- Boîte au ratio 1,4022 en pixels réels quel que soit le format (16:9 → même formule que la spec).
+		-- Boîte au ratio 1,1138 en pixels réels quel que soit le format (16:9 → même formule que la spec).
 		local aspect = if gui.AbsoluteSize.Y > 0 then gui.AbsoluteSize.X / gui.AbsoluteSize.Y else 16 / 9
 		logo.frame.Size = UDim2.fromScale(background.width, background.width * aspect / LOGO_RATIO)
 		logo.frame.Visible = true

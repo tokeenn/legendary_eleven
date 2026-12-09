@@ -8,6 +8,7 @@
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ClubName = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ClubName")) -- upper() qui gère les accents
 local RunService = game:GetService("RunService")
 local StarterGui = game:GetService("StarterGui")
 local TweenService = game:GetService("TweenService")
@@ -353,7 +354,7 @@ end
 -- Texte et type de ligne d'un événement (forme serveur / labo). Les noms viennent de MatchView.actorName.
 local match = { home = "DOM", away = "EXT", score = { home = 0, away = 0 } }
 local function short(name: unknown): string
-	local s = string.upper(tostring(name or "???"))
+	local s = ClubName.upper(tostring(name or "???"))
 	s = string.gsub(s, "[^%w]", "")
 	return string.sub(s, 1, 3)
 end

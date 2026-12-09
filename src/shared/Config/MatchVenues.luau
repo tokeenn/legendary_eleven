@@ -14,12 +14,15 @@ export type Venue = {
 	halfWidth: number,
 	-- Pièces du but défendu par chaque camp (chemins relatifs à `root`), copiées pour les mini-buts du 4v4.
 	goals: { home: { string }, away: { string } }?,
-	lighting: string?, -- attribut « MatchZone » (ZoneLighting) pendant le match
+	lighting: string?, -- attribut « MatchZone » (ZoneLighting) pendant le match : "Stadium", "Nova" ou l'id d'un stade de VenueLights
 	-- Objets posés sur la pelouse (ateliers d'entraînement…), masqués localement pendant le match (chemins depuis
 	-- Workspace).
 	hide: { string }?,
 	-- Stades de match seuls (pas un lieu de la carte) : point d'arrivée du coach, téléporté pour le match.
 	spawn: Vector3?,
+	-- Terrain 4v4 dédié (Design, assets/blender/courts) : aire jouée = halfLength × halfWidth tels quels (pas de
+	-- QUICK_SCALE), mini-buts intégrés au modèle (pas de `goals`). Jamais choisi par `forLocation`.
+	court: boolean?,
 }
 
 local MatchVenues = {}
@@ -100,7 +103,7 @@ MatchVenues.LIST = {
 		halfLength = 187.7,
 		halfWidth = 121.6,
 		goals = { home = { "Goal_W" }, away = { "Goal_E" } },
-		lighting = "Stadium",
+		lighting = "PortGris",
 		spawn = Vector3.new(28000, 304, 185.9),
 	},
 	-- Ranch Tornado (Design, assets/blender/stade_*/ ; asset importé à l'échelle 3,571, même pelouse que le Grand Stade).
@@ -113,7 +116,7 @@ MatchVenues.LIST = {
 		halfLength = 187.7,
 		halfWidth = 121.6,
 		goals = { home = { "Goal_W" }, away = { "Goal_E" } },
-		lighting = "Stadium",
+		lighting = "RanchTornado",
 		spawn = Vector3.new(36000, 304, 185.9),
 	},
 	-- Ville Néon (Design, assets/blender/stade_*/ ; asset importé à l'échelle 3,571, même pelouse que le Grand Stade).
@@ -126,7 +129,7 @@ MatchVenues.LIST = {
 		halfLength = 187.7,
 		halfWidth = 121.6,
 		goals = { home = { "Goal_W" }, away = { "Goal_E" } },
-		lighting = "Stadium",
+		lighting = "VilleNeon",
 		spawn = Vector3.new(44000, 304, 185.9),
 	},
 	-- Brumenoire (Design, assets/blender/stade_*/ ; asset importé à l'échelle 3,571, même pelouse que le Grand Stade).
@@ -139,10 +142,76 @@ MatchVenues.LIST = {
 		halfLength = 187.7,
 		halfWidth = 121.6,
 		goals = { home = { "Goal_W" }, away = { "Goal_E" } },
-		lighting = "Stadium",
+		lighting = "Brumenoire",
 		spawn = Vector3.new(52000, 304, 185.9),
 	},
 } :: { [string]: Venue }
+
+-- Terrains 4v4 (modèles posés dans Workspace.Courts, livraison LIVRAISON_COURTS.md). Repère de Design : origine =
+-- Court_Center, aire de 140 × 75 studs (× CourtScale pour le Collège, 0,92). Les modèles sont posés avec une rotation
+-- de 180° par rapport au JSON (préau, tribune et bancs côté +Z du monde) : l'axe domicile (+X du JSON) devient −X.
+local COURT_AXIS = Vector3.new(-1, 0, 0)
+local COURT_HALF_LENGTH, COURT_HALF_WIDTH = 70, 37.5
+local COURTS: { Venue } = {
+	{
+		id = "Court_College",
+		location = "Court_College",
+		root = "Courts/Court_College",
+		center = Vector3.new(-166, 56.3, 620), -- modèle relevé de 2 studs dans la place (le terrain Roblox est à 56)
+		axis = COURT_AXIS,
+		halfLength = COURT_HALF_LENGTH * 0.92,
+		halfWidth = COURT_HALF_WIDTH * 0.92,
+		court = true,
+	},
+	{
+		id = "Court_Academy", -- pas de 4v4 à l'Académie pour l'instant (terrain posé, sans capitaines)
+		location = "Court_Academy",
+		root = "Courts/Court_Academy",
+		center = Vector3.new(-142.9, 300.25, -4403.9),
+		axis = COURT_AXIS,
+		halfLength = COURT_HALF_LENGTH,
+		halfWidth = COURT_HALF_WIDTH,
+		court = true,
+	},
+	{
+		id = "Court_Stadium",
+		location = "Court_Stadium",
+		root = "Courts/Court_Stadium",
+		center = Vector3.new(12000, 300.2, -546.4),
+		axis = COURT_AXIS,
+		halfLength = COURT_HALF_LENGTH,
+		halfWidth = COURT_HALF_WIDTH,
+		lighting = "Stadium",
+		court = true,
+	},
+	{
+		id = "Court_Nova",
+		location = "Court_Nova",
+		root = "Courts/Court_Nova",
+		center = Vector3.new(20000, 300.1, 382.1),
+		axis = COURT_AXIS,
+		halfLength = COURT_HALF_LENGTH,
+		halfWidth = COURT_HALF_WIDTH,
+		lighting = "Nova",
+		court = true,
+	},
+}
+for _, court in COURTS do
+	MatchVenues.LIST[court.id] = court
+end
+
+-- Terrain 4v4 de chaque lieu (attribut « Location » du joueur).
+MatchVenues.COURT_FOR = {
+	College = "Court_College",
+	Academy = "Court_Academy",
+	Stadium = "Court_Stadium",
+	Nova = "Court_Nova",
+} :: { [string]: string }
+
+function MatchVenues.courtForLocation(location: unknown): Venue?
+	local id = if type(location) == "string" then MatchVenues.COURT_FOR[location] else nil
+	return if id then MatchVenues.LIST[id] else nil
+end
 
 -- Terrain du lieu, ou nil (lobby, bureau…).
 function MatchVenues.forLocation(location: unknown): Venue?

@@ -4,13 +4,24 @@
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
-local Hub = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"):WaitForChild("Hub"))
+local Config = ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config")
+local Hub = require(Config:WaitForChild("Hub"))
+local TrainingDrills = require(Config:WaitForChild("TrainingDrills"))
+
+local PlayerData = require(script.Parent.PlayerData)
 
 local StationCheck = {}
 
 -- Le joueur est-il au terrain et à portée de la station `id` ?
 -- `margin` = studs de tolérance au-delà du rayon de la zone (latence, déplacement autorisé).
 function StationCheck.at(player: Player, id: string, margin: number?): boolean
+	-- Le pôle Entraînement fait partie des ateliers : caché (et refusé) tant que la demi-finale n'est pas passée.
+	if id == "training" then
+		local data = PlayerData.get(player)
+		if not data or not TrainingDrills.ateliersOpen(data.questLog.done) then
+			return false
+		end
+	end
 	local location = player:GetAttribute("Location")
 	if location ~= "Field" and location ~= "Academy" and location ~= "Stadium" and location ~= "Nova" then
 		return false

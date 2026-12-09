@@ -50,6 +50,14 @@ UIImages.IMAGES = {
 	match_ready_chip_ok = "rbxassetid://75492595883516", -- 232×60, 9-slice [24, 0, 24, 0]
 	match_ready_chip_wait = "rbxassetid://88463336321751", -- 232×60, 9-slice [24, 0, 24, 0]
 	match_vs_venue_plate = "rbxassetid://108067082665396", -- teinte = couleur du lieu
+	-- Intro VS (CR-DESIGN-ENTREE-COMPLET, match_hud/vs_*), téléversés par Claude Opus le 2026-12-07.
+	match_vs_side_left = "rbxassetid://123227391661144", -- 960×1080, blanc → couleur d'équipe
+	match_vs_side_right = "rbxassetid://76186756707013",
+	match_vs_edge_left = "rbxassetid://87399642353581", -- 960×1080, blanc → couleur du lieu
+	match_vs_edge_right = "rbxassetid://113313416419618",
+	match_vs_mark = "rbxassetid://73160354119993", -- 312×192, couleurs fixes
+	match_vs_name_plate = "rbxassetid://79730186150582", -- 632×78, teinte = couleur d'équipe foncée
+	match_vs_level_plate = "rbxassetid://94346309195100", -- 312×132
 	-- Bas d'écran façon télé (§ 9.6) et score grand → petit (§ 9.7), téléversés par Claude Opus le 2026-12-05.
 	match_plate_bar_left = "rbxassetid://123908318017126", -- 416×64, 9-slice [16, 0, 16, 0]
 	match_plate_bar_right = "rbxassetid://92509441577538",
@@ -157,11 +165,11 @@ UIImages.IMAGES = {
 	elem_montagne = "rbxassetid://108254910434360",
 	elem_vent = "rbxassetid://108490330625980",
 	opt_dodge = "rbxassetid://111025762969755",
-	-- Logo Legends Eleven et écrans de chargement (UI-015, téléversés par Claude Opus le 2026-11-30).
-	logo_sheet_a = "rbxassetid://121482639602781", -- assets/ui/logo/LogoSheet_A.png (HD, § 7)
-	logo_sheet_b = "rbxassetid://76305546950712", -- assets/ui/logo/LogoSheet_B.png (HD)
-	logo_sheet_c = "rbxassetid://127015805259149", -- assets/ui/logo/LogoSheet_C.png (HD)
-	logo_main = "rbxassetid://80857617063874", -- assets/ui/logo/Logo_LegendsEleven.png
+	-- Logo Soulstrike et écrans de chargement (UI-015, téléversés par Claude Opus le 2026-11-30).
+	logo_sheet_a = "rbxassetid://87257546529540", -- assets/ui/logo/LogoSheet_A.png (HD, § 7)
+	logo_sheet_b = "rbxassetid://89307493340384", -- assets/ui/logo/LogoSheet_B.png (HD)
+	logo_sheet_c = "rbxassetid://104853532264038", -- assets/ui/logo/LogoSheet_C.png (HD)
+	logo_main = "rbxassetid://84255174502133", -- assets/ui/logo/Logo_Soulstrike.png
 	loading_sakura = "rbxassetid://111251764036542", -- assets/ui/loading/Loading_Sakura_fond.png
 	loading_energie = "rbxassetid://111579022979290", -- assets/ui/loading/Loading_Energie_fond.png
 	loading_stade = "rbxassetid://126378886997950", -- assets/ui/loading/Loading_Stade_fond.png
@@ -358,6 +366,11 @@ UIImages.IMAGES = {
 	set_music = "rbxassetid://119463960918016",
 	set_reduce_motion = "rbxassetid://133185593439120",
 	set_sound = "rbxassetid://82780975761579",
+	-- Marque KAZE (équipementier original, ART-006 § 4)
+	brand_kaze_logo = "rbxassetid://138650104515202",
+	brand_kaze_white = "rbxassetid://99843184819010",
+	brand_kaze_emblem = "rbxassetid://80559191927092",
+	shop_banner_kits = "rbxassetid://97886780413589",
 	shop_tab_gamepass = "rbxassetid://76087096908979",
 	shop_tab_offres = "rbxassetid://107506495639769",
 	shop_tab_prestige = "rbxassetid://124453517171903",
@@ -488,8 +501,102 @@ UIImages.IMAGES = {
 	bar_fill = "rbxassetid://117653786811544",
 	obj_box = "rbxassetid://105661165983807", -- 30×30
 	-- Logos au-dessus des PNJ (Design, icons3d ; aucun texte au-dessus des PNJ).
+	-- Suivi de quête (Design, quetes_hud/).
+	qt_card = "rbxassetid://98789507650530", -- 460×170, [30, 56, 30, 20]
+	qt_hint = "rbxassetid://131947995207574", -- 460×50, [24, 0, 24, 0]
+	qt_toast = "rbxassetid://134146991984625", -- 560×96, [40, 20, 40, 20]
+	world_arrow = "rbxassetid://100703842505172", -- 120×140, pointe vers le bas
 	npc_logo_4v4 = "rbxassetid://136136453086800", -- capitaines 4v4 : écusson rouge + VS
 	npc_logo_routes = "rbxassetid://114145560147029", -- les 2 PNJ des routes : badge bleu, ballon frappé
+	npc_logo_manager = "rbxassetid://120591720174950", -- Lina (manager, quêtes) : badge vert d'eau, bloc-notes
+	-- Portrait générique (Design, ui/portraits/) en attendant les portraits par personnage : `portrait_<id PlayerCatalog>`.
+	portrait_placeholder = "rbxassetid://102062467454964",
+	-- Logo du tournoi « Football Frontier » (Design, ui/logos/Frontier_Logo.png, 1200²).
+	logo_frontier = "rbxassetid://84734502990585",
+	-- UI-022 lot D — boutique, récompense quotidienne, codes (Design, assets/blender/ui/boutique/, PROMPT_UI_Boutique_v3.md),
+	-- téléversés par Claude Code le 2026-12-07. Découpes à 1× du repère 1920 × 1080 (tailles et 9-slice : slices.json).
+	bou_btn_fermer_actif = "rbxassetid://119242385066823",
+	bou_btn_fermer_normal = "rbxassetid://76589749153018",
+	bou_btn_fermer_survol = "rbxassetid://119150960890599",
+	bou_btn_prix_cyan_actif = "rbxassetid://130973322941185",
+	bou_btn_prix_cyan_normal = "rbxassetid://87305979055078",
+	bou_btn_prix_cyan_survol = "rbxassetid://103981174421574",
+	bou_btn_prix_jaune_actif = "rbxassetid://91729277679282",
+	bou_btn_prix_jaune_normal = "rbxassetid://88439065254255",
+	bou_btn_prix_jaune_survol = "rbxassetid://105018986359627",
+	bou_card_frame = "rbxassetid://88337081117995",
+	bou_card_gradient = "rbxassetid://127793744467741",
+	bou_code_field_actif = "rbxassetid://111833811623845",
+	bou_code_field_erreur = "rbxassetid://82719962713719",
+	bou_code_field_normal = "rbxassetid://96086744358807",
+	bou_daily_day7_aujourdhui = "rbxassetid://124047239745273",
+	bou_daily_day7_avenir = "rbxassetid://138898719728061",
+	bou_daily_day7_passe = "rbxassetid://138757603639700",
+	bou_daily_day_aujourdhui = "rbxassetid://110930580866096",
+	bou_daily_day_avenir = "rbxassetid://77305546879272",
+	bou_daily_day_passe = "rbxassetid://95019530521792",
+	bou_gp_owned = "rbxassetid://121915677338894",
+	bou_gp_soon = "rbxassetid://106026769483624",
+	bou_halo = "rbxassetid://72386497610419",
+	bou_mult_row = "rbxassetid://134931057728739",
+	bou_popup_frame = "rbxassetid://139419356095246",
+	bou_rates_chip = "rbxassetid://96015202659587",
+	bou_result_chip = "rbxassetid://81720987964227",
+	bou_row_plate = "rbxassetid://81704053576751",
+	bou_section_header = "rbxassetid://113771612023671",
+	bou_shop_tab_actif = "rbxassetid://127336536828192",
+	bou_shop_tab_normal = "rbxassetid://131282725421157",
+	bou_shop_tab_survol = "rbxassetid://70826595067469",
+	bou_streak_plate = "rbxassetid://75338237667435",
+	-- Tuto et quêtes v2 (Design, ui/tuto, ui/quetes_anim, icons3d ; CR-DESIGN-TUTO-QUETES-V2), téléversés par Code le 2026-12-08.
+	guide_arrivee = "rbxassetid://112891219192893",
+	guide_cible = "rbxassetid://132471540403108",
+	guide_cible_halo = "rbxassetid://92255215476162",
+	guide_distance = "rbxassetid://110509079609073", -- 9-slice [24, 8, 156, 48]
+	guide_fleche_bord = "rbxassetid://137547380287054",
+	guide_tiret = "rbxassetid://88990303107300",
+	guide_tiret_fleche = "rbxassetid://115517042740860",
+	tuto_anneau = "rbxassetid://127430427124713",
+	tuto_anneau_halo = "rbxassetid://118643896300655",
+	tuto_bulle = "rbxassetid://98645360207917", -- 9-slice [150, 30, 950, 180]
+	tuto_bulle_logo_fond = "rbxassetid://105137952444609",
+	tuto_bulle_nom = "rbxassetid://107205475172185",
+	tuto_bulle_nouveau = "rbxassetid://113346932932760", -- 9-slice [60, 20, 580, 110]
+	tuto_chemin_chevron = "rbxassetid://119609931522517",
+	tuto_chemin_point = "rbxassetid://102728570662506",
+	tuto_etape_off = "rbxassetid://100055436786653",
+	tuto_etape_on = "rbxassetid://118773913931746",
+	tuto_etiquette_nouveau = "rbxassetid://88665358642909",
+	tuto_voile_spot = "rbxassetid://127879124498739",
+	qa_banniere_jaune = "rbxassetid://74762260061188",
+	qa_banniere_verte = "rbxassetid://75924089956109",
+	qa_banniere_or = "rbxassetid://129919747917720",
+	qa_banniere_nuit = "rbxassetid://91517573600305",
+	qa_balayage = "rbxassetid://103963963345591",
+	qa_rayure = "rbxassetid://95867769701748",
+	qa_voile = "rbxassetid://90896291138084",
+	qa_carte_flash = "rbxassetid://82328081200947",
+	qa_tampon = "rbxassetid://116846929428353",
+	qa_confettis = "rbxassetid://89800030122359", -- 8 formes (planche)
+	qa_pastille_compteur = "rbxassetid://82465838813281",
+	qa_slot_recompense = "rbxassetid://130588048095484",
+	qa_rayons = "rbxassetid://139224507996406",
+	qa_scintille = "rbxassetid://107260765464306",
+	ico_tuto_bus = "rbxassetid://133257147635557",
+	ico_tuto_cadeau = "rbxassetid://135784485854556",
+	ico_tuto_chapitre = "rbxassetid://115649346026938",
+	ico_tuto_duel = "rbxassetid://133240140172873",
+	ico_tuto_formation = "rbxassetid://94792908474105",
+	ico_tuto_lieu = "rbxassetid://73056621248313",
+	ico_tuto_main = "rbxassetid://74088888836760",
+	ico_tuto_niveau = "rbxassetid://93064588559593",
+	ico_tuto_nouveau = "rbxassetid://95291102030924",
+	ico_tuto_sifflet = "rbxassetid://86843073588211",
+	ico_tuto_super_tactique = "rbxassetid://130086881633898",
+	ico_tuto_titre = "rbxassetid://134088236088696",
+	ico_quete_objectif = "rbxassetid://124392872362069",
+	ico_quete_prise = "rbxassetid://87613651695361",
+	ico_quete_terminee = "rbxassetid://77989147465500",
 } :: { [string]: string }
 
 -- Identifiant d'une image, ou nil si elle n'est pas encore téléversée.

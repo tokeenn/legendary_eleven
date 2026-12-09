@@ -9,6 +9,7 @@
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ClubName = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ClubName")) -- upper() qui gère les accents
 local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
@@ -138,7 +139,17 @@ local function coachCard(
 	local corner = Instance.new("UICorner")
 	corner.CornerRadius = UDim.new(0.5, 0)
 	corner.Parent = face
-	text(card, string.upper(name), 250 - 80, 184 - 150, 300, 28, Enum.TextXAlignment.Left, font.title, WHITE)
+	text(
+		card,
+		ClubName.upper(name),
+		250 - 80,
+		184 - 150,
+		300,
+		28,
+		Enum.TextXAlignment.Left,
+		font.title,
+		WHITE
+	)
 	text(card, detail, 252 - 80, 222 - 150, 300, 17, Enum.TextXAlignment.Left, font.body, MUTED)
 	local chip = image(card, "match_ready_chip_wait", 330, 76, 232, 60)
 	sliced(chip, 232, 60, 24, 0, 24, 0)

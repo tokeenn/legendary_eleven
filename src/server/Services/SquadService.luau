@@ -33,10 +33,11 @@ end
 -- À appeler après toute modification de l'effectif (recrutement, départ…).
 function SquadService.refresh(data: PlayerData.Data)
 	local uids = ownedUids(data)
+	local baseOf = Squad.baseMap(data.roster)
 	local lineups = data.lineups :: { [string]: { string } }
 	for _, formatId in MatchFormats.ORDER do
 		local format = MatchFormats.BY_ID[formatId]
-		local slots = Squad.sanitize(lineups[formatId], MatchFormats.size(format), uids)
+		local slots = Squad.sanitize(lineups[formatId], MatchFormats.size(format), uids, baseOf)
 		Squad.fillEmpty(slots, data.roster)
 		lineups[formatId] = slots
 	end
@@ -75,8 +76,11 @@ function SquadService.start()
 		if not data then
 			return { ok = false, error = "not_loaded" }
 		end
-		if not Squad.isValid(slots, MatchFormats.size(format), ownedUids(data)) then
-			return { ok = false, error = "invalid" }
+		-- Deux versions du même personnage (baseId) dans une composition : refusé (règle provisoire).
+		local valid, reason =
+			Squad.isValid(slots, MatchFormats.size(format), ownedUids(data), Squad.baseMap(data.roster))
+		if not valid then
+			return { ok = false, error = reason or "invalid" }
 		end
 
 		local lineups = data.lineups :: { [string]: { string } }

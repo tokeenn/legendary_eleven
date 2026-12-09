@@ -5,6 +5,7 @@
 -- setWallet, setLocked, setEnabled, onPressed, toast.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ClubName = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ClubName")) -- upper() qui gère les accents
 
 local Config = ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config")
 local UIImages = require(Config:WaitForChild("UIImages"))
@@ -17,7 +18,7 @@ local HudV2 = require(script.Parent.HudV2)
 local color = Theme.Color
 local font = Theme.Font
 
-export type ButtonId = "coach" | "squad" | "training" | "field" | "recruit" | "shop" | "office" | "map"
+export type ButtonId = "coach" | "squad" | "training" | "field" | "recruit" | "shop" | "daily" | "office" | "map"
 export type Mode = "Office" | "Field" | "Academy" | "Stadium" | "College"
 
 export type Hud = {
@@ -29,6 +30,8 @@ export type Hud = {
 	setMode: (mode: Mode) -> (),
 	setClub: (clubName: string, coachName: string, palette: any, crest: any, crestImageId: string?) -> (),
 	setWallet: (prestige: string, notoriety: string) -> (),
+	onPlus: (callback: (currency: "prestige" | "notoriety") -> ()) -> (), -- clic sur le « + » d'une monnaie
+	setBadge: (id: ButtonId, visible: boolean) -> (), -- pastille de notification sur une cellule
 	toast: (message: string, isError: boolean?) -> (),
 }
 
@@ -100,6 +103,14 @@ local CELLS: { CellDef } = {
 		modes = { Office = true, Field = true, Academy = true, Stadium = true, College = true },
 	},
 	{
+		id = "daily",
+		label = "CADEAU DU JOUR",
+		color = Color3.fromHex("FF8A1F"),
+		body = Color3.fromHex("6B4A1F"),
+		icon = "daily_chest_closed",
+		modes = { Office = true, Field = true, Academy = true, Stadium = true, College = true },
+	},
+	{
 		id = "office",
 		label = "BUREAU",
 		color = Color3.fromHex("C9CFDA"),
@@ -151,6 +162,12 @@ end
 -- Cellule HUD v2 (PROMPT_UI_Hub_v3.md § 9.1) : pile d'images Desktop 140 × 146, cotes en px de référence 1080p.
 -- corps (teinté couleur du corps) → ombrage → icône 64 → barrette (couleur vive) ; étiquette de survol à droite.
 local CELL_W, CELL_H, CELL_STEP = 140, 146, 144
+-- Les PNG du corps de cellule font 152 × 158 (octogone centré en (69,5 ; 70), marge transparente à droite et en bas) :
+-- étirés à 140 × 146, l'octogone se retrouvait centré en x = 64 et l'icône (centre x = 70) décalée de 6 px.
+-- Posés à leur taille native, octogone, icône (38 + 32) et barrette (16 + 54) partagent le même axe x = 70.
+local BODY_W, BODY_H = 152, 158
+-- Icônes dont le dessin n'est pas centré dans leur PNG (centre vertical du contenu 0,566 au lieu de 0,508).
+local ICON_DY: { [string]: number } = { daily = -4 }
 local BODY_LIGHT = { training = true } -- corps clair : texte de l'étiquette en encre
 
 local function zoneText(
@@ -201,15 +218,22 @@ local function makeCell(parent: Instance, x: number, y: number, def: CellDef): (
 	root.Size = UDim2.fromOffset(CELL_W, CELL_H)
 	root.Parent = parent
 
-	local body = image(root, "menu_cell_normal", 0, 0, CELL_W, CELL_H, 2)
+	local body = image(root, "menu_cell_normal", 0, 0, BODY_W, BODY_H, 2)
 	body.ImageColor3 = def.body
-	image(root, "menu_cell_shade", 0, 0, CELL_W, CELL_H, 3)
-	local icon = image(root, def.icon, 38, 32, 64, 64, 4)
+	image(root, "menu_cell_shade", 0, 0, BODY_W, BODY_H, 3)
+	local icon = image(root, def.icon, 38, 32 + (ICON_DY[def.id] or 0), 64, 64, 4)
 	if icon.Image == "" and def.legacyIcon then
 		icon.Image = UIImages.get(def.legacyIcon) or ""
 	end
 	local bar = image(root, "menu_cell_bar", 16, 110, 108, 21, 5)
 	bar.ImageColor3 = def.color
+	-- Pastille de notification (attribut Badge de la cellule).
+	local badge = image(root, "notif_dot", 100, 6, 30, 30, 6)
+	badge.Name = "Badge"
+	badge.Visible = false
+	root:GetAttributeChangedSignal("Badge"):Connect(function()
+		badge.Visible = root:GetAttribute("Badge") == true
+	end)
 
 	local button = Instance.new("TextButton")
 	button.Name = "Cell_" .. def.id
@@ -312,6 +336,27 @@ function Hud.mount(playerGui: PlayerGui): Hud
 	-- ─── Monnaies (§ 9.3) ─────────────────────────────────────────────────
 	local prestigeAmount = HudV2.currency(topRight, HudV2.CURRENCY_X[1], 21, "cur_prestige")
 	local notorietyAmount = HudV2.currency(topRight, HudV2.CURRENCY_X[2], 21, "cur_notoriete")
+	-- Le « + » des capsules (58 × 54 en (134, 4)) ouvre la boutique.
+	local plusCallbacks: { (currency: "prestige" | "notoriety") -> () } = {}
+	for _, entry in
+		{
+			{ amount = prestigeAmount, currency = "prestige" },
+			{ amount = notorietyAmount, currency = "notoriety" },
+		}
+	do
+		local plate = entry.amount.Parent
+		if plate and plate:IsA("GuiObject") then
+			local plus = HudV2.hit(plate, 9)
+			plus.Name = "PlusHit"
+			plus.Position = UDim2.fromOffset(134, 4)
+			plus.Size = UDim2.fromOffset(58, 54)
+			plus.Activated:Connect(function()
+				for _, callback in plusCallbacks do
+					callback(entry.currency :: "prestige" | "notoriety")
+				end
+			end)
+		end
+	end
 
 	-- ─── Menu en cellules (2 colonnes, centres x 82 / 178, y 192…) ────────
 	-- HUD v2 (§ 9.1) : panneau 9-slice à (24, 150), 312 px de large, hauteur = rangées visibles (plus de trou).
@@ -500,8 +545,8 @@ function Hud.mount(playerGui: PlayerGui): Hud
 			refreshButtons()
 		end,
 		setClub = function(club, coach, palette, crestDef, crestImageId)
-			clubName.Text = string.upper(club) -- charte Arène : capitales
-			coachName.Text = string.upper(coach)
+			clubName.Text = ClubName.upper(club) -- charte Arène : capitales
+			coachName.Text = ClubName.upper(coach)
 			if crestImageId then
 				crestImage.Image = crestImageId
 				crestImage.Visible = true
@@ -513,6 +558,15 @@ function Hud.mount(playerGui: PlayerGui): Hud
 			end
 			if palette and palette.primary then
 				schoolBlock.ImageColor3 = palette.primary
+			end
+		end,
+		onPlus = function(callback)
+			table.insert(plusCallbacks, callback)
+		end,
+		setBadge = function(id, visible)
+			local cellRoot = roots[id]
+			if cellRoot then
+				cellRoot:SetAttribute("Badge", visible)
 			end
 		end,
 		setWallet = function(prestige, notoriety)

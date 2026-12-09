@@ -56,6 +56,10 @@ local Remotes = {
 	SetMatchCamera = remoteFunction("SetMatchCamera"), -- (mode : production | tactical | free) : caméra du match (MATCH-004)
 	StartTraining = remoteFunction("StartTraining"), -- TRAIN-001 : (drillId, sessionId, uid) -> { ok, session?, slots?, error? }
 	TrainingDone = remoteEvent("TrainingDone"), -- TRAIN-001 : séance finie (serveur → client) { uid, drillId, xp, level }
+	-- Mini-jeu des ateliers (MSG-014-CODE) : le serveur horodate le départ, puis recalcule le score à partir des taps.
+	StartDrillGame = remoteFunction("StartDrillGame"), -- (drillId) -> { ok, duration?, error? }
+	SubmitDrillGame = remoteFunction("SubmitDrillGame"), -- (drillId, taps : { number }) -> { ok, score?, max?, target?, best?, passed?, error? }
+	ChapterTuto = remoteEvent("ChapterTuto"), -- serveur → client : (tutoId) tuto d'un chapitre clé, montré une seule fois
 	AdvanceTutorial = remoteFunction("AdvanceTutorial"),
 	StartMatch = remoteFunction("StartMatch"),
 	-- Routes de match 11v11 (RouteService) : états des nœuds, coffres de parcours.
@@ -74,10 +78,16 @@ local Remotes = {
 	Navigate = remoteFunction("Navigate"), -- carte de navigation : (destinationId) -> { ok, location, destination?, error? }
 	ProfileUpdated = remoteEvent("ProfileUpdated"),
 	PromptPurchase = remoteFunction("PromptPurchase"), -- (kind : "pass" | "product", key) : boutique Robux
+	PurchaseNotice = remoteEvent("PurchaseNotice"), -- serveur → client : achat Robux non livrable, compensé en Prestige { kind, product, prestige }
 	MarkStarterSeen = remoteEvent("MarkStarterSeen"), -- le pack de démarrage a été proposé (une fois)
 	-- LIVE-001 : récompenses accordées par le serveur.
 	ClaimDaily = remoteFunction("ClaimDaily"), -- récompense de connexion du jour
-	ClaimQuest = remoteFunction("ClaimQuest"), -- (questId) : récompense d'une quête terminée
+	ClaimQuest = remoteFunction("ClaimQuest"), -- (questId | "all") : récompense d'une quête terminée (QuestService)
+	-- Quêtes d'histoire, du jour et de la semaine ; PNJ interactifs (QuestService, contrat dans AI_COMMUNICATION.md).
+	GetQuests = remoteFunction("GetQuests"), -- () -> { ok, quests, tracked, claimable, ... }
+	TrackQuest = remoteFunction("TrackQuest"), -- (questId | "") : quête suivie (une seule)
+	TalkToNpc = remoteFunction("TalkToNpc"), -- (npcId) : parler à un PNJ (distance revalidée) -> { ok, dialog, ... }
+	QuestUpdate = remoteEvent("QuestUpdate"), -- serveur → client : changement d'une quête (démarrée, progrès, terminée…)
 	RedeemCode = remoteFunction("RedeemCode"), -- (code) : code de récompense, une fois par joueur
 	ClaimGroupBonus = remoteFunction("ClaimGroupBonus"), -- bonus unique en rejoignant le groupe
 }

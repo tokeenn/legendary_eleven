@@ -40,7 +40,7 @@ local logLabel: TextLabel? = nil
 local dots: { [any]: Frame } = {}
 local ballDot: Frame? = nil
 local camDot: Frame? = nil
-local visible = true
+local visible = false -- masquée par défaut (Studio uniquement, F8 pour l'afficher)
 
 local function now(): number
 	return os.clock() - started

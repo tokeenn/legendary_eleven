@@ -7,6 +7,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = Shared:WaitForChild("Config")
 local Crests = require(Config:WaitForChild("Crests"))
+local ClubName = require(Shared:WaitForChild("ClubName"))
 
 local Remotes = ReplicatedStorage:WaitForChild("Remotes")
 local SetFirstName = Remotes:WaitForChild("SetFirstName") :: RemoteFunction
@@ -231,7 +232,7 @@ function Onboarding.mount(playerGui: PlayerGui, options: { onDone: (() -> ())? }
 		if crest then
 			previewImage.Image = crest.image
 			previewName.Text = clubName
-			previewRarity.Text = "ÉCUSSON : " .. string.upper(crest.displayName)
+			previewRarity.Text = "ÉCUSSON : " .. ClubName.upper(crest.displayName)
 		end
 	end
 
@@ -279,7 +280,7 @@ function Onboarding.mount(playerGui: PlayerGui, options: { onDone: (() -> ())? }
 		"DÉFINITIF : nom et écusson ne changent plus",
 		13,
 		color.white,
-		UDim2.fromOffset(600, 300),
+		UDim2.fromOffset(600, 366),
 		UDim2.fromOffset(620, 22)
 	)
 	local modify = C.button(pages[4], "MODIFIER", color.nightLight, 56)
@@ -338,7 +339,8 @@ function Onboarding.mount(playerGui: PlayerGui, options: { onDone: (() -> ())? }
 	primary.Activated:Connect(function()
 		if step == 1 then
 			local value = string.gsub(firstBox.Text, "^%s*(.-)%s*$", "%1")
-			if #value < 3 or #value > 16 then
+			local length = utf8.len(value) or 0
+			if length < 3 or length > 16 then
 				firstHelp.Text = "3 à 16 lettres"
 				firstHelp.TextColor3 = color.red
 				return
@@ -355,13 +357,10 @@ function Onboarding.mount(playerGui: PlayerGui, options: { onDone: (() -> ())? }
 				firstHelp.TextColor3 = color.red
 			end
 		elseif step == 2 then
-			local value = string.gsub(clubBox.Text, "^%s*(.-)%s*$", "%1")
-			if #value < 3 or #value > 20 then
-				showError("3 à 20 caractères.")
-				return
-			end
-			if not string.match(value, "^[%w%s%-']+$") then
-				showError("Lettres, chiffres, espaces et tirets seulement.")
+			-- Mêmes règles que le serveur (accents compris) : ClubName.normalize.
+			local value, reason = ClubName.normalize(clubBox.Text)
+			if value == nil then
+				showError(ClubName.REASON_TEXT[reason :: ClubName.Reason] or "Nom invalide.")
 				return
 			end
 			clubName = value
@@ -395,7 +394,7 @@ function Onboarding.mount(playerGui: PlayerGui, options: { onDone: (() -> ())? }
 		setStep(2)
 	end)
 	clubBox:GetPropertyChangedSignal("Text"):Connect(function()
-		counter.Text = ("%d / 20"):format(#clubBox.Text)
+		counter.Text = ("%d / 20"):format(utf8.len(clubBox.Text) or #clubBox.Text)
 		clubPreview.Text = clubBox.Text
 	end)
 	suggest.Activated:Connect(function()

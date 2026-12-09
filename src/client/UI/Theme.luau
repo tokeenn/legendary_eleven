@@ -106,6 +106,68 @@ Theme.Accent = {
 	office = Color3.fromHex("FFE3B0"),
 } :: { [string]: Color3 }
 
+-- Tuto et quêtes (CR-DESIGN-TUTO-QUETES-V2, quetes_anim.json → couleurs) : bannières, rayons, textes des animations.
+Theme.QuestFx = {
+	navy = Color3.fromRGB(20, 30, 62),
+	navy2 = Color3.fromRGB(32, 46, 92),
+	yel = Color3.fromRGB(255, 214, 51),
+	yel2 = Color3.fromRGB(230, 168, 20),
+	grn = Color3.fromRGB(60, 214, 120),
+	cyan = Color3.fromRGB(46, 230, 255),
+	ink = Color3.fromRGB(13, 22, 44),
+	gold = Color3.fromRGB(255, 226, 122), -- rayons et confettis dorés du chapitre / grand moment
+} :: { [string]: Color3 }
+
+-- Intro de match (VS + compositions, CR-DESIGN-ENTREE-COMPLET) : couleurs d'équipe et du lieu.
+Theme.Intro = {
+	us = Color3.fromHex("1F5FD8"),
+	usDark = Color3.fromHex("14306E"),
+	them = Color3.fromHex("D8312B"),
+	themDark = Color3.fromHex("6E1A16"),
+	gold = Color3.fromHex("FFB347"),
+	muted = Color3.fromHex("C9CFDA"),
+	ink = Color3.fromHex("0B1020"),
+	night = Color3.fromHex("0B1430"),
+	veil = Color3.fromRGB(5, 8, 18),
+	grassLight = Color3.fromHex("2A9150"),
+	grassDark = Color3.fromHex("1E7A3C"),
+	GK = Color3.fromHex("F5B82E"),
+	DF = Color3.fromHex("2F7BFF"),
+	MF = Color3.fromHex("3FD6A8"),
+	FW = Color3.fromHex("F0453A"),
+	token = Color3.fromHex("1A2440"),
+	silhouette = Color3.fromHex("DCE3F0"),
+} :: { [string]: Color3 }
+-- Couleur du lieu (id Config/MatchVenues) ; nom affiché sur la plaque du lieu.
+Theme.VenueAccent = {
+	NationalStadium = Color3.fromHex("FF5A36"),
+	InvasionNova = Color3.fromHex("B46BFF"),
+	Tilleuls = Color3.fromHex("3FB8FF"),
+	EliteAcademy = Color3.fromHex("E9B949"),
+	PortGris = Color3.fromHex("FFB347"),
+	RanchTornado = Color3.fromHex("E2905A"),
+	VilleNeon = Color3.fromHex("FF4FA3"),
+	Brumenoire = Color3.fromHex("9B7BE0"),
+	Court_College = Color3.fromHex("3FB8FF"),
+	Court_Academy = Color3.fromHex("E9B949"),
+	Court_Stadium = Color3.fromHex("FF5A36"),
+	Court_Nova = Color3.fromHex("B46BFF"),
+} :: { [string]: Color3 }
+Theme.VenueName = {
+	NationalStadium = "GRAND STADE",
+	InvasionNova = "STADE NOVA",
+	Tilleuls = "COLLÈGE DES TILLEULS",
+	EliteAcademy = "ACADÉMIE D'ÉLITE",
+	PortGris = "STADE DU PORT-GRIS",
+	RanchTornado = "STADE DU RANCH TORNADO",
+	VilleNeon = "STADE DE VILLE NÉON",
+	Brumenoire = "STADE DE BRUMENOIRE",
+	Court_College = "COUR DU PRÉAU",
+	Court_Academy = "CAGE DE L'ACADÉMIE",
+	Court_Stadium = "SALLE D'ÉCHAUFFEMENT",
+	Court_Nova = "PLATEFORME NOVA",
+} :: { [string]: string }
+
 -- ─── Formes ────────────────────────────────────────────────────────────────
 Theme.SKEW = 0.32 -- pente de toutes les diagonales (haut décalé de 32 % de la hauteur)
 Theme.CORNER = 4 -- panneaux Arène : angles nets (les diagonales viennent des sprites/rotations)
@@ -231,6 +293,13 @@ Theme.Tween = {
 	shine = TweenInfo.new(0.6, Enum.EasingStyle.Linear),
 	breathe = TweenInfo.new(2.5, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
 	float = TweenInfo.new(3, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
+	-- Dialogues des PNJ et suivi de quête (PROMPT_UI_Quetes_Routes.md § 1 et 3).
+	dialogBox = TweenInfo.new(0.25, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), -- boîte qui monte du bas
+	dialogCamera = TweenInfo.new(0.4, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut), -- cadrage sur le PNJ
+	blink = TweenInfo.new(0.5, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), -- flèche « suite »
+	arrowBounce = TweenInfo.new(0.3, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), -- rebond 0,6 s
+	toastIn = TweenInfo.new(0.3, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
+	toastOut = TweenInfo.new(0.3, Enum.EasingStyle.Quint, Enum.EasingDirection.In),
 	-- Alias historiques.
 	snap = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
 	pop = TweenInfo.new(0.25, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
@@ -241,6 +310,7 @@ Theme.Tween = {
 	count = TweenInfo.new(0.4, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
 	bounce = TweenInfo.new(0.2, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
 }
+Theme.TYPEWRITER_CPS = 40 -- dialogues des PNJ : caractères par seconde
 Theme.CASCADE = 0.05 -- écart entre éléments d'une cascade (s)
 
 -- Option « Réduire les animations » : les tweens sont alors appliqués instantanément et les boucles coupées.

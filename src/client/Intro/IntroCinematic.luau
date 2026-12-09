@@ -12,6 +12,7 @@ local IntroPath = require(script.Parent.IntroPath)
 local IntroConfig = require(script.Parent.IntroConfig)
 local IntroFXPlayer = require(script.Parent.IntroFXPlayer)
 local IntroTitle = require(script.Parent.IntroTitle)
+local IntroCharacter = require(script.Parent.IntroCharacter)
 local UI = script.Parent.Parent:WaitForChild("UI")
 local Theme = require(UI:WaitForChild("Theme"))
 local C = require(UI:WaitForChild("Components"))
@@ -402,6 +403,7 @@ local function playFlight(playerGui: PlayerGui): (boolean, (() -> ())?)
 	end)
 
 	-- Lecture : on masque toute l'interface du jeu (HUD, fiches, tutoriel) pendant l'intro.
+	local characterHandle = IntroCharacter.hide()
 	setCoreGui(false)
 	local hidden: { ScreenGui } = {}
 	for _, other in playerGui:GetChildren() do
@@ -496,6 +498,7 @@ local function playFlight(playerGui: PlayerGui): (boolean, (() -> ())?)
 	return true,
 		function()
 			restoreHub()
+			characterHandle.restore()
 			setCoreGui(true) -- la caméra du bureau reprend la main à l'image suivante
 			for _, other in hidden do
 				if other.Parent then

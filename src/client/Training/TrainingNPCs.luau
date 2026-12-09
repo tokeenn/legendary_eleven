@@ -3,6 +3,7 @@
 -- • Un mannequin R15 par atelier (gabarit ReplicatedStorage.MatchRigs.R15, MatchRigService), habillé à la couleur
 --   de la stat, qui joue en boucle l'animation de l'atelier (Config/TrainAnims) et l'animation de réussite.
 -- • Étiquette au-dessus : nom de l'atelier + joueur en séance et temps restant (profil.TRAIN-001.training).
+-- • Cachés (dossier détaché) tant que la demi-finale n'est pas passée : attribut AteliersOpen posé par QuestService.
 -- • Les mannequins ne sont créés que si la carte des Tilleuls est là ; les animations tournent quand le joueur
 --   est au collège (Location = "College").
 
@@ -13,6 +14,7 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = Shared:WaitForChild("Config")
 local PlayerCatalog = require(Config:WaitForChild("PlayerCatalog"))
 local PlayerStats = require(Config:WaitForChild("PlayerStats"))
+local ClubName = require(Shared:WaitForChild("ClubName"))
 local TrainAnims = require(Config:WaitForChild("TrainAnims"))
 local TrainingDrills = require(Config:WaitForChild("TrainingDrills"))
 
@@ -92,7 +94,7 @@ local function makeEntity(drill: TrainingDrills.Drill, cframe: CFrame, parent: F
 	status.TextColor3 = drill.color
 	status.TextStrokeColor3 = color.night
 	status.TextStrokeTransparency = 0.1
-	status.Text = "ATELIER · " .. string.upper(PlayerStats.DISPLAY_NAME[drill.stat])
+	status.Text = "ATELIER · " .. ClubName.upper(PlayerStats.DISPLAY_NAME[drill.stat])
 	status.Parent = billboard
 
 	local sub = Instance.new("TextLabel")
@@ -216,6 +218,19 @@ function TrainingNPCs.start()
 				continue
 			end
 
+			-- Les 7 ateliers n'existent pas avant la demi-finale : on détache les mannequins et on coupe les boucles.
+			local open = player:GetAttribute("AteliersOpen") == true
+			local holder = folder
+			if holder then
+				holder.Parent = if open then workspace else nil
+			end
+			if not open then
+				for _, entity in entities do
+					setPlaying(entity, false)
+				end
+				continue
+			end
+
 			local character = player.Character
 			local found = if character then character:FindFirstChild("HumanoidRootPart") else nil
 			local root: BasePart? = if found and found:IsA("BasePart") then found :: BasePart else nil
@@ -257,7 +272,7 @@ function TrainingNPCs.start()
 				if session then
 					local name = rosterNames[session.uid] or "ENTRAÎNEMENT"
 					local remaining = (tonumber(session.endsAt) or now) - now
-					entity.sub.Text = string.upper(name) .. " · " .. formatTime(remaining)
+					entity.sub.Text = ClubName.upper(name) .. " · " .. formatTime(remaining)
 					entity.sub.TextColor3 = entity.drill.color
 				else
 					entity.sub.Text = "ATELIER LIBRE"

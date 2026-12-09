@@ -4,6 +4,7 @@
 -- composants Gala : creamButton, secondaryButton, currency, tag, ornament, veil, stars, parchment, closeButton.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ClubName = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ClubName"))
 local TweenService = game:GetService("TweenService")
 
 local Theme = require(script.Parent.Theme)
@@ -1312,7 +1313,7 @@ function C.ribbon(parent: Instance, size: Vector2, tint: Color3, textSize: numbe
 			if newTint then
 				slant.setColor(newTint)
 			end
-			label.Text = string.upper(text)
+			label.Text = ClubName.upper(text)
 			slant.frame.Visible = text ~= ""
 		end,
 		hide = function()

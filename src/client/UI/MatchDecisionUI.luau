@@ -10,6 +10,7 @@
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ClubName = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ClubName")) -- upper() qui gère les accents
 local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
@@ -64,6 +65,10 @@ local LABELS: { [string]: string } = {
 	dive = "PLONGEON",
 	rush = "SORTIE",
 	punch = "POING",
+	tech_shot = "SUPER-TECH.",
+	tech_dribble = "SUPER-TECH.",
+	tech_block = "SUPER-TECH.",
+	tech_catch = "SUPER-TECH.",
 }
 
 -- Couleur du bouton selon l'option (spec : attaque = vert, force = rouge, passe / tir = bleu).
@@ -151,7 +156,7 @@ local function group(gui: ScreenGui, anchor: Vector2, w: number, h: number): (Fr
 end
 
 local function shortName(name: unknown): string
-	local s = string.upper(tostring(name or "???"))
+	local s = ClubName.upper(tostring(name or "???"))
 	s = string.gsub(s, "[^%w]", "")
 	return string.sub(s, 1, 3)
 end
@@ -523,8 +528,8 @@ function MatchDecisionUI.start(playerGui: PlayerGui)
 			score = { home = 0, away = 0 }
 			homeCode.Text = shortName(event.home and event.home.name)
 			awayCode.Text = shortName(event.away and event.away.name)
-			bigHome.Text = string.upper(tostring(event.home and event.home.name or ""))
-			bigAway.Text = string.upper(tostring(event.away and event.away.name or ""))
+			bigHome.Text = ClubName.upper(tostring(event.home and event.home.name or ""))
+			bigAway.Text = ClubName.upper(tostring(event.away and event.away.name or ""))
 			updateScore()
 			updateMinute()
 			bigToken += 1
@@ -568,6 +573,74 @@ function MatchDecisionUI.start(playerGui: PlayerGui)
 	local options: { string } = {}
 	local elapsed = 0
 	local chosen: number? = nil
+
+	-- Bulle d'aide de Lina au tout premier duel du match du tutoriel (le serveur envoie duelHint, une seule fois).
+	local hintBubble = Instance.new("Frame")
+	hintBubble.Name = "DuelHint"
+	hintBubble.AnchorPoint = Vector2.new(0, 0.5)
+	hintBubble.Position = UDim2.fromScale(0.02, 0.5)
+	hintBubble.Size = UDim2.fromOffset(300, 0)
+	hintBubble.AutomaticSize = Enum.AutomaticSize.Y
+	hintBubble.BackgroundColor3 = NIGHT
+	hintBubble.BackgroundTransparency = 0.05
+	hintBubble.BorderSizePixel = 0
+	hintBubble.Visible = false
+	hintBubble.ZIndex = 20
+	hintBubble.Parent = gui
+	do
+		local corner = Instance.new("UICorner")
+		corner.CornerRadius = UDim.new(0, 8)
+		corner.Parent = hintBubble
+		local stroke = Instance.new("UIStroke")
+		stroke.Color = ORANGE
+		stroke.Thickness = 2
+		stroke.Parent = hintBubble
+		local pad = Instance.new("UIPadding")
+		pad.PaddingTop, pad.PaddingBottom = UDim.new(0, 10), UDim.new(0, 12)
+		pad.PaddingLeft, pad.PaddingRight = UDim.new(0, 14), UDim.new(0, 14)
+		pad.Parent = hintBubble
+		local list = Instance.new("UIListLayout")
+		list.Padding = UDim.new(0, 6)
+		list.SortOrder = Enum.SortOrder.LayoutOrder
+		list.Parent = hintBubble
+		local who = Instance.new("TextLabel")
+		who.BackgroundTransparency = 1
+		who.Size = UDim2.new(1, 0, 0, 18)
+		who.FontFace = font.title
+		who.TextSize = 15
+		who.TextColor3 = ORANGE
+		who.TextXAlignment = Enum.TextXAlignment.Left
+		who.Text = "LINA · MANAGER DU CLUB"
+		who.LayoutOrder = 1
+		who.ZIndex = 21
+		who.Parent = hintBubble
+		local body = Instance.new("TextLabel")
+		body.Name = "Body"
+		body.BackgroundTransparency = 1
+		body.Size = UDim2.new(1, 0, 0, 0)
+		body.AutomaticSize = Enum.AutomaticSize.Y
+		body.FontFace = font.body
+		body.TextSize = 17
+		body.TextColor3 = WHITE
+		body.TextWrapped = true
+		body.TextXAlignment = Enum.TextXAlignment.Left
+		body.Text =
+			"Duel : fiable, risqué ou technique ? Le fiable passe plus souvent, le risqué rapporte plus mais peut échouer, la super-technique frappe le plus fort."
+		body.LayoutOrder = 2
+		body.ZIndex = 21
+		body.Parent = hintBubble
+	end
+	local hintToken = 0
+	local function showDuelHint()
+		hintToken += 1
+		local token = hintToken
+		hintBubble.Visible = true
+		task.delay(9, function()
+			if token == hintToken then
+				hintBubble.Visible = false
+			end
+		end)
+	end
 
 	local function paint(entry: OptionButton, state: string)
 		entry.button.Image = UIImages.get(("match_option_%s_%s"):format(entry.colorName, state)) or ""
@@ -671,7 +744,7 @@ function MatchDecisionUI.start(playerGui: PlayerGui)
 		card.frame.ImageColor3 = teamColor
 		card.elemTag.ImageColor3 = element.color
 		card.elem.Text = element.label
-		card.name.Text = if type(actor) == "table" then string.upper(tostring(actor.name or "")) else ""
+		card.name.Text = if type(actor) == "table" then ClubName.upper(tostring(actor.name or "")) else ""
 		local ok, power = pcall(function()
 			local _, value = Interaction.bestOption(actor, options_ :: any, opponent.style)
 			return value
@@ -699,6 +772,9 @@ function MatchDecisionUI.start(playerGui: PlayerGui)
 		payload = p
 		elapsed = 0
 		chosen = nil
+		if p.duelHint == true then
+			showDuelHint()
+		end
 		local attacking = p.attackerSide == "home"
 		local list: { string } = {}
 		for _, option in (if attacking then p.attackOptions else p.defenseOptions) or {} do
@@ -731,7 +807,7 @@ function MatchDecisionUI.start(playerGui: PlayerGui)
 				entry.colorName = ({ "vert", "rouge", "bleu" })[index] or OPTION_COLOR[option] or "bleu"
 				paint(entry, "normal")
 				entry.key.Text = (if usePad then KEYS_PAD else KEYS_PC)[index]
-				entry.verb.Text = LABELS[option] or string.upper(option)
+				entry.verb.Text = LABELS[option] or ClubName.upper(option)
 				-- Verbes longs (PLONGEON, TIR PUISSANT) : réduits pour ne pas mordre sur le %.
 				entry.verb.TextScaled = true
 				if not entry.verb:FindFirstChildOfClass("UITextSizeConstraint") then

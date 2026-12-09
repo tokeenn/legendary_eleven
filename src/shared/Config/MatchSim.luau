@@ -5,7 +5,7 @@
 local MatchSim = {}
 
 -- Ralenti de décision : durée réelle pour choisir, vitesse de lecture pendant le ralenti (rapport de recherche).
-MatchSim.DECISION_SECONDS = 7 -- créateur, 2026-12-05 : « le compteur des choix est trop rapide »
+MatchSim.DECISION_SECONDS = 12 -- créateur, 2026-12-08 : temps de réflexion allongé (7 → 12 s)
 MatchSim.SLOW_MOTION = 0.12
 
 -- Passage en force automatique : au-delà de ce rapport de puissance, pas de choix, le plus fort passe à travers.
@@ -36,6 +36,10 @@ export type OptionId =
 	| "dive"
 	| "rush"
 	| "punch"
+	| "tech_shot"
+	| "tech_dribble"
+	| "tech_block"
+	| "tech_catch"
 export type Option = {
 	id: OptionId,
 	displayName: string,
@@ -79,7 +83,47 @@ MatchSim.OPTIONS = {
 	dive = { id = "dive", displayName = "PLONGEON", primary = "guard", secondary = "speed", side = "defense" },
 	rush = { id = "rush", displayName = "SORTIE", primary = "guard", secondary = "body", side = "defense" },
 	punch = { id = "punch", displayName = "POING", primary = "guard", secondary = "guts", side = "defense" },
+	-- Super-technique (3e choix de la décision) : mêmes stats que le geste de base, puissance × bonus de la technique.
+	tech_shot = {
+		id = "tech_shot",
+		displayName = "SUPER-TECHNIQUE",
+		primary = "kick",
+		secondary = "guts",
+		side = "attack",
+	},
+	tech_dribble = {
+		id = "tech_dribble",
+		displayName = "SUPER-TECHNIQUE",
+		primary = "control",
+		secondary = "speed",
+		side = "attack",
+	},
+	tech_block = {
+		id = "tech_block",
+		displayName = "SUPER-TECHNIQUE",
+		primary = "guard",
+		secondary = "body",
+		side = "defense",
+	},
+	tech_catch = {
+		id = "tech_catch",
+		displayName = "SUPER-TECHNIQUE",
+		primary = "guard",
+		secondary = "guts",
+		side = "defense",
+	},
 } :: { [OptionId]: Option }
+
+-- Option de super-technique selon la catégorie de la technique (Techniques.Kind) ; elle n'est proposée que si le
+-- joueur connaît la technique et a assez de PT (coût = mpCost de la technique).
+MatchSim.TECH_OPTION = {
+	Shot = "tech_shot",
+	Dribble = "tech_dribble",
+	Block = "tech_block",
+	Catch = "tech_catch",
+} :: { [string]: OptionId }
+MatchSim.TECHNIQUE_BOOST = 0.015 -- +1,5 % de puissance par point de puissance de la technique (comme Match/Duel)
+MatchSim.TECHNIQUE_SAME_STYLE = 0.1
 
 -- Options proposées par interaction.
 MatchSim.DUEL_ATTACK = { "dodge", "force", "pass" } :: { OptionId }
@@ -101,6 +145,10 @@ MatchSim.COUNTERS = {
 	dive = "shot_placed",
 	rush = "shot_power",
 	punch = "shot_placed",
+	tech_shot = "rush",
+	tech_dribble = "tackle",
+	tech_block = "dodge",
+	tech_catch = "shot_placed",
 } :: { [string]: string }
 
 -- IA de passes : poids du score d'un receveur (plus haut = meilleur choix).

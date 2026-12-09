@@ -63,25 +63,54 @@ function Squad.overallOf(owned: Owned): number
 	return Recruitment.overall(stats, def.role)
 end
 
--- Remet une composition au bon format : bonne taille, uniquement des joueurs possédés, sans doublon.
-function Squad.sanitize(slots: unknown, size: number, ownedUids: { [string]: boolean }): { string }
+-- uid → personnage (baseId) pour tout l'effectif : sert à interdire deux versions du même personnage
+-- dans une composition (règle provisoire du créateur, 2026-12-08 ; voir [MSG-025-DATA]).
+function Squad.baseMap(roster: { Owned }): { [string]: string }
+	local map = {}
+	for _, owned in roster do
+		map[owned.uid] = PlayerCatalog.baseIdOf(owned.playerId)
+	end
+	return map
+end
+
+-- Remet une composition au bon format : bonne taille, uniquement des joueurs possédés, sans doublon
+-- (ni deux versions du même personnage si `baseOf` est fourni).
+function Squad.sanitize(
+	slots: unknown,
+	size: number,
+	ownedUids: { [string]: boolean },
+	baseOf: { [string]: string }?
+): { string }
 	local result = table.create(size, Squad.EMPTY)
 	if type(slots) ~= "table" then
 		return result
 	end
 	local seen: { [string]: boolean } = {}
+	local seenBase: { [string]: boolean } = {}
 	for i = 1, size do
 		local uid = (slots :: { any })[i]
 		if type(uid) == "string" and ownedUids[uid] and not seen[uid] then
-			result[i] = uid
-			seen[uid] = true
+			local base = if baseOf then baseOf[uid] else nil
+			if not base or not seenBase[base] then
+				result[i] = uid
+				seen[uid] = true
+				if base then
+					seenBase[base] = true
+				end
+			end
 		end
 	end
 	return result
 end
 
 -- Valide une composition envoyée par le client (refuse au lieu de corriger).
-function Squad.isValid(slots: unknown, size: number, ownedUids: { [string]: boolean }): boolean
+-- Retourne `false, "duplicate_version"` si deux versions du même personnage sont alignées (`baseOf` fourni).
+function Squad.isValid(
+	slots: unknown,
+	size: number,
+	ownedUids: { [string]: boolean },
+	baseOf: { [string]: string }?
+): (boolean, string?)
 	if type(slots) ~= "table" then
 		return false
 	end
@@ -94,6 +123,7 @@ function Squad.isValid(slots: unknown, size: number, ownedUids: { [string]: bool
 		return false
 	end
 	local seen: { [string]: boolean } = {}
+	local seenBase: { [string]: boolean } = {}
 	for i = 1, size do
 		local uid = list[i]
 		if type(uid) ~= "string" then
@@ -104,6 +134,13 @@ function Squad.isValid(slots: unknown, size: number, ownedUids: { [string]: bool
 				return false
 			end
 			seen[uid] = true
+			local base = if baseOf then baseOf[uid] else nil
+			if base then
+				if seenBase[base] then
+					return false, "duplicate_version"
+				end
+				seenBase[base] = true
+			end
 		end
 	end
 	return true
@@ -111,17 +148,24 @@ end
 
 -- Remplit les places vides avec les meilleurs joueurs pas encore alignés.
 -- La place du gardien prend en priorité le meilleur gardien disponible.
+-- Jamais deux versions du même personnage (baseId) dans la composition.
 function Squad.fillEmpty(slots: { string }, roster: { Owned }): boolean
 	local used: { [string]: boolean } = {}
+	local usedBase: { [string]: boolean } = {}
+	local baseOf = Squad.baseMap(roster)
+	local function baseKey(uid: string): string
+		return baseOf[uid] or uid
+	end
 	for _, uid in slots do
 		if uid ~= Squad.EMPTY then
 			used[uid] = true
+			usedBase[baseKey(uid)] = true
 		end
 	end
 
 	local candidates = {}
 	for _, owned in roster do
-		if not used[owned.uid] and PlayerCatalog.get(owned.playerId) then
+		if not used[owned.uid] and not usedBase[baseKey(owned.uid)] and PlayerCatalog.get(owned.playerId) then
 			table.insert(candidates, owned)
 		end
 	end
@@ -132,8 +176,9 @@ function Squad.fillEmpty(slots: { string }, roster: { Owned }): boolean
 	local changed = false
 	local function take(predicate: (Owned) -> boolean): string?
 		for index, owned in candidates do
-			if predicate(owned) then
+			if predicate(owned) and not usedBase[baseKey(owned.uid)] then
 				table.remove(candidates, index)
+				usedBase[baseKey(owned.uid)] = true
 				return owned.uid
 			end
 		end
